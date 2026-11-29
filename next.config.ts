@@ -1,0 +1,152 @@
+import type { NextConfig } from 'next';
+import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
+
+function extractOrigin(rawUrl?: string): string | null {
+  const value = (rawUrl || '').trim();
+  if (!value || value.startsWith('/')) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+const extraAssetOrigins = Array.from(
+  new Set(
+    [
+      extractOrigin(process.env.NEXT_PUBLIC_ASSETS_BASE_URL),
+      extractOrigin(process.env.NEXT_PUBLIC_PMTILES_URL),
+      extractOrigin(process.env.NEXT_PUBLIC_TILE_URL),
+      extractOrigin(process.env.NEXT_PUBLIC_REPORTS_FEED_URL),
+    ].filter((origin): origin is string => Boolean(origin))
+  )
+);
+
+const imgSources = [
+  "'self'",
+  'data:',
+  'blob:',
+  'https://*.basemaps.cartocdn.com',
+  'https://*.tile.openstreetmap.org',
+  'https://unpkg.com',
+  ...extraAssetOrigins,
+].join(' ');
+
+const connectSources = [
+  "'self'",
+  'https://*.basemaps.cartocdn.com',
+  'https://*.tile.openstreetmap.org',
+  'https://*.r2.cloudflarestorage.com',
+  'https://challenges.cloudflare.com',
+  'https://huggingface.co',
+  'https://*.huggingface.co',
+  'https://*.hf.co',
+  'https://cdn.jsdelivr.net',
+  ...extraAssetOrigins,
+].join(' ');
+
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  `img-src ${imgSources}`,
+  `connect-src ${connectSources}`,
+  "worker-src 'self' blob:",
+  "frame-src 'self' https://challenges.cloudflare.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+
+export default function nextConfig(phase: string): NextConfig {
+  const isDevServer = phase === PHASE_DEVELOPMENT_SERVER;
+
+  return {
+    ...(isDevServer ? { distDir: '.next-dev' } : {}),
+    reactStrictMode: true,
+    poweredByHeader: false,
+    eslint: {
+      ignoreDuringBuilds: false,
+    },
+  typescript: {
+    ignoreBuildErrors: false,
+  },
+  images: {
+    dangerouslyAllowSVG: false,
+    remotePatterns: [],
+  },
+  ...(process.env.NEXT_OUTPUT_STANDALONE === 'true'
+    ? { output: 'standalone' as const }
+    : {}),
+  experimental: {
+    webpackMemoryOptimizations: true,
+    optimizePackageImports: ['lucide-react', 'motion'],
+  },
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: contentSecurityPolicy,
+          },
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(self), geolocation=(self), microphone=()',
+          },
+          {
+            key: 'X-DNS-Prefetch-Control',
+            value: 'off',
+          },
+          {
+            key: 'Strict-Transport-Security',
+            value: 'max-age=31536000; includeSubDomains',
+          },
+        ],
+      },
+    ];
+  },
+  webpack: (config, { dev, isServer }) => {
+    if (isServer) {
+      config.resolve.alias = {
+        ...(config.resolve.alias || {}),
+        '@huggingface/transformers$': false,
+        'onnxruntime-node$': false,
+        'onnxruntime-web$': false,
+        sharp$: false,
+      };
+    } else {
+      config.resolve.alias = {
+        ...(config.resolve.alias || {}),
+        sharp$: false,
+        'onnxruntime-node$': false,
+      };
+      config.module.rules.push({
+        test: /ort-wasm.*\.wasm$/,
+        type: 'asset/resource',
+        generator: {
+          emit: false,
+        },
+      });
+    }
+    // HMR is disabled in AI Studio via DISABLE_HMR env var.
+    // Do not modify—file watching is disabled to prevent flickering during agent edits.
+    if (dev && process.env.DISABLE_HMR === 'true') {
+      config.watchOptions = {
+        ignored: /.*/,
+      };
+    }
+    return config;
+  },
+  };
+}

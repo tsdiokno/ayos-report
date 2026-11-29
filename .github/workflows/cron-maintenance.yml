@@ -1,0 +1,74 @@
+name: Scheduled Feed Sync & 90-Day Media Compaction
+
+on:
+  schedule:
+    # Refresh static CDN reports.json snapshot every 5 minutes
+    - cron: '*/5 * * * *'
+    # Downscale >90d resolved photos to 480px WebP thumbnails daily at 18:00 UTC (~02:00 PHT)
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Job mode (sync-feed or compact-media)'
+        required: true
+        default: 'sync-feed'
+        type: choice
+        options:
+          - sync-feed
+          - compact-media
+
+jobs:
+  sync-static-feed:
+    name: Sync static reports.json to Cloudflare R2
+    if: >-
+      (github.event.schedule == '*/5 * * * *' || github.event.inputs.mode == 'sync-feed') &&
+      vars.APP_URL != '' &&
+      secrets.CRON_SECRET != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger /api/cron/sync-feed
+        run: |
+          status=$(curl -sS -o /tmp/sync.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ vars.APP_URL }}/api/cron/sync-feed")
+          cat /tmp/sync.json
+          test "$status" -eq 200
+
+  compact-resolved-media:
+    name: Compact 90-day resolved media thumbnails on R2
+    if: >-
+      (github.event.schedule == '0 18 * * *' || github.event.inputs.mode == 'compact-media') &&
+      secrets.SUPABASE_URL != '' &&
+      secrets.SUPABASE_SERVICE_ROLE_KEY != '' &&
+      secrets.R2_ACCOUNT_ID != '' &&
+      secrets.R2_ACCESS_KEY_ID != '' &&
+      secrets.R2_SECRET_ACCESS_KEY != '' &&
+      secrets.R2_BUCKET_NAME != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install standalone compaction dependencies
+        run: npm install --no-save @supabase/supabase-js aws4fetch sharp
+
+      - name: Run 90-day resolved media compaction
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: node scripts/compact-media.mjs
+
+      - name: Refresh reports.json & storage stats
+        if: vars.APP_URL != '' && secrets.CRON_SECRET != ''
+        run: |
+          curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ vars.APP_URL }}/api/cron/sync-feed"

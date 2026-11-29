@@ -1,0 +1,220 @@
+import { createHash } from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
+import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
+import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
+import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
+import { executeCsam451Takedown } from '@/lib/csam/takedown';
+import {
+  createPhotoClearanceToken,
+  verifyCsamProbeClearanceToken,
+  verifyDraftDeleteToken,
+} from '@/lib/csam/tokens';
+import {
+  getCachedAnalyzePhotoResult,
+  runSingleCallVisionAnalysis,
+  setCachedAnalyzePhotoResult,
+} from '@/lib/moderation/image/analyzePhotoVision';
+import { isLocalCsamHashMatch } from '@/lib/moderation/image/serverImageModeration';
+import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
+import { buildModeration422Response } from '@/lib/moderation/serverResponse';
+import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
+import { checkRateLimit, getClientIp, hashClientIp, readJsonBodyWithLimit } from '@/lib/serverSecurity';
+import { getEffectiveRateLimitMax, recordAbuseRejectionSignal } from '@/lib/spikeProtection';
+import { getCachedThrottleStage, getSystemStatus } from '@/lib/systemConfig';
+
+export const dynamic = 'force-dynamic';
+
+const MAX_ANALYZE_BODY_BYTES = 220 * 1024;
+
+function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string; bytes: Buffer } | null {
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+    dataUrl.trim()
+  );
+  if (!match) return null;
+  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const base64 = match[2].replace(/\s+/g, '');
+  if (!base64) return null;
+  return { mimeType, base64, bytes: Buffer.from(base64, 'base64') };
+}
+
+async function cleanupRejectedR2Draft(r2Key?: string, draftDeleteToken?: string) {
+  if (!r2Key || !draftDeleteToken) return;
+  if (!verifyDraftDeleteToken(draftDeleteToken, r2Key)) return;
+  const active = await isMediaKeyReferencedActive(r2Key).catch(() => true);
+  if (!active) {
+    await deleteR2Object(r2Key).catch(() => {});
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const ip = getClientIp(req);
+    const effectiveMax = getEffectiveRateLimitMax(12, getCachedThrottleStage());
+    const limit = checkRateLimit(`gemini-analyze:${ip}`, effectiveMax, 60_000);
+    if (!limit.allowed) {
+      recordAbuseRejectionSignal();
+      return NextResponse.json(
+        { ok: false, skipped: true, error: 'Photo analysis rate limit reached.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } }
+      );
+    }
+
+    const parsedBody = await readJsonBodyWithLimit(req, MAX_ANALYZE_BODY_BYTES);
+    if (!parsedBody.ok) {
+      return NextResponse.json({ ok: false, error: parsedBody.error }, { status: parsedBody.status });
+    }
+
+    const reqCheck = AnalyzePhotoRequestSchema.safeParse(parsedBody.data);
+    if (!reqCheck.success) {
+      return NextResponse.json(
+        { ok: false, error: reqCheck.error.issues[0]?.message || 'Invalid photo analysis request.' },
+        { status: 400 }
+      );
+    }
+
+    const { imageDataUrl, r2Key, csamProbeToken, draftDeleteToken } = reqCheck.data;
+    const ipHash = await hashClientIp(ip);
+
+    // Stage 2 gate: when Cloudflare CSAM scanning is active, verify or run 451 probe BEFORE Gemini
+    if (isCloudflareCsamScanEnabled()) {
+      if (!r2Key) {
+        return buildModeration422Response({
+          ok: false,
+          field: 'photo',
+          code: 'VALIDATION_ERROR',
+          message: 'Photo must complete security verification before AI analysis.',
+        });
+      }
+      const probeCleared = Boolean(
+        csamProbeToken && verifyCsamProbeClearanceToken(csamProbeToken, r2Key)
+      );
+      if (!probeCleared) {
+        const probeRes = await probeCloudflareCacheFor451({
+          key: r2Key,
+          ipHash,
+          userAgent: req.headers.get('user-agent'),
+        });
+        if (probeRes.blocked) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: TERMINAL_BLOCK_FALLBACK_MESSAGE,
+              field: 'photo',
+              code: 'SAFETY_POLICY_VIOLATION',
+              message: TERMINAL_BLOCK_FALLBACK_MESSAGE,
+              terminal: true,
+            },
+            { status: 451, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+          );
+        }
+      }
+    }
+
+    let parsedImage = imageDataUrl ? parseDataUrlParts(imageDataUrl) : null;
+    if (!parsedImage && r2Key) {
+      const r2Res = await getR2Object(r2Key).catch(() => null);
+      if (r2Res && r2Res.ok) {
+        const bytes = Buffer.from(await r2Res.arrayBuffer());
+        if (bytes.byteLength > 0) {
+          parsedImage = {
+            mimeType: r2Res.headers.get('content-type') || 'image/webp',
+            base64: bytes.toString('base64'),
+            bytes,
+          };
+        }
+      }
+    }
+
+    if (!parsedImage) {
+      return NextResponse.json(
+        { ok: false, error: 'Unsupported image format for analysis.' },
+        { status: 400 }
+      );
+    }
+
+    if (isLocalCsamHashMatch(parsedImage.bytes)) {
+      await executeCsam451Takedown({
+        triggerSource: 'local_hash_blocklist',
+        r2PublicKey: r2Key || null,
+        rawBytes: parsedImage.bytes,
+        mimeType: parsedImage.mimeType,
+        ipHash,
+        networkMetadata: { userAgent: req.headers.get('user-agent') || undefined },
+      }).catch(() => {});
+      return NextResponse.json(
+        {
+          ok: false,
+          error: TERMINAL_BLOCK_FALLBACK_MESSAGE,
+          field: 'photo',
+          code: 'SAFETY_POLICY_VIOLATION',
+          message: TERMINAL_BLOCK_FALLBACK_MESSAGE,
+          terminal: true,
+        },
+        { status: 451, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
+    }
+
+    const imageHash = createHash('sha256').update(parsedImage.base64).digest('hex').toLowerCase();
+    const cached = getCachedAnalyzePhotoResult(imageHash);
+    if (cached) {
+      const photoClearanceToken = createPhotoClearanceToken({ imageSha256: imageHash, r2Key });
+      return NextResponse.json({
+        ok: true,
+        category: cached.category,
+        description: cached.description,
+        visualEnvironment: cached.visualEnvironment,
+        ...(cached.visualContextEvidence
+          ? { visualContextEvidence: cached.visualContextEvidence }
+          : {}),
+        photoClearanceToken,
+        cached: true,
+      });
+    }
+
+    try {
+      const status = await getSystemStatus();
+      if (!status.canSubmit || status.throttleStage === 'elevated') {
+        return NextResponse.json({ ok: false, skipped: true });
+      }
+    } catch {
+      // Fail open if status check errors
+    }
+
+    const vision = await runSingleCallVisionAnalysis({
+      mimeType: parsedImage.mimeType,
+      base64: parsedImage.base64,
+    });
+
+    if (vision.status === 'skipped') {
+      return NextResponse.json({ ok: false, skipped: true });
+    }
+
+    if (vision.status === 'rejected') {
+      await cleanupRejectedR2Draft(r2Key, draftDeleteToken);
+      return buildModeration422Response(vision.rejection);
+    }
+
+    setCachedAnalyzePhotoResult(imageHash, {
+      category: vision.category,
+      description: vision.description,
+      visualEnvironment: vision.visualEnvironment,
+      visualContextEvidence: vision.visualContextEvidence,
+    });
+
+    const photoClearanceToken = createPhotoClearanceToken({ imageSha256: imageHash, r2Key });
+    return NextResponse.json({
+      ok: true,
+      category: vision.category,
+      description: vision.description,
+      visualEnvironment: vision.visualEnvironment,
+      ...(vision.visualContextEvidence
+        ? { visualContextEvidence: vision.visualContextEvidence }
+        : {}),
+      photoClearanceToken,
+    });
+  } catch (err) {
+    console.warn('Photo analysis failed open:', err);
+    return NextResponse.json({ ok: false, skipped: true });
+  }
+}

@@ -1,0 +1,1222 @@
+'use client';
+
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import {
+  AgencyContradictionAdjustment,
+  AgencyId,
+  IssueCategory,
+  ReverseGeocodeRoadClass,
+  UrbanReport,
+  VisualRoadEnvironment,
+} from '@/lib/types';
+import { deduceAccountableAgency, reconcileJurisdictionWithPhoto } from '@/lib/agencies';
+import { findSimilarReports, SimilarityResult } from '@/lib/similarity';
+import {
+  detectLocationFromPhoto,
+  PhotoLocationMetadata,
+  GeocodedAddress,
+} from '@/lib/photoMetadata';
+import { PRESET_PHOTO_TRIAGE } from '@/lib/photoLocationData';
+import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
+import { sanitizeUsername } from '@/lib/security';
+import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
+import { isTurnstileMissingInProd, isClientTurnstileEnabled } from '@/components/TurnstileWidget';
+import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
+import { isWithinPhilippines } from '@/lib/phBounds';
+import {
+  ALIAS_INVALID_MESSAGE,
+  DEFAULT_PH_COORDS,
+  REPORT_DESCRIPTION_MAX_LENGTH,
+  TERMINAL_BLOCK_FALLBACK_MESSAGE,
+} from '@/lib/constants';
+import { resolveEffectiveAlias, validateSubmitterAlias } from '@/lib/aliasGate';
+import {
+  buildNewReportPayload,
+  computeImageFingerprint,
+  getInitialLocationMeta,
+  requestPhotoAnalysis,
+  toPresetGeocodedAddress,
+  validateUploadPreSubmit,
+} from '@/lib/uploadFormHelpers';
+import {
+  deleteUnsubmittedDraftPhoto,
+  DraftR2UploadMeta,
+  uploadCompressedPhotosToStorage,
+  uploadDraftPhotoAndProbe451,
+} from '@/lib/r2ClientUpload';
+import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
+import { useSystemStatus } from './useSystemStatus';
+
+export interface UploadModerationActionResult {
+  ok: boolean;
+  report?: UrbanReport;
+  error?: string;
+  field?: ModerationField;
+  code?: ModerationErrorCode;
+  terminal?: boolean;
+}
+
+interface UseUploadReportFormOptions {
+  onClose: () => void;
+  onSubmitReport: (
+    report: UrbanReport,
+    turnstileToken?: string,
+    candidateUsername?: string,
+    moderationImageDataUrl?: string,
+    clientClipChecked?: boolean,
+    moderationMeta?: {
+      r2Key?: string;
+      csamProbeToken?: string;
+      photoClearanceToken?: string;
+      draftDeleteToken?: string;
+    }
+  ) => Promise<UploadModerationActionResult> | void;
+  existingReports: UrbanReport[];
+  onUpvoteExistingReport?: (
+    reportId: string,
+    candidateUsername?: string
+  ) => Promise<UploadModerationActionResult> | void;
+}
+
+const DEFAULT_PRESET_URL = '/images/ph_road_pothole_1793237331296.jpg';
+
+export function useUploadReportForm({
+  onClose,
+  onSubmitReport,
+  existingReports,
+  onUpvoteExistingReport,
+}: UseUploadReportFormOptions) {
+  const { username: lockedUsername, isLocked: isUsernameLocked } = useDeviceIdentity();
+  const systemStatus = useSystemStatus();
+  const initialPresetMeta = getInitialLocationMeta();
+  const defaultInitialCoords = initialPresetMeta.coordinates || { ...DEFAULT_PH_COORDS };
+  const initialPresetTriage = IS_DUMMY_MODE_ENABLED ? PRESET_PHOTO_TRIAGE[DEFAULT_PRESET_URL] : undefined;
+  const initialCategory: IssueCategory = initialPresetTriage?.category || 'roads_potholes';
+  const initialDescription = initialPresetTriage?.description || '';
+  const initialAgencyDeduction = deduceAccountableAgency(
+    initialCategory,
+    `${initialPresetMeta.street} ${initialPresetMeta.city}`,
+    initialDescription,
+    {
+      lat: defaultInitialCoords.lat,
+      lng: defaultInitialCoords.lng,
+      street: initialPresetMeta.street,
+      city: initialPresetMeta.city,
+      province: initialPresetMeta.province,
+      regionId: initialPresetMeta.regionId,
+    }
+  );
+
+  const [submittedReport, setSubmittedReport] = useState<UrbanReport | null>(null);
+  const [submittedAsExisting, setSubmittedAsExisting] = useState(false);
+  const [description, setDescription] = useState(initialDescription);
+  const [aiSuggestedDescription, setAiSuggestedDescription] = useState(initialDescription);
+  const [isEditingDescription, setIsEditingDescription] = useState(false);
+
+  const [category, setCategory] = useState<IssueCategory>(initialCategory);
+  const [aiSuggestedCategory, setAiSuggestedCategory] = useState<IssueCategory | null>(
+    initialPresetTriage?.category || null
+  );
+  const [isEditingCategory, setIsEditingCategory] = useState(false);
+
+  const [reporterName, setReporterName] = useState('');
+  const [dismissedSimilar, setDismissedSimilar] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
+  const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isConfirmingExisting, setIsConfirmingExisting] = useState(false);
+  const [aliasPromptMode, setAliasPromptMode] = useState<
+    null | { type: 'post_report' } | { type: 'upvote_existing'; reportId: string }
+  >(null);
+
+  // Strict single-photo state
+  const [imageDataUrl, setImageDataUrl] = useState<string>(
+    IS_DUMMY_MODE_ENABLED ? DEFAULT_PRESET_URL : ''
+  );
+  const [primaryBlob, setPrimaryBlob] = useState<Blob | null>(null);
+  const [moderationImageDataUrl, setModerationImageDataUrl] = useState<string>('');
+  const [imageSizeKb, setImageSizeKb] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 : 0);
+  const [imageBytes, setImageBytes] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 * 1024 : 0);
+  const primaryPipeline = usePhotoUploadPipeline();
+
+  const [detectedLocationMeta, setDetectedLocationMeta] =
+    useState<PhotoLocationMetadata>(initialPresetMeta);
+  const [isExtractingLocation, setIsExtractingLocation] = useState(false);
+  const [hasUserPinnedInPh, setHasUserPinnedInPh] = useState(IS_DUMMY_MODE_ENABLED);
+  const [isMapPinInPh, setIsMapPinInPh] = useState(true);
+
+  const [mapCoordinates, setMapCoordinates] = useState<{ lat: number; lng: number }>(
+    defaultInitialCoords
+  );
+  const [photoOriginalCoords, setPhotoOriginalCoords] = useState<{ lat: number; lng: number }>(
+    defaultInitialCoords
+  );
+
+  const [selectedRegionId, setSelectedRegionId] = useState(initialPresetMeta.regionId);
+  const [selectedCityName, setSelectedCityName] = useState(initialPresetMeta.city);
+  const [selectedProvince, setSelectedProvince] = useState(initialPresetMeta.province);
+  const [selectedBarangay, setSelectedBarangay] = useState(initialPresetMeta.barangay);
+  const [street, setStreet] = useState(initialPresetMeta.street);
+  const [landmark, setLandmark] = useState(initialPresetMeta.landmark || '');
+  const [isSevere, setIsSevere] = useState(false);
+
+  const [assignedAgency, setAssignedAgency] = useState<AgencyId>(initialAgencyDeduction.agencyId);
+  const [mapBaseAgency, setMapBaseAgency] = useState<AgencyId>(initialAgencyDeduction.agencyId);
+  const [agencyRationale, setAgencyRationale] = useState<string>(initialAgencyDeduction.rationale);
+  const [jurisdictionZone, setJurisdictionZone] = useState<string>(
+    initialAgencyDeduction.jurisdictionZone
+  );
+  const [agencyAdjustment, setAgencyAdjustment] = useState<
+    AgencyContradictionAdjustment | undefined
+  >(undefined);
+  const [roadClass, setRoadClass] = useState<ReverseGeocodeRoadClass>('unknown');
+  const [roadType, setRoadType] = useState<string | undefined>(undefined);
+  const [visualEnvironment, setVisualEnvironment] = useState<VisualRoadEnvironment>(
+    initialPresetTriage?.visualEnvironment || 'unknown'
+  );
+  const [visualContextEvidence, setVisualContextEvidence] = useState<string>(
+    initialPresetTriage?.visualContextEvidence || ''
+  );
+  const [isManualOverride, setIsManualOverride] = useState(false);
+
+  const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
+  const [aiAnalysisSkipped, setAiAnalysisSkipped] = useState(false);
+
+  const descriptionEditedRef = useRef(false);
+  const categoryEditedRef = useRef(false);
+  const aiAbortControllerRef = useRef<AbortController | null>(null);
+  const aiRequestSeqRef = useRef(0);
+  const draftR2Ref = useRef<DraftR2UploadMeta | null>(null);
+  const photoClearanceTokenRef = useRef<string | null>(null);
+  const photoAnalysisCacheRef = useRef<
+    Map<
+      string,
+      {
+        category: IssueCategory;
+        description: string;
+        visualEnvironment: VisualRoadEnvironment;
+        visualContextEvidence?: string;
+        r2Key?: string;
+        photoClearanceToken?: string;
+      }
+    >
+  >(new Map());
+
+  const cleanupDraftPhoto = useCallback(() => {
+    const activeDraft = draftR2Ref.current;
+    draftR2Ref.current = null;
+    photoClearanceTokenRef.current = null;
+    if (activeDraft) {
+      void deleteUnsubmittedDraftPhoto({
+        r2Key: activeDraft.r2Key,
+        draftDeleteToken: activeDraft.draftDeleteToken,
+      });
+    }
+  }, []);
+
+  // Ref snapshot of latest coords & location for async photo-analysis completion
+  const locationContextRef = useRef({
+    lat: defaultInitialCoords.lat,
+    lng: defaultInitialCoords.lng,
+    street: initialPresetMeta.street,
+    city: initialPresetMeta.city,
+    province: initialPresetMeta.province,
+    regionId: initialPresetMeta.regionId,
+    roadClass: 'unknown' as ReverseGeocodeRoadClass,
+    roadType: undefined as string | undefined,
+    visualEnvironment: (initialPresetTriage?.visualEnvironment || 'unknown') as VisualRoadEnvironment,
+    visualContextEvidence: initialPresetTriage?.visualContextEvidence || '',
+    isManualOverride: false,
+  });
+
+  useEffect(() => {
+    locationContextRef.current = {
+      lat: mapCoordinates.lat,
+      lng: mapCoordinates.lng,
+      street,
+      city: selectedCityName,
+      province: selectedProvince,
+      regionId: selectedRegionId,
+      roadClass,
+      roadType,
+      visualEnvironment,
+      visualContextEvidence,
+      isManualOverride,
+    };
+  }, [
+    mapCoordinates.lat,
+    mapCoordinates.lng,
+    street,
+    selectedCityName,
+    selectedProvince,
+    selectedRegionId,
+    roadClass,
+    roadType,
+    visualEnvironment,
+    visualContextEvidence,
+    isManualOverride,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      aiAbortControllerRef.current?.abort();
+      cleanupDraftPhoto();
+    };
+  }, [cleanupDraftPhoto]);
+
+  const applyDeterministicAgency = useCallback(
+    (
+      cat: IssueCategory,
+      loc: {
+        lat: number;
+        lng: number;
+        street: string;
+        city: string;
+        province?: string;
+        regionId: string;
+        roadClass?: ReverseGeocodeRoadClass;
+        roadType?: string;
+      },
+      manualLock = locationContextRef.current.isManualOverride,
+      photoSignal?: {
+        visualEnvironment?: VisualRoadEnvironment;
+        visualContextEvidence?: string;
+      }
+    ) => {
+      if (manualLock) return;
+      const mapCtx = {
+        lat: loc.lat,
+        lng: loc.lng,
+        street: loc.street,
+        city: loc.city,
+        province: loc.province,
+        regionId: loc.regionId,
+        roadClass: loc.roadClass ?? locationContextRef.current.roadClass,
+        roadType: loc.roadType ?? locationContextRef.current.roadType,
+      };
+      const baseDeduction = deduceAccountableAgency(
+        cat,
+        `${loc.street} ${loc.city} ${loc.province || ''}`,
+        '',
+        mapCtx
+      );
+      setMapBaseAgency(baseDeduction.agencyId);
+
+      const reconciled = reconcileJurisdictionWithPhoto({
+        category: cat,
+        deterministicResult: baseDeduction,
+        mapContext: mapCtx,
+        visualEnvironment:
+          photoSignal?.visualEnvironment ?? locationContextRef.current.visualEnvironment,
+        visualContextEvidence:
+          photoSignal?.visualContextEvidence ?? locationContextRef.current.visualContextEvidence,
+      });
+
+      setAssignedAgency(reconciled.agencyId);
+      setAgencyRationale(reconciled.rationale);
+      setJurisdictionZone(reconciled.jurisdictionZone);
+      setAgencyAdjustment(reconciled.adjustment);
+    },
+    []
+  );
+
+  const handleModalClose = () => {
+    const resetMeta = getInitialLocationMeta();
+    const resetCoords = resetMeta.coordinates || { ...DEFAULT_PH_COORDS };
+    const resetTriage = IS_DUMMY_MODE_ENABLED ? PRESET_PHOTO_TRIAGE[DEFAULT_PRESET_URL] : undefined;
+    const resetCat: IssueCategory = resetTriage?.category || 'roads_potholes';
+    const resetDesc = resetTriage?.description || '';
+    const resetAgency = deduceAccountableAgency(
+      resetCat,
+      `${resetMeta.street} ${resetMeta.city}`,
+      resetDesc,
+      {
+        lat: resetCoords.lat,
+        lng: resetCoords.lng,
+        street: resetMeta.street,
+        city: resetMeta.city,
+        province: resetMeta.province,
+        regionId: resetMeta.regionId,
+      }
+    );
+
+    primaryPipeline.invalidatePendingPhoto();
+    aiAbortControllerRef.current?.abort();
+    aiRequestSeqRef.current += 1;
+    if (!submittedReport || submittedAsExisting) {
+      cleanupDraftPhoto();
+    } else {
+      draftR2Ref.current = null;
+      photoClearanceTokenRef.current = null;
+    }
+    descriptionEditedRef.current = false;
+    categoryEditedRef.current = false;
+
+    setIsAnalyzingPhoto(false);
+    setAiAnalysisSkipped(false);
+    setIsManualOverride(false);
+    setIsEditingDescription(false);
+    setIsEditingCategory(false);
+    setSubmittedReport(null);
+    setSubmittedAsExisting(false);
+    setIsConfirmingExisting(false);
+    setDescription(resetDesc);
+    setAiSuggestedDescription(resetDesc);
+    setCategory(resetCat);
+    setAiSuggestedCategory(resetTriage?.category || null);
+    setAssignedAgency(resetAgency.agencyId);
+    setMapBaseAgency(resetAgency.agencyId);
+    setAgencyRationale(resetAgency.rationale);
+    setJurisdictionZone(resetAgency.jurisdictionZone);
+    setAgencyAdjustment(undefined);
+    setRoadClass('unknown');
+    setRoadType(undefined);
+    setVisualEnvironment(resetTriage?.visualEnvironment || 'unknown');
+    setVisualContextEvidence(resetTriage?.visualContextEvidence || '');
+    setReporterName('');
+    setIsSevere(false);
+    setDismissedSimilar(false);
+    setSubmitError('');
+    setFieldErrors({});
+    setTerminalBlockMessage('');
+    setTurnstileToken(null);
+    setTurnstileResetCounter((c) => c + 1);
+    setIsSubmitting(false);
+    setAliasPromptMode(null);
+    setImageDataUrl(IS_DUMMY_MODE_ENABLED ? DEFAULT_PRESET_URL : '');
+    setPrimaryBlob(null);
+    setModerationImageDataUrl('');
+    setImageSizeKb(IS_DUMMY_MODE_ENABLED ? 48 : 0);
+    setImageBytes(IS_DUMMY_MODE_ENABLED ? 48 * 1024 : 0);
+    setDetectedLocationMeta(resetMeta);
+    setHasUserPinnedInPh(IS_DUMMY_MODE_ENABLED);
+    setIsMapPinInPh(true);
+    setMapCoordinates(resetCoords);
+    setPhotoOriginalCoords(resetCoords);
+    setSelectedRegionId(resetMeta.regionId);
+    setSelectedCityName(resetMeta.city);
+    setSelectedProvince(resetMeta.province);
+    setSelectedBarangay(resetMeta.barangay);
+    setStreet(resetMeta.street);
+    setLandmark(resetMeta.landmark || '');
+    onClose();
+  };
+
+  const handleDescriptionChange = (val: string) => {
+    const capped = val.slice(0, REPORT_DESCRIPTION_MAX_LENGTH);
+    descriptionEditedRef.current = true;
+    setDescription(capped);
+    if (submitError) setSubmitError('');
+    if (fieldErrors.description) {
+      setFieldErrors((prev) => ({ ...prev, description: undefined }));
+    }
+  };
+
+  const handleToggleDescriptionEdit = () => {
+    setIsEditingDescription((prev) => !prev);
+  };
+
+  const handleResetDescriptionToAi = () => {
+    if (!aiSuggestedDescription) return;
+    descriptionEditedRef.current = false;
+    setDescription(aiSuggestedDescription);
+    setIsEditingDescription(false);
+    if (fieldErrors.description) {
+      setFieldErrors((prev) => ({ ...prev, description: undefined }));
+    }
+  };
+
+  const handleToggleCategoryEdit = () => {
+    setIsEditingCategory((prev) => !prev);
+  };
+
+  const handleCategoryChange = (newCat: IssueCategory) => {
+    categoryEditedRef.current = true;
+    setCategory(newCat);
+    setIsEditingCategory(false);
+    applyDeterministicAgency(newCat, {
+      lat: mapCoordinates.lat,
+      lng: mapCoordinates.lng,
+      street,
+      city: selectedCityName,
+      province: selectedProvince,
+      regionId: selectedRegionId,
+    });
+  };
+
+  const handleResetCategoryToAi = () => {
+    if (!aiSuggestedCategory) return;
+    categoryEditedRef.current = false;
+    setCategory(aiSuggestedCategory);
+    setIsEditingCategory(false);
+    applyDeterministicAgency(aiSuggestedCategory, {
+      lat: mapCoordinates.lat,
+      lng: mapCoordinates.lng,
+      street,
+      city: selectedCityName,
+      province: selectedProvince,
+      regionId: selectedRegionId,
+    });
+  };
+
+  const similarReports: SimilarityResult[] = useMemo(() => {
+    if (!existingReports || existingReports.length === 0) return [];
+    return findSimilarReports(
+      {
+        description,
+        category,
+        primaryAgency: assignedAgency,
+        region: selectedRegionId,
+        city: selectedCityName,
+        barangay: selectedBarangay,
+        street,
+        landmark,
+        coordinates: mapCoordinates,
+      },
+      existingReports,
+      48
+    );
+  }, [
+    description,
+    category,
+    assignedAgency,
+    selectedRegionId,
+    selectedCityName,
+    selectedBarangay,
+    street,
+    landmark,
+    mapCoordinates,
+    existingReports,
+  ]);
+
+  const presetLocationAddress = useMemo(
+    () => toPresetGeocodedAddress(detectedLocationMeta),
+    [detectedLocationMeta]
+  );
+
+  const analyzePhotoOnce = useCallback(
+    async (frameDataUrl: string, draftMeta?: DraftR2UploadMeta | null) => {
+      if (!frameDataUrl.startsWith('data:image/') && !draftMeta?.r2Key) {
+        setIsAnalyzingPhoto(false);
+        return;
+      }
+
+      aiAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortControllerRef.current = controller;
+      const seq = ++aiRequestSeqRef.current;
+
+      setIsAnalyzingPhoto(true);
+      setAiAnalysisSkipped(false);
+
+      try {
+        const fingerprint = await computeImageFingerprint(frameDataUrl);
+        if (seq !== aiRequestSeqRef.current || controller.signal.aborted) return;
+
+        const cached = photoAnalysisCacheRef.current.get(fingerprint);
+        if (cached && cached.r2Key === (draftMeta?.r2Key ?? undefined)) {
+          photoClearanceTokenRef.current = cached.photoClearanceToken || null;
+          setAiSuggestedCategory(cached.category);
+          setAiSuggestedDescription(cached.description);
+          setVisualEnvironment(cached.visualEnvironment);
+          setVisualContextEvidence(cached.visualContextEvidence || '');
+          if (!descriptionEditedRef.current) {
+            setDescription(cached.description);
+            setIsEditingDescription(false);
+          }
+          const resolvedCategory = !categoryEditedRef.current
+            ? cached.category
+            : undefined;
+          if (resolvedCategory) {
+            setCategory(resolvedCategory);
+            setIsEditingCategory(false);
+          }
+          applyDeterministicAgency(
+            resolvedCategory || category,
+            locationContextRef.current,
+            locationContextRef.current.isManualOverride,
+            {
+              visualEnvironment: cached.visualEnvironment,
+              visualContextEvidence: cached.visualContextEvidence,
+            }
+          );
+          return;
+        }
+
+        const result = await requestPhotoAnalysis(
+          {
+            imageDataUrl: frameDataUrl.startsWith('data:image/') ? frameDataUrl : undefined,
+            r2Key: draftMeta?.r2Key,
+            csamProbeToken: draftMeta?.csamProbeToken,
+            draftDeleteToken: draftMeta?.draftDeleteToken,
+          },
+          controller.signal
+        );
+        if (seq !== aiRequestSeqRef.current || controller.signal.aborted) return;
+
+        if (result.rejected) {
+          setImageDataUrl('');
+          setPrimaryBlob(null);
+          setModerationImageDataUrl('');
+          setImageSizeKb(0);
+          setImageBytes(0);
+          setAiSuggestedDescription('');
+          setAiSuggestedCategory(null);
+          setDescription('');
+          setVisualEnvironment('unknown');
+          setVisualContextEvidence('');
+          if (result.terminal) {
+            draftR2Ref.current = null;
+            photoClearanceTokenRef.current = null;
+            setTerminalBlockMessage(result.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
+          } else {
+            cleanupDraftPhoto();
+            const rejectionMsg =
+              result.error ||
+              'This photo did not pass anti-spam verification. Please upload a clear street issue photo.';
+            setFieldErrors((prev) => ({ ...prev, photo: rejectionMsg }));
+            setSubmitError(rejectionMsg);
+          }
+          return;
+        }
+
+        if (result.ok && result.category && result.description) {
+          const nextVisualEnv = result.visualEnvironment || 'unknown';
+          const nextVisualEvidence = result.visualContextEvidence || '';
+          photoClearanceTokenRef.current = result.photoClearanceToken || null;
+          if (draftR2Ref.current && result.photoClearanceToken) {
+            draftR2Ref.current = {
+              ...draftR2Ref.current,
+              photoClearanceToken: result.photoClearanceToken,
+            };
+          }
+          photoAnalysisCacheRef.current.set(fingerprint, {
+            category: result.category,
+            description: result.description,
+            visualEnvironment: nextVisualEnv,
+            visualContextEvidence: nextVisualEvidence,
+            r2Key: draftMeta?.r2Key,
+            photoClearanceToken: result.photoClearanceToken,
+          });
+          setAiSuggestedCategory(result.category);
+          setAiSuggestedDescription(result.description);
+          setVisualEnvironment(nextVisualEnv);
+          setVisualContextEvidence(nextVisualEvidence);
+
+          if (!descriptionEditedRef.current) {
+            setDescription(result.description);
+            setIsEditingDescription(false);
+          }
+          const resolvedCategory = !categoryEditedRef.current
+            ? result.category
+            : undefined;
+          if (resolvedCategory) {
+            setCategory(resolvedCategory);
+            setIsEditingCategory(false);
+          }
+          applyDeterministicAgency(
+            resolvedCategory || category,
+            locationContextRef.current,
+            locationContextRef.current.isManualOverride,
+            {
+              visualEnvironment: nextVisualEnv,
+              visualContextEvidence: nextVisualEvidence,
+            }
+          );
+        } else {
+          setAiAnalysisSkipped(true);
+          if (!descriptionEditedRef.current) {
+            setIsEditingDescription(true);
+          }
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        if (seq === aiRequestSeqRef.current) {
+          setAiAnalysisSkipped(true);
+          if (!descriptionEditedRef.current) {
+            setIsEditingDescription(true);
+          }
+        }
+      } finally {
+        if (seq === aiRequestSeqRef.current) {
+          setIsAnalyzingPhoto(false);
+        }
+      }
+    },
+    [applyDeterministicAgency, category, cleanupDraftPhoto]
+  );
+
+  const extractAndApplyPhotoLocation = async (
+    file?: File,
+    presetUrl?: string,
+    activeCategory?: IssueCategory
+  ) => {
+    setIsExtractingLocation(true);
+    try {
+      const meta = await detectLocationFromPhoto(file, presetUrl);
+      setDetectedLocationMeta(meta);
+      const needsExplicitPin =
+        meta.metadataStatus === 'outside_ph' || meta.metadataStatus === 'missing_metadata';
+      setHasUserPinnedInPh(!needsExplicitPin);
+
+      const resolvedCoords = meta.coordinates || mapCoordinates;
+      if (meta.coordinates) {
+        setMapCoordinates(meta.coordinates);
+        setPhotoOriginalCoords(meta.coordinates);
+        setIsMapPinInPh(isWithinPhilippines(meta.coordinates.lat, meta.coordinates.lng));
+      }
+      setSelectedRegionId(meta.regionId);
+      setSelectedCityName(meta.city);
+      setSelectedProvince(meta.province);
+      setSelectedBarangay(meta.barangay);
+      setStreet(meta.street);
+      setLandmark(meta.landmark || '');
+      setDismissedSimilar(false);
+
+      applyDeterministicAgency(activeCategory || category, {
+        lat: resolvedCoords.lat,
+        lng: resolvedCoords.lng,
+        street: meta.street,
+        city: meta.city,
+        province: meta.province,
+        regionId: meta.regionId,
+      });
+    } catch (err) {
+      console.warn('Location extraction error:', err);
+    } finally {
+      setIsExtractingLocation(false);
+    }
+  };
+
+  const handleMapLocationChange = (
+    loc: GeocodedAddress & { lat: number; lng: number },
+    isUserAction: boolean
+  ) => {
+    const pinInPh = isWithinPhilippines(loc.lat, loc.lng) && loc.isInPhilippines !== false;
+    setIsMapPinInPh(pinInPh);
+    if (isUserAction) {
+      setHasUserPinnedInPh(pinInPh);
+      if (pinInPh && submitError) setSubmitError('');
+    }
+    const nextRoadClass = loc.roadClass || 'unknown';
+    setRoadClass(nextRoadClass);
+    setRoadType(loc.roadType);
+    setSelectedRegionId(loc.regionId);
+    setSelectedCityName(loc.city);
+    setSelectedProvince(loc.province);
+    setSelectedBarangay(loc.barangay);
+    setStreet(loc.street);
+    setLandmark(loc.landmark || '');
+    setMapCoordinates({ lat: loc.lat, lng: loc.lng });
+
+    // Pure deterministic re-triage + cached photo contradiction check (0 backend AI tokens)
+    applyDeterministicAgency(category, {
+      lat: loc.lat,
+      lng: loc.lng,
+      street: loc.street,
+      city: loc.city,
+      province: loc.province,
+      regionId: loc.regionId,
+      roadClass: nextRoadClass,
+      roadType: loc.roadType,
+    });
+  };
+
+  const handleToggleManualAgency = () => {
+    const nextManual = !isManualOverride;
+    setIsManualOverride(nextManual);
+    if (!nextManual) {
+      applyDeterministicAgency(
+        category,
+        {
+          lat: mapCoordinates.lat,
+          lng: mapCoordinates.lng,
+          street,
+          city: selectedCityName,
+          province: selectedProvince,
+          regionId: selectedRegionId,
+          roadClass,
+          roadType,
+        },
+        false
+      );
+    }
+  };
+
+  const handleUseMapAgency = () => {
+    const baseDeduction = deduceAccountableAgency(
+      category,
+      `${street} ${selectedCityName} ${selectedProvince || ''}`,
+      '',
+      {
+        lat: mapCoordinates.lat,
+        lng: mapCoordinates.lng,
+        street,
+        city: selectedCityName,
+        province: selectedProvince,
+        regionId: selectedRegionId,
+        roadClass,
+        roadType,
+      }
+    );
+    setIsManualOverride(true);
+    setAssignedAgency(baseDeduction.agencyId);
+    setAgencyRationale(baseDeduction.rationale);
+    setJurisdictionZone(baseDeduction.jurisdictionZone);
+    setAgencyAdjustment(undefined);
+  };
+
+  const handlePresetSelect = async (presetUrl: string, sizeKb: number) => {
+    primaryPipeline.invalidatePendingPhoto();
+    aiAbortControllerRef.current?.abort();
+    aiRequestSeqRef.current += 1;
+    cleanupDraftPhoto();
+
+    descriptionEditedRef.current = false;
+    categoryEditedRef.current = false;
+    setIsAnalyzingPhoto(false);
+    setAiAnalysisSkipped(false);
+    setIsEditingDescription(false);
+    setIsEditingCategory(false);
+    setIsManualOverride(false);
+    setAgencyAdjustment(undefined);
+    setRoadClass('unknown');
+    setRoadType(undefined);
+    setDismissedSimilar(false);
+    setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
+    setSubmitError('');
+    setImageDataUrl(presetUrl);
+    setPrimaryBlob(null);
+    setModerationImageDataUrl('');
+    setImageSizeKb(sizeKb);
+    setImageBytes(sizeKb * 1024);
+
+    const presetTriage = PRESET_PHOTO_TRIAGE[presetUrl];
+    const nextCat: IssueCategory = presetTriage?.category || 'roads_potholes';
+    const nextDesc = presetTriage?.description || '';
+    const nextVisualEnv = presetTriage?.visualEnvironment || 'unknown';
+    const nextVisualEvidence = presetTriage?.visualContextEvidence || '';
+    setCategory(nextCat);
+    setAiSuggestedCategory(presetTriage?.category || null);
+    setDescription(nextDesc);
+    setAiSuggestedDescription(nextDesc);
+    setVisualEnvironment(nextVisualEnv);
+    setVisualContextEvidence(nextVisualEvidence);
+
+    await extractAndApplyPhotoLocation(undefined, presetUrl, nextCat);
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    await primaryPipeline.processSelectedPhoto(file, {
+      onBeforeProcess: () => {
+        aiAbortControllerRef.current?.abort();
+        aiRequestSeqRef.current += 1;
+        cleanupDraftPhoto();
+        descriptionEditedRef.current = false;
+        categoryEditedRef.current = false;
+        setIsEditingDescription(false);
+        setIsEditingCategory(false);
+        setIsManualOverride(false);
+        setAgencyAdjustment(undefined);
+        setRoadClass('unknown');
+        setRoadType(undefined);
+        setVisualEnvironment('unknown');
+        setVisualContextEvidence('');
+        setAiSuggestedDescription('');
+        setAiSuggestedCategory(null);
+        setDescription('');
+        setAiAnalysisSkipped(false);
+        setDismissedSimilar(false);
+        setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
+        setSubmitError('');
+      },
+      onRejected: (message) => {
+        cleanupDraftPhoto();
+        setIsAnalyzingPhoto(false);
+        setImageDataUrl('');
+        setPrimaryBlob(null);
+        setModerationImageDataUrl('');
+        setImageSizeKb(0);
+        setImageBytes(0);
+        setFieldErrors((prev) => ({ ...prev, photo: message }));
+        setSubmitError(message);
+      },
+      onCompressed: async (result, _selectionId, isCurrent) => {
+        const stage2 = await uploadDraftPhotoAndProbe451({
+          folder: 'reports',
+          blob: result.blob,
+          sizeBytes: result.compressedSizeBytes,
+        });
+
+        if (!isCurrent()) {
+          if (stage2.ok && stage2.csamScanEnabled) {
+            void deleteUnsubmittedDraftPhoto({
+              r2Key: stage2.draft.r2Key,
+              draftDeleteToken: stage2.draft.draftDeleteToken,
+            });
+          }
+          return;
+        }
+
+        if (!stage2.ok) {
+          draftR2Ref.current = null;
+          photoClearanceTokenRef.current = null;
+          setIsAnalyzingPhoto(false);
+          setImageDataUrl('');
+          setPrimaryBlob(null);
+          setModerationImageDataUrl('');
+          setImageSizeKb(0);
+          setImageBytes(0);
+          if (stage2.terminal) {
+            setTerminalBlockMessage(stage2.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
+          } else {
+            setFieldErrors((prev) => ({ ...prev, photo: stage2.error }));
+            setSubmitError(stage2.error);
+          }
+          return;
+        }
+
+        const activeDraft = stage2.csamScanEnabled ? stage2.draft : null;
+        draftR2Ref.current = activeDraft;
+        photoClearanceTokenRef.current = null;
+
+        setImageDataUrl(result.dataUrl);
+        setPrimaryBlob(result.blob);
+        setModerationImageDataUrl(result.moderationDataUrl);
+        setImageSizeKb(Math.max(1, Math.round(result.compressedSizeBytes / 1024)));
+        setImageBytes(result.compressedSizeBytes);
+
+        const analysisFrame = result.moderationDataUrl || result.dataUrl;
+        void Promise.all([
+          extractAndApplyPhotoLocation(file, undefined),
+          isCurrent() ? analyzePhotoOnce(analysisFrame, activeDraft) : Promise.resolve(),
+        ]);
+      },
+      onError: (err) => {
+        console.error('Image compression or metadata error:', err);
+      },
+    });
+  };
+
+  const executeReportSubmission = async (aliasOverride?: string) => {
+    setSubmitError('');
+    setFieldErrors({});
+
+    const chosenUsername = resolveEffectiveAlias({
+      isUsernameLocked,
+      lockedUsername,
+      aliasOverride,
+      inputAlias: reporterName,
+    });
+    const aliasCheck = validateSubmitterAlias({
+      isUsernameLocked,
+      rawAlias: chosenUsername,
+      requireNonEmptyPrompt: false,
+    });
+    if (!aliasCheck.ok) {
+      const msg = aliasCheck.message || ALIAS_INVALID_MESSAGE;
+      setFieldErrors({ username: msg });
+      setSubmitError(msg);
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const latestStatus = await systemStatus.refreshSystemStatus();
+      if (!latestStatus.canSubmit) {
+        setSubmitError(
+          latestStatus.reason ||
+            'Submissions are currently paused while high traffic cools down. Public map browsing remains online.'
+        );
+        return;
+      }
+
+      let finalPrimaryUrl = draftR2Ref.current?.publicUrl || imageDataUrl;
+      let finalPrimaryBytes = draftR2Ref.current?.bytes ?? imageBytes;
+
+      if (!draftR2Ref.current?.publicUrl) {
+        const uploadResult = await uploadCompressedPhotosToStorage({
+          folder: 'reports',
+          photos: [
+            {
+              blob: primaryBlob,
+              dataUrl: imageDataUrl,
+              sizeBytes: imageBytes,
+            },
+          ],
+        });
+        if (!uploadResult.ok) {
+          setSubmitError(uploadResult.error);
+          return;
+        }
+        finalPrimaryUrl = uploadResult.urls[0] || imageDataUrl;
+        finalPrimaryBytes = uploadResult.bytes[0] ?? imageBytes;
+      }
+
+      const newReport = buildNewReportPayload({
+        street,
+        selectedBarangay,
+        selectedCityName,
+        selectedProvince,
+        selectedRegionId,
+        landmark,
+        mapCoordinates,
+        category,
+        description,
+        assignedAgency,
+        agencyRationale,
+        imageDataUrl: finalPrimaryUrl,
+        imageSizeKb: Math.max(1, Math.round(finalPrimaryBytes / 1024)),
+        imageBytes: finalPrimaryBytes,
+        isSevere,
+        chosenUsername,
+      });
+
+      const activeDraft = draftR2Ref.current;
+      const result = await onSubmitReport(
+        newReport,
+        turnstileToken || undefined,
+        chosenUsername,
+        moderationImageDataUrl || undefined,
+        primaryPipeline.clientClipChecked,
+        {
+          r2Key: activeDraft?.r2Key,
+          csamProbeToken: activeDraft?.csamProbeToken,
+          photoClearanceToken:
+            photoClearanceTokenRef.current || activeDraft?.photoClearanceToken,
+          draftDeleteToken: activeDraft?.draftDeleteToken,
+        }
+      );
+      if (result && !result.ok) {
+        if (result.terminal) {
+          draftR2Ref.current = null;
+          photoClearanceTokenRef.current = null;
+          setImageDataUrl('');
+          setPrimaryBlob(null);
+          setModerationImageDataUrl('');
+          setImageSizeKb(0);
+          setImageBytes(0);
+          setTerminalBlockMessage(result.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
+          return;
+        }
+        if (result.field === 'photo') {
+          cleanupDraftPhoto();
+          setImageDataUrl('');
+          setPrimaryBlob(null);
+          setModerationImageDataUrl('');
+          setImageSizeKb(0);
+          setImageBytes(0);
+        }
+        const msg = result.error || 'Could not post report. Please try again.';
+        if (result.field) {
+          setFieldErrors({ [result.field]: msg });
+          if (result.field === 'description') setIsEditingDescription(true);
+        }
+        setSubmitError(msg);
+        setTurnstileResetCounter((c) => c + 1);
+        return;
+      }
+      draftR2Ref.current = null;
+      photoClearanceTokenRef.current = null;
+      setSubmittedAsExisting(false);
+      setSubmittedReport(result?.report || newReport);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const requiresExplicitPhPin =
+    detectedLocationMeta?.metadataStatus === 'outside_ph' ||
+    detectedLocationMeta?.metadataStatus === 'missing_metadata';
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (terminalBlockMessage) return;
+    setFieldErrors({});
+    setSubmitError('');
+
+    if (!systemStatus.canSubmit) {
+      setSubmitError(
+        systemStatus.reason ||
+          'Submissions are currently paused while traffic cools down. Public map browsing remains online.'
+      );
+      return;
+    }
+
+    const preCheck = validateUploadPreSubmit({
+      imageDataUrl,
+      isMapPinInPh,
+      mapCoordinates,
+      requiresExplicitPhPin,
+      hasUserPinnedInPh,
+      metadataStatus: detectedLocationMeta?.metadataStatus,
+      description,
+      isTurnstileMissingInProd,
+      isClientTurnstileEnabled,
+      turnstileToken,
+    });
+    if (!preCheck.ok) {
+      if (preCheck.field) {
+        setFieldErrors({ [preCheck.field]: preCheck.message });
+        if (preCheck.field === 'description') setIsEditingDescription(true);
+      }
+      setSubmitError(preCheck.message);
+      return;
+    }
+
+    const aliasValidation = validateSubmitterAlias({
+      isUsernameLocked,
+      rawAlias: reporterName,
+      requireNonEmptyPrompt: true,
+      enforceNonAnonymous: true,
+    });
+    if (!aliasValidation.ok) {
+      if (aliasValidation.promptRequired) {
+        setAliasPromptMode({ type: 'post_report' });
+        return;
+      }
+      setFieldErrors({ username: aliasValidation.message });
+      setSubmitError(aliasValidation.message);
+      return;
+    }
+
+    await executeReportSubmission();
+  };
+
+  const confirmSameIssueWithReport = async (reportId: string, candidateUsername?: string) => {
+    if (!onUpvoteExistingReport) return;
+    setSubmitError('');
+    setIsConfirmingExisting(true);
+    try {
+      const res = await onUpvoteExistingReport(reportId, candidateUsername);
+      if (res && !res.ok) {
+        const msg = res.error || 'Could not confirm existing report. Please try again.';
+        if (res.field) setFieldErrors({ [res.field]: msg });
+        setSubmitError(msg);
+        return;
+      }
+      const matched =
+        similarReports.find((item) => item.report.id === reportId)?.report ||
+        existingReports.find((r) => r.id === reportId);
+      cleanupDraftPhoto();
+      if (matched) {
+        const updatedMatched: UrbanReport =
+          matched.userVerified || matched.isLikelyFixed
+            ? matched
+            : {
+                ...matched,
+                userVerified: true,
+                verificationsCount: (matched.verificationsCount || 1) + 1,
+              };
+        setSubmittedAsExisting(true);
+        setSubmittedReport(updatedMatched);
+      } else {
+        handleModalClose();
+      }
+    } finally {
+      setIsConfirmingExisting(false);
+    }
+  };
+
+  const handleAliasPromptConfirm = async (confirmedUsername: string) => {
+    const mode = aliasPromptMode;
+    setAliasPromptMode(null);
+    setReporterName(confirmedUsername);
+
+    if (mode?.type === 'post_report') {
+      await executeReportSubmission(confirmedUsername);
+    } else if (mode?.type === 'upvote_existing' && onUpvoteExistingReport) {
+      await confirmSameIssueWithReport(mode.reportId, confirmedUsername);
+    }
+  };
+
+  const handleUpvoteExisting = async (reportId: string) => {
+    if (!onUpvoteExistingReport || isConfirmingExisting) return;
+    if (!isUsernameLocked && !sanitizeUsername(reporterName)) {
+      setAliasPromptMode({ type: 'upvote_existing', reportId });
+      return;
+    }
+    const chosen =
+      (isUsernameLocked && lockedUsername) || sanitizeUsername(reporterName) || undefined;
+    await confirmSameIssueWithReport(reportId, chosen);
+  };
+
+  return {
+    systemStatus,
+    lockedUsername,
+    isUsernameLocked,
+    submittedReport,
+    submittedAsExisting,
+    description,
+    aiSuggestedDescription,
+    isEditingDescription,
+    reporterName,
+    setReporterName,
+    category,
+    aiSuggestedCategory,
+    isEditingCategory,
+    dismissedSimilar,
+    setDismissedSimilar,
+    submitError,
+    setSubmitError,
+    fieldErrors,
+    setFieldErrors,
+    terminalBlockMessage,
+    setTurnstileToken,
+    turnstileResetCounter,
+    isSubmitting,
+    isConfirmingExisting,
+    aliasPromptMode,
+    setAliasPromptMode,
+    imageDataUrl,
+    imageSizeKb,
+    isCompressing: primaryPipeline.isCompressing,
+    isModeratingPhoto: primaryPipeline.isModeratingPhoto,
+    isAnalyzingPhoto,
+    aiAnalysisSkipped,
+    detectedLocationMeta,
+    presetLocationAddress,
+    isExtractingLocation,
+    hasUserPinnedInPh,
+    isMapPinInPh,
+    requiresExplicitPhPin,
+    mapCoordinates,
+    photoOriginalCoords,
+    selectedCityName,
+    selectedProvince,
+    selectedRegionId,
+    isSevere,
+    setIsSevere,
+    assignedAgency,
+    setAssignedAgency,
+    mapBaseAgency,
+    agencyRationale,
+    jurisdictionZone,
+    agencyAdjustment,
+    isManualOverride,
+    similarReports,
+    hasSimilarMatches: similarReports.length > 0,
+    handleModalClose,
+    handleDescriptionChange,
+    handleToggleDescriptionEdit,
+    handleResetDescriptionToAi,
+    handleCategoryChange,
+    handleToggleCategoryEdit,
+    handleResetCategoryToAi,
+    handleToggleManualAgency,
+    handleUseMapAgency,
+    handleMapLocationChange,
+    handlePresetSelect,
+    handleFileChange,
+    handleSubmit,
+    handleAliasPromptConfirm,
+    handleUpvoteExisting,
+  };
+}

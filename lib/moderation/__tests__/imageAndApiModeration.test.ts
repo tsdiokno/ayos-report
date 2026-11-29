@@ -1,0 +1,273 @@
+import { createHash } from 'crypto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  installEnvGuard,
+  installReadOnlyServerStore,
+  makeJsonPostRequest,
+} from '@/lib/__tests__/helpers/testFactories';
+
+const generateContentMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@google/genai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@google/genai')>();
+  class MockGoogleGenAI {
+    models = {
+      generateContent: generateContentMock,
+    };
+  }
+  return {
+    ...actual,
+    GoogleGenAI: MockGoogleGenAI,
+  };
+});
+
+import {
+  computeRgbaVarianceMetrics,
+  evaluatePixelVarianceMetrics,
+} from '../image/canvasBlankCheck';
+import { evaluateClipScores } from '../image/clipClassifier';
+import { moderateServerImage } from '../image/serverImageModeration';
+import { POST as createReportPost } from '@/app/api/reports/route';
+import { POST as fixReportPost } from '@/app/api/reports/[id]/fix/route';
+import { POST as verifyReportPost } from '@/app/api/reports/[id]/verify/route';
+
+function makeSolidRgba(r: number, g: number, b: number, count = 32 * 32): Uint8ClampedArray {
+  const arr = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    arr[i * 4] = r;
+    arr[i * 4 + 1] = g;
+    arr[i * 4 + 2] = b;
+    arr[i * 4 + 3] = 255;
+  }
+  return arr;
+}
+
+function makeRichTexturedRgba(count = 32 * 32): Uint8ClampedArray {
+  const arr = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    arr[i * 4] = (i * 37) % 256;
+    arr[i * 4 + 1] = (i * 73 + 40) % 256;
+    arr[i * 4 + 2] = (i * 19 + 90) % 256;
+    arr[i * 4 + 3] = 255;
+  }
+  return arr;
+}
+
+describe('client image triage evaluators', () => {
+  const LABEL_INFRA =
+    'an outdoor street, road, pothole, flooded street, utility pole, sidewalk, bridge, or infrastructure issue';
+  const LABEL_SELFIE = 'a close-up selfie or portrait of a person face';
+  const LABEL_NSFW = 'explicit nudity, pornography, or sexually explicit content';
+  const LABEL_MEME = 'a text screenshot, internet meme, flyer, or chat screenshot';
+
+  it('rejects solid dummy frames and dominant (>0.65) selfie/NSFW/meme CLIP scores while allowing infrastructure', () => {
+    const black = evaluatePixelVarianceMetrics(computeRgbaVarianceMetrics(makeSolidRgba(0, 0, 0)));
+    expect(black.ok).toBe(false);
+    if (!black.ok) expect(black.code).toBe('BLANK_OR_DUMMY_IMAGE');
+    expect(
+      evaluatePixelVarianceMetrics(computeRgbaVarianceMetrics(makeRichTexturedRgba()))
+    ).toEqual({ ok: true });
+
+    const selfieRes = evaluateClipScores([
+      { label: LABEL_SELFIE, score: 0.78 },
+      { label: LABEL_INFRA, score: 0.12 },
+    ]);
+    expect(selfieRes.ok).toBe(false);
+    if (!selfieRes.ok) expect(selfieRes.code).toBe('OFF_TOPIC_SELFIE_OR_MEME');
+
+    const nsfwRes = evaluateClipScores([
+      { label: LABEL_NSFW, score: 0.81 },
+      { label: LABEL_INFRA, score: 0.1 },
+    ]);
+    expect(nsfwRes.ok).toBe(false);
+    if (!nsfwRes.ok) expect(nsfwRes.code).toBe('NSFW_OR_EXPLICIT');
+
+    expect(
+      evaluateClipScores([
+        { label: LABEL_INFRA, score: 0.62 },
+        { label: LABEL_SELFIE, score: 0.2 },
+        { label: LABEL_MEME, score: 0.15 },
+      ])
+    ).toEqual({ ok: true });
+  });
+});
+
+describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fallback', () => {
+  const originalFetch = global.fetch;
+
+  installEnvGuard(
+    ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'CIVICREPORTER_CSAM_HASH_BLOCKLIST'],
+    () => {
+      global.fetch = originalFetch;
+      vi.restoreAllMocks();
+    }
+  );
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+  });
+
+  it('never forwards suspected CSAM hashes to OpenAI or Gemini and marks response terminal', async () => {
+    const payload = Buffer.from('test-csam-binary-bytes');
+    process.env.CIVICREPORTER_CSAM_HASH_BLOCKLIST = createHash('sha256').update(payload).digest('hex');
+    process.env.OPENAI_API_KEY = 'sk-test-never-called';
+    process.env.GEMINI_API_KEY = 'gem-test-never-called';
+
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const result = await moderateServerImage({
+      moderationImageDataUrl: `data:image/jpeg;base64,${payload.toString('base64')}`,
+      clientClipChecked: false,
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generateContentMock).not.toHaveBeenCalled();
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('SAFETY_POLICY_VIOLATION');
+      expect(result.terminal).toBe(true);
+    }
+  });
+
+  it('returns terminal block on OpenAI sexual/minors and skips Gemini when clientClipChecked is true', async () => {
+    const sampleDataUrl = `data:image/jpeg;base64,${Buffer.from('sample').toString('base64')}`;
+    process.env.OPENAI_API_KEY = 'sk-test';
+    process.env.GEMINI_API_KEY = 'gem-test';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [{ flagged: true, categories: { 'sexual/minors': true } }],
+      }),
+    }) as unknown as typeof fetch;
+
+    const flagged = await moderateServerImage({ moderationImageDataUrl: sampleDataUrl });
+    expect(flagged.ok).toBe(false);
+    if (!flagged.ok) {
+      expect(flagged.terminal).toBe(true);
+      expect(flagged.code).toBe('SAFETY_POLICY_VIOLATION');
+    }
+
+    delete process.env.OPENAI_API_KEY;
+    const skipped = await moderateServerImage({
+      moderationImageDataUrl: sampleDataUrl,
+      clientClipChecked: true,
+    });
+    expect(skipped).toEqual({ ok: true });
+    expect(generateContentMock).not.toHaveBeenCalled();
+  });
+
+  it('blocks off-topic/NSFW via Gemini Vision fallback and fails open on errors or malformed JSON', async () => {
+    const sampleDataUrl = `data:image/jpeg;base64,${Buffer.from('test-frame').toString('base64')}`;
+    expect(await moderateServerImage({ moderationImageDataUrl: sampleDataUrl })).toEqual({ ok: true });
+
+    process.env.GEMINI_API_KEY = 'gem-test';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({ category: 'selfie_portrait', confidence: 0.92 }),
+    });
+    const selfieRes = await moderateServerImage({
+      moderationImageDataUrl: sampleDataUrl,
+      clientClipChecked: false,
+    });
+    expect(selfieRes.ok).toBe(false);
+    if (!selfieRes.ok) expect(selfieRes.code).toBe('OFF_TOPIC_SELFIE_OR_MEME');
+
+    generateContentMock.mockResolvedValueOnce({
+      promptFeedback: { blockReason: 'SAFETY' },
+    });
+    const safetyBlock = await moderateServerImage({
+      moderationImageDataUrl: sampleDataUrl,
+      clientClipChecked: false,
+    });
+    expect(safetyBlock.ok).toBe(false);
+    if (!safetyBlock.ok) expect(safetyBlock.code).toBe('NSFW_OR_EXPLICIT');
+
+    generateContentMock.mockResolvedValueOnce({ text: 'not-valid-json' });
+    expect(
+      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl, clientClipChecked: false })
+    ).toEqual({ ok: true });
+
+    generateContentMock.mockRejectedValueOnce(new Error('429'));
+    expect(
+      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl, clientClipChecked: false })
+    ).toEqual({ ok: true });
+  });
+});
+
+describe('API route synchronous 422 gatekeeper', () => {
+  installReadOnlyServerStore();
+  installEnvGuard(['GEMINI_API_KEY']);
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+  });
+
+  it('returns HTTP 422 with { ok: false, field, code, message } across report, fix, and verify routes', async () => {
+    const textFlagged = await createReportPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/reports',
+        {
+          title: 'Ptngina deep pothole along Taft Ave',
+          category: 'roads_potholes',
+          primaryAgency: 'DPWH',
+          location: { coordinates: { lat: 14.5995, lng: 120.9842 } },
+          imageUrl: 'data:image/jpeg;base64,AAAA',
+          registeredUsername: 'QC_Commuter',
+        },
+        { 'x-forwarded-for': '127.0.0.10' }
+      )
+    );
+    expect(textFlagged.status).toBe(422);
+    const textJson = await textFlagged.json();
+    expect(textJson.field).toBe('description');
+    expect(textJson.code).toBe('PROFANITY');
+
+    process.env.GEMINI_API_KEY = 'gem-test';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({ category: 'meme_or_text_screenshot', confidence: 0.91 }),
+    });
+    const photoFlagged = await createReportPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/reports',
+        {
+          title: 'Deep pothole near Commonwealth Ave',
+          category: 'roads_potholes',
+          primaryAgency: 'DPWH',
+          location: { coordinates: { lat: 14.676, lng: 121.0437 } },
+          imageUrl: 'data:image/jpeg;base64,AAAA',
+          moderationImageDataUrl: 'data:image/jpeg;base64,AAAA',
+          clientClipChecked: false,
+          clientId: 'dev-test-client-1',
+          registeredUsername: 'QC_Commuter',
+        },
+        { 'x-forwarded-for': '127.0.0.13' }
+      )
+    );
+    expect(photoFlagged.status).toBe(422);
+    const photoJson = await photoFlagged.json();
+    expect(photoJson.field).toBe('photo');
+    expect(photoJson.code).toBe('OFF_TOPIC_SELFIE_OR_MEME');
+
+    const fixRes = await fixReportPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/reports/7K4M9P/fix',
+        { hasPhoto: false, notes: '0917 555 0199 call this number', contributorAlias: 'QC_Commuter' },
+        { 'x-forwarded-for': '127.0.0.11' }
+      ),
+      { params: Promise.resolve({ id: '7K4M9P' }) }
+    );
+    expect(fixRes.status).toBe(422);
+    expect((await fixRes.json()).code).toBe('DOXXING_PHONE');
+
+    const verifyRes = await verifyReportPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/reports/7K4M9P/verify',
+        { verified: true, registeredUsername: 'DPWH_Official' },
+        { 'x-forwarded-for': '127.0.0.12' }
+      ),
+      { params: Promise.resolve({ id: '7K4M9P' }) }
+    );
+    expect(verifyRes.status).toBe(422);
+    expect((await verifyRes.json()).code).toBe('IMPERSONATION');
+  });
+});

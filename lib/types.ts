@@ -1,0 +1,333 @@
+export const DB_SCHEMA_VERSION = 3;
+
+export const AGENCY_IDS = [
+  'DPWH',
+  'MMDA',
+  'LGU_BARANGAY',
+  'PROVINCIAL_LGU',
+  'DENR_EMB',
+  'MERALCO_COOP',
+  'MWSS_WATER',
+  'DOTR_LTFRB',
+  'TELCO_DICT',
+  'BFP_PNP',
+] as const;
+
+export type AgencyId = (typeof AGENCY_IDS)[number];
+
+export const ISSUE_CATEGORIES = [
+  'roads_potholes',
+  'spaghetti_wires',
+  'flooding_drainage',
+  'garbage_sanitation',
+  'streetlights_power',
+  'public_transit',
+  'water_leaks',
+  'sidewalk_hazards',
+  'illegal_parking_obstruction',
+  'encroachment_easement',
+  'traffic_signals_signs',
+  'bridges_structures',
+  'fallen_trees_vegetation',
+  'environmental_pollution',
+] as const;
+
+export type IssueCategory = (typeof ISSUE_CATEGORIES)[number];
+
+export type ReportStatus =
+  | 'reported'
+  | 'viral_neglect'
+  | 'acknowledged'
+  | 'in_progress'
+  | 'resolved';
+
+export type ReportSeverity = 'critical' | 'high' | 'moderate';
+
+export interface GeoCoordinates {
+  lat: number;
+  lng: number;
+}
+
+export type ReverseGeocodeRoadClass =
+  | 'national_highway'
+  | 'city_arterial'
+  | 'local_street_or_alley'
+  | 'unknown';
+
+export type VisualRoadEnvironment =
+  | 'narrow_alley_eskinita'
+  | 'residential_side_street'
+  | 'major_highway_arterial'
+  | 'transit_station_facility'
+  | 'unknown';
+
+export interface AgencyContradictionAdjustment {
+  reasonCode: 'photo_shows_local_alley' | 'photo_shows_major_highway';
+  originalAgency: AgencyId;
+  adjustedAgency: AgencyId;
+  badgeLabel: string;
+  explanation: string;
+}
+
+export interface ReportLocation {
+  street: string;
+  barangay: string;
+  city: string;
+  province: string;
+  regionId?: string;
+  region?: string;
+  landmark?: string;
+  coordinates?: GeoCoordinates;
+}
+
+/**
+ * Normalized persisted entity for a citizen fix verification proof.
+ * Stored independently from `ReportRecord` so proof photos do not bloat feed documents.
+ */
+export interface FixProofRecord {
+  id: string;
+  schemaVersion: number;
+  reportId: string;
+  imageUrl: string;
+  imageBytes?: number;
+  submittedAt: string;
+  contributorAlias: string;
+  notes?: string;
+  isDemo?: boolean;
+  compactedAt?: string | null;
+  archivedAt?: string | null;
+}
+
+/**
+ * Normalized persisted entity for a civic hazard report.
+ * `id` (6-char uppercase Crockford Base32, e.g. `7K4M9P`) is the sole canonical heading/identifier.
+ * All other attributes under `id` may vary and display titles are derived dynamically on read.
+ */
+export interface ReportRecord {
+  id: string;
+  schemaVersion: number;
+  description?: string;
+  category: IssueCategory;
+  primaryAgency: AgencyId;
+  secondaryAgencies?: AgencyId[];
+  agencyRationale: string;
+  location: ReportLocation;
+  imageUrl: string;
+  secondaryImageUrl?: string;
+  imageThumbnailUrl?: string;
+  imageSizeKb: number;
+  imageBytes?: number;
+  verificationsCount: number;
+  fixVotesCount: number;
+  fixPhotosCount: number;
+  status: ReportStatus;
+  severity: ReportSeverity;
+  anonymousAlias: string;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string | null;
+  compactedAt?: string | null;
+  isDemo?: boolean;
+  archivedAt?: string | null;
+}
+
+/**
+ * Persistent server-bound device identity mapping a device public key to a silent-registered username.
+ */
+export interface DeviceIdentityRecord {
+  deviceId: string;
+  publicKeyJwk?: JsonWebKey | null;
+  username: string | null;
+  usernameNormalized?: string | null;
+  lockedAt?: string | null;
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ActivityActionType = 'reported' | 'verified' | 'fixed' | 'saved';
+
+export interface ActivityEventRecord {
+  id: string;
+  reportId: string;
+  action: ActivityActionType;
+  occurredAt: string;
+  titleSnapshot?: string;
+  locationSnapshot?: string;
+}
+
+/**
+ * Per-client interaction state kept separate from shared report records.
+ */
+export interface ClientInteractionState {
+  schemaVersion: number;
+  environmentMode?: 'demo' | 'production';
+  clientId: string;
+  username?: string;
+  usernameLockedAt?: string;
+  verifiedReportIds: string[];
+  fixedVoteReportIds: string[];
+  savedReportIds?: string[];
+  authoredReportIds?: string[];
+  activityEvents?: ActivityEventRecord[];
+  updatedAt: string;
+}
+
+export type ExplorePreset = 'all' | 'near_me' | 'saved';
+export type DateRangePreset = 'all' | 'week' | 'month' | 'custom';
+
+export interface NormalizedGeoFilter {
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  source: 'gps' | 'pin';
+  label?: string;
+}
+
+export interface SystemConfigLimits {
+  maxDailyReports: number;
+  maxStorageBytes: number;
+  maxReportsPerIp24h: number;
+  forceReadOnly: boolean;
+}
+
+export type ThrottleStage = 'normal' | 'elevated' | 'read_only';
+
+export type SystemStatusCode =
+  | 'FORCE_READ_ONLY'
+  | 'STORAGE_QUOTA_REACHED'
+  | 'SPIKE_THROTTLE_ACTIVE'
+  | 'DAILY_QUOTA_REACHED'
+  | 'ELEVATED_TRAFFIC_THROTTLE';
+
+export interface SpikeSignalsSnapshot {
+  recentBurstCount: number;
+  recentDistinctIps: number;
+  recentRejectionCount: number;
+  highVelocity: boolean;
+  distributedChurn: boolean;
+  dailyVolumePressure: boolean;
+  dailyCapReached: boolean;
+  storagePressure: boolean;
+  elevatedAbuseRate: boolean;
+}
+
+export interface SystemStatusResponse {
+  canSubmit: boolean;
+  readOnly: boolean;
+  throttleStage?: ThrottleStage;
+  reason?: string;
+  code?: SystemStatusCode;
+  dailyReportsCount?: number;
+  storageBytesUsed?: number;
+  spikeSignals?: SpikeSignalsSnapshot;
+  limits: SystemConfigLimits;
+}
+
+export interface IpSubmissionEntry {
+  ipHash: string;
+  createdAt: string;
+}
+
+/**
+ * Normalized multi-collection database snapshot (used by server store & versioned local cache).
+ */
+export interface NormalizedDatabaseState {
+  schemaVersion: number;
+  updatedAt: string;
+  appliedMigrations: string[];
+  reports: Record<string, ReportRecord>;
+  fixProofs: Record<string, FixProofRecord>;
+  verificationsByReport: Record<string, string[]>;
+  fixVotesByReport: Record<string, string[]>;
+  deviceIdentities?: Record<string, DeviceIdentityRecord>;
+  systemConfig?: Partial<SystemConfigLimits>;
+  ipSubmissions?: IpSubmissionEntry[];
+}
+
+/**
+ * Hydrated proof shape consumed by UI components.
+ */
+export interface FixProof {
+  id: string;
+  reportId?: string;
+  imageUrl: string;
+  submittedAt: string;
+  contributorAlias: string;
+  notes?: string;
+}
+
+/**
+ * Hydrated read-model combining canonical `id` + mutable `ReportRecord` attributes
+ * + `displayTitle` (derived dynamically) + `FixProof[]` + computed resolution metrics
+ * + current visitor interaction flags.
+ */
+export interface UrbanReport {
+  id: string;
+  schemaVersion?: number;
+  displayTitle: string;
+  description: string;
+  category: IssueCategory;
+  primaryAgency: AgencyId;
+  secondaryAgencies?: AgencyId[];
+  agencyRationale: string;
+  location: ReportLocation;
+  imageUrl: string;
+  secondaryImageUrl?: string;
+  imageThumbnailUrl?: string;
+  imageSizeKb: number;
+  imageBytes?: number;
+
+  // Crowdsourced Verification / Public Notice (Upvote / "Been Here")
+  verificationsCount: number;
+  userVerified?: boolean;
+
+  // Removal & Fixed voting mechanism with deterministic logic (derived on read)
+  fixVotesCount: number; // Regular votes (+1 point)
+  fixPhotosCount: number; // Votes with photo proof (+5 points each, heavier!)
+  fixProofs: FixProof[];
+  fixScore: number; // Weighted points: (fixVotesCount * 1) + (fixPhotosCount * 5)
+  fixThreshold: number; // Deterministic points required for resolution
+  fixPercentage: number; // Progress percentage (0 - 100%)
+  isLikelyFixed: boolean; // Flagged when fixScore >= fixThreshold or strong photo quorum
+  userVotedFixed?: boolean;
+
+  status: ReportStatus;
+  createdAt: string;
+  updatedAt?: string;
+  severity: ReportSeverity;
+  anonymousAlias: string;
+  userSaved?: boolean;
+}
+
+export interface AgencyInfo {
+  id: AgencyId;
+  code: string;
+  shortName: string;
+  fullName: string;
+  filipinoName?: string;
+  jurisdiction: string;
+  primaryResponsibilities: string[];
+  hotline: string;
+  phoneCallNumber: string;
+  email: string;
+  smsNumber?: string;
+  complaintPortalUrl?: string;
+  portalName?: string;
+  socialHandle: string;
+  color: string;
+  accentBg: string;
+  badgeBorder: string;
+  logoPlaceholder?: string;
+}
+
+export interface BlameAggregate {
+  agencyId: AgencyId;
+  agencyInfo: AgencyInfo;
+  totalReports: number;
+  totalUpvotes: number;
+  totalResolved: number;
+  criticalReportsCount: number;
+  topCategories: { category: IssueCategory; count: number }[];
+  neglectScore: number; // 0 - 100 based on public upvotes/notice, volume and unresolved ratio
+}

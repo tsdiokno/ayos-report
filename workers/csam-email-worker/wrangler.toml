@@ -1,0 +1,12 @@
+name = "ayosreport-csam-email-worker"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Public app base URL hosting /api/internal/csam-alert (override via Cloudflare Dashboard or wrangler deploy)
+APP_URL = "https://your-ayosreport-domain.pages.dev"
+# Optional backup inbox verified in Cloudflare Email Routing
+# FORWARD_ALERT_EMAIL = "compliance@yourdomain.ph"
+
+# Required secret (set via `wrangler secret put CSAM_WEBHOOK_SECRET`):
+# CSAM_WEBHOOK_SECRET

@@ -1,0 +1,78 @@
+'use client';
+
+import React from 'react';
+import { Check } from 'lucide-react';
+import { UrbanReport } from '@/lib/types';
+import { AgencyContactActions } from '../AgencyContactActions';
+import { Button } from '../Button';
+
+interface UploadSuccessViewProps {
+  report: UrbanReport;
+  mode?: 'submitted' | 'confirmed_existing';
+  onDone: () => void;
+}
+
+export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
+  report,
+  mode = 'submitted',
+  onDone,
+}) => {
+  const isConfirmedExisting = mode === 'confirmed_existing';
+
+  return (
+    <div className="overflow-y-auto p-5 space-y-4 flex-1 bg-stone-100/70">
+      {/* Success Summary Banner */}
+      <div className="bg-positive-100 border border-positive-300 rounded-xl p-4 flex items-start gap-3 shadow-2xs">
+        <div className="w-10 h-10 rounded-full bg-positive border border-positive-600/50 flex items-center justify-center shrink-0 text-white">
+          <Check className="w-5 h-5 stroke-[3]" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[11px] font-bold text-stone-700">
+              {isConfirmedExisting ? 'Thank you! Confirmation added' : 'Live on Public Feed'}
+            </span>
+            <span aria-hidden="true" className="text-stone-400">
+              ·
+            </span>
+            <a
+              href={`/r/${report.id}`}
+              className="text-xs font-semibold tabular-nums tracking-wide text-stone-700 hover:text-stone-950 underline"
+            >
+              /r/{report.id}
+            </a>
+          </div>
+          <h3 className="text-sm font-black text-stone-950 mt-1 leading-snug">
+            <span className="text-stone-500 font-semibold tabular-nums tracking-wide mr-1.5">
+              #{report.id}
+            </span>
+            <span>{report.displayTitle}</span>
+          </h3>
+          <p className="text-xs text-stone-600 mt-0.5">
+            {report.location.street}, {report.location.city}
+          </p>
+          {isConfirmedExisting && (
+            <p className="text-[11px] text-stone-700 mt-1.5 leading-snug">
+              We added your &ldquo;I&apos;ve been here&rdquo; confirmation to this report instead of creating a duplicate.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Delegated Agency Contact & Action Options */}
+      <AgencyContactActions report={report} />
+
+      {/* Done CTA */}
+      <div className="pt-1">
+        <Button
+          variant="default"
+          size="lg"
+          fullWidth
+          onClick={onDone}
+          className="font-bold"
+        >
+          <span>Done & View Feed</span>
+        </Button>
+      </div>
+    </div>
+  );
+};

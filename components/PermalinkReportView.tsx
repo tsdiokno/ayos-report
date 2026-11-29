@@ -1,0 +1,356 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Bookmark,
+  Check,
+  CheckCircle2,
+  Eye,
+  Megaphone,
+  Share2,
+  Wrench,
+} from 'lucide-react';
+import { UrbanReport } from '@/lib/types';
+import { CATEGORY_LABELS } from '@/lib/agencies';
+import { getCoordinatesForReport } from '@/lib/photoMetadata';
+import { formatActivityTimestamp } from '@/lib/activityFormat';
+import { formatFullLocationReadout, formatReportDate } from '@/lib/reportTitle';
+import {
+  buildReportHistoryTimeline,
+  buildReportMediaSlides,
+  buildReportShareText,
+  getDistinctDescription,
+} from '@/lib/reportDetailUtils';
+import {
+  getReportsServerSnapshot,
+  getReportsSnapshot,
+  subscribeStorage,
+  syncReportsFromServer,
+  toggleSaveReport,
+  toggleUpvote,
+  voteReportFixed,
+} from '@/lib/storage';
+import { initDeviceAuth } from '@/lib/deviceAuth';
+import { FixedStatusPill } from './FixedStatusPill';
+import { AgencyContactActions } from './AgencyContactActions';
+import { ReportMediaViewer } from './report-detail/ReportMediaViewer';
+import { ReportCopyIdButton } from './report-detail/ReportCopyIdButton';
+import { ReportActivityTimeline } from './report-detail/ReportActivityTimeline';
+import { Button, buttonVariants } from './Button';
+import { APP_NAME } from '@/lib/brand';
+
+const ReportPinMap = dynamic(
+  () => import('./ReportPinMap').then((m) => m.ReportPinMap),
+  { ssr: false }
+);
+const BeenHereModal = dynamic(
+  () => import('./BeenHereModal').then((m) => m.BeenHereModal),
+  { ssr: false }
+);
+const MarkFixedModal = dynamic(
+  () => import('./MarkFixedModal').then((m) => m.MarkFixedModal),
+  { ssr: false }
+);
+const RemoveBookmarkModal = dynamic(
+  () => import('./RemoveBookmarkModal').then((m) => m.RemoveBookmarkModal),
+  { ssr: false }
+);
+
+interface PermalinkReportViewProps {
+  initialReport: UrbanReport;
+}
+
+export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initialReport }) => {
+  const storeReports = useSyncExternalStore(
+    subscribeStorage,
+    getReportsSnapshot,
+    getReportsServerSnapshot
+  );
+
+  useEffect(() => {
+    void initDeviceAuth().then(() => syncReportsFromServer());
+  }, []);
+
+  const report = useMemo(() => {
+    return storeReports.find((r) => r.id === initialReport.id) || initialReport;
+  }, [storeReports, initialReport]);
+
+  const [shareCopied, setShareCopied] = useState(false);
+  const [activeMediaIndex, setActiveMediaIndex] = useState(() =>
+    initialReport.isLikelyFixed && (initialReport.fixProofs?.length || 0) > 0
+      ? initialReport.fixProofs.length
+      : 0
+  );
+  const [isBeenHereOpen, setIsBeenHereOpen] = useState(false);
+  const [isMarkFixedOpen, setIsMarkFixedOpen] = useState(false);
+  const [isRemoveBookmarkOpen, setIsRemoveBookmarkOpen] = useState(false);
+  const topContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const mediaItems = useMemo(() => buildReportMediaSlides(report), [report]);
+  const historyItems = useMemo(() => buildReportHistoryTimeline(report), [report]);
+
+  const categoryLabel = CATEGORY_LABELS[report.category]?.label || 'Civic Issue';
+  const fullLocationReadout = formatFullLocationReadout(report.location);
+  const formattedDate = formatReportDate(report.createdAt);
+  const coordinates = getCoordinatesForReport(report);
+  const proofPhotosCount = Math.max(report.fixProofs?.length || 0, report.fixPhotosCount || 0);
+  const fixedCount = (report.fixVotesCount || 0) + proofPhotosCount;
+  const safeMediaIndex = Math.max(0, Math.min(activeMediaIndex, mediaItems.length - 1));
+  const isSaved = Boolean(report.userSaved);
+  const isConfirmedBeenHere = Boolean(report.userVerified);
+  const distinctDescription = getDistinctDescription(report);
+
+  const handleShare = async () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const textToCopy = buildReportShareText(report, origin);
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(textToCopy);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2000);
+    }
+  };
+
+  const handleBookmarkClick = () => {
+    if (isSaved) {
+      setIsRemoveBookmarkOpen(true);
+      return;
+    }
+    toggleSaveReport(report.id);
+  };
+
+  return (
+    <div className="min-h-screen bg-stone-100 text-stone-950 flex flex-col">
+      {/* Top Bar */}
+      <header className="w-full bg-stone-50 border-b border-stone-200 sticky top-0 z-30">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <Link
+            href="/"
+            className={buttonVariants({
+              variant: 'ghost',
+              size: 'sm',
+              className: 'min-h-[44px] px-3 -ml-2 text-xs sm:text-sm text-stone-800',
+            })}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Feed</span>
+          </Link>
+
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 font-black text-base tracking-tight text-stone-950 hover:text-stone-700 transition-colors"
+          >
+            <span className="w-7 h-7 rounded-xl bg-yellow-400 text-white flex items-center justify-center shadow-xs">
+              <Megaphone className="w-3.5 h-3.5 stroke-[2.5]" />
+            </span>
+            <span className="whitespace-nowrap">{APP_NAME}</span>
+          </Link>
+        </div>
+      </header>
+
+      <main
+        ref={topContainerRef}
+        className="max-w-2xl w-full mx-auto px-0 sm:px-6 py-4 sm:py-6 space-y-4 flex-1"
+      >
+        <div className="bg-stone-50 border-y sm:border border-stone-200 sm:rounded-xl shadow-2xs overflow-hidden">
+          {/* Header Metadata, Tap-to-Copy #ID & Heading */}
+          <div className="p-4 sm:p-5 space-y-1.5 border-b border-stone-200">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-stone-500 flex-wrap pt-0.5">
+                <ReportCopyIdButton reportId={report.id} />
+              </div>
+
+              <Button
+                variant="ghost"
+                size="icon-md"
+                active={isSaved}
+                onClick={handleBookmarkClick}
+                aria-label={isSaved ? 'Remove report from Saved' : 'Save report'}
+                aria-pressed={isSaved}
+                className={`-mr-2 -mt-2 shrink-0 ${
+                  isSaved
+                    ? 'text-stone-950'
+                    : 'text-stone-400 hover:text-stone-900'
+                }`}
+              >
+                <Bookmark
+                  className={`w-5 h-5 ${isSaved ? 'fill-stone-950 text-stone-950' : ''}`}
+                  strokeWidth={2}
+                />
+              </Button>
+            </div>
+
+            <h1 className="text-lg sm:text-xl font-black text-stone-950 leading-snug break-words">
+              {report.isLikelyFixed && <FixedStatusPill tone="muted" />}
+              <span>{fullLocationReadout}</span>
+            </h1>
+
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0 text-xs text-stone-500">
+              <span className="font-medium" suppressHydrationWarning>
+                Posted {formattedDate}
+              </span>
+              <span aria-hidden="true" className="text-stone-300">·</span>
+              <span className="font-semibold text-stone-700">{categoryLabel}</span>
+            </div>
+          </div>
+
+          {/* Body Content */}
+          <div className="p-4 sm:p-5 space-y-4 bg-stone-100/60">
+            <ReportMediaViewer
+              reportId={report.id}
+              displayTitle={report.displayTitle}
+              mediaItems={mediaItems}
+              activeIndex={safeMediaIndex}
+              onSelectIndex={setActiveMediaIndex}
+            />
+
+            <ReportPinMap coordinates={coordinates} />
+
+            {/* Narrative */}
+            <div className="space-y-2 px-1 text-xs sm:text-[13px] text-stone-800 leading-relaxed">
+              {distinctDescription && (
+                <p className="text-stone-950 font-medium">{distinctDescription}</p>
+              )}
+
+              <p>
+                Submitted by {report.anonymousAlias || 'a verified citizen'}{' '}
+                <span className="tabular-nums" suppressHydrationWarning>
+                  {formatActivityTimestamp(report.createdAt)}
+                </span>
+                .{' '}
+                <span className="tabular-nums font-semibold">
+                  {report.verificationsCount.toLocaleString()}
+                </span>{' '}
+                {report.verificationsCount === 1 ? 'person has' : 'people have'} confirmed seeing this issue so far.
+              </p>
+            </div>
+
+            {/* Actions & Resolution Status */}
+            <div className="p-3.5 sm:p-4 bg-stone-50 rounded-xl border border-stone-200 shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-xs sm:text-[13px] text-stone-900 font-medium">
+                    {fixedCount === 0
+                      ? 'Zero people have seen this fixed.'
+                      : `${fixedCount} ${fixedCount === 1 ? 'person has' : 'people have'} seen this fixed.`}
+                  </p>
+                  {report.fixScore > 0 && (
+                    <p className="text-[11px] text-positive font-semibold tabular-nums">
+                      {report.fixPercentage}% fix progress
+                    </p>
+                  )}
+                </div>
+
+                {mediaItems.length > 1 && safeMediaIndex === 0 && (
+                  <Button
+                    variant="positive"
+                    size="md"
+                    onClick={() => {
+                      setActiveMediaIndex(1);
+                      topContainerRef.current?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="px-3.5 text-xs whitespace-nowrap"
+                  >
+                    See proof
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-stone-200/70">
+                {report.isLikelyFixed ? (
+                  <div className="min-h-[44px] flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+                    <CheckCircle2 className="w-4 h-4 text-positive-600 shrink-0" strokeWidth={2.2} />
+                    <span>Likely fixed. Thank you!</span>
+                  </div>
+                ) : (
+                  <>
+                    <Button
+                      variant="default"
+                      size="md"
+                      active={isConfirmedBeenHere}
+                      onClick={() => setIsBeenHereOpen(true)}
+                      aria-pressed={isConfirmedBeenHere}
+                      className="flex-1 px-3.5 text-xs text-stone-800"
+                    >
+                      {isConfirmedBeenHere ? (
+                        <Check className="w-3.5 h-3.5 text-positive-600 shrink-0" strokeWidth={2.5} />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>I saw this too ({report.verificationsCount})</span>
+                    </Button>
+
+                    <Button
+                      variant="default"
+                      size="md"
+                      onClick={() => setIsMarkFixedOpen(true)}
+                      className="flex-1 px-3.5 text-xs text-stone-800"
+                    >
+                      <Wrench className="w-3.5 h-3.5 shrink-0" />
+                      <span>Fixed</span>
+                    </Button>
+                  </>
+                )}
+
+                <Button
+                  variant={shareCopied ? 'positive' : 'default'}
+                  size="md"
+                  onClick={handleShare}
+                  className="text-xs whitespace-nowrap"
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            <ReportActivityTimeline items={historyItems} />
+
+            {!report.isLikelyFixed && <AgencyContactActions report={report} />}
+          </div>
+        </div>
+      </main>
+
+      {isBeenHereOpen && (
+        <BeenHereModal
+          isOpen={isBeenHereOpen}
+          onClose={() => setIsBeenHereOpen(false)}
+          report={report}
+          onToggleBeenHere={(candidateUsername) => toggleUpvote(report.id, candidateUsername)}
+        />
+      )}
+
+      {isMarkFixedOpen && (
+        <MarkFixedModal
+          isOpen={isMarkFixedOpen}
+          onClose={() => setIsMarkFixedOpen(false)}
+          report={report}
+          onVoteFixed={voteReportFixed}
+        />
+      )}
+
+      {isRemoveBookmarkOpen && (
+        <RemoveBookmarkModal
+          isOpen={isRemoveBookmarkOpen}
+          reportTitle={`#${report.id} ${report.displayTitle}`}
+          onCancel={() => setIsRemoveBookmarkOpen(false)}
+          onConfirmRemove={() => {
+            setIsRemoveBookmarkOpen(false);
+            toggleSaveReport(report.id);
+          }}
+        />
+      )}
+    </div>
+  );
+};

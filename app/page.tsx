@@ -1,0 +1,366 @@
+'use client';
+
+import React, { useState, useMemo, useEffect, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
+import { Header } from '@/components/Header';
+import { FloatingDock, PrimaryNavTab } from '@/components/MobileTabBar';
+import { ReportCard } from '@/components/ReportCard';
+import { FilterBar } from '@/components/FilterBar';
+import { ExploreEmptyState } from '@/components/ExploreEmptyState';
+import { InstallAppBanner } from '@/components/InstallAppBanner';
+import { AlertBanner } from '@/components/ModalPrimitives';
+
+const NearMeConsentModal = dynamic(
+  () => import('@/components/NearMeConsentModal').then((m) => m.NearMeConsentModal),
+  { ssr: false }
+);
+
+const UploadModal = dynamic(
+  () => import('@/components/UploadModal').then((m) => m.UploadModal),
+  { ssr: false }
+);
+const ActivityHub = dynamic(
+  () => import('@/components/ActivityHub').then((m) => m.ActivityHub),
+  { ssr: false }
+);
+const DropPinFilterModal = dynamic(
+  () => import('@/components/DropPinFilterModal').then((m) => m.DropPinFilterModal),
+  { ssr: false }
+);
+const AgencyLeaderboardModal = dynamic(
+  () => import('@/components/AgencyLeaderboardModal').then((m) => m.AgencyLeaderboardModal),
+  { ssr: false }
+);
+const FaqModal = dynamic(
+  () => import('@/components/FaqModal').then((m) => m.FaqModal),
+  { ssr: false }
+);
+const FromDevelopersModal = dynamic(
+  () => import('@/components/FromDevelopersModal').then((m) => m.FromDevelopersModal),
+  { ssr: false }
+);
+const ExploreMapView = dynamic(
+  () => import('@/components/ExploreMapView').then((m) => m.ExploreMapView),
+  { ssr: false }
+);
+const InstallAppModal = dynamic(
+  () => import('@/components/InstallAppModal').then((m) => m.InstallAppModal),
+  { ssr: false }
+);
+import { useExploreFilters } from '@/hooks/useExploreFilters';
+import { useInstallBanner } from '@/hooks/useInstallBanner';
+import { useSystemStatus } from '@/hooks/useSystemStatus';
+import type { VoteFixedPayload } from '@/hooks/useMarkFixedForm';
+import {
+  subscribeStorage,
+  getReportsSnapshot,
+  getReportsServerSnapshot,
+  syncReportsFromServer,
+  toggleUpvote,
+  toggleSaveReport,
+  voteReportFixed,
+  addReport,
+  getStoredActivityEvents,
+  getStoredAuthoredReportIds,
+} from '@/lib/storage';
+import { initDeviceAuth } from '@/lib/deviceAuth';
+import { UrbanReport } from '@/lib/types';
+
+export default function HomePage() {
+  const reports = useSyncExternalStore(
+    subscribeStorage,
+    getReportsSnapshot,
+    getReportsServerSnapshot
+  );
+
+  useEffect(() => {
+    void initDeviceAuth().then(() => syncReportsFromServer());
+  }, []);
+
+  const [currentTab, setCurrentTab] = useState<PrimaryNavTab>('explore');
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [isDropPinModalOpen, setIsDropPinModalOpen] = useState(false);
+  const [isAgencyLeaderboardOpen, setIsAgencyLeaderboardOpen] = useState(false);
+  const [isFaqOpen, setIsFaqOpen] = useState(false);
+  const [isFromDevelopersOpen, setIsFromDevelopersOpen] = useState(false);
+
+  const systemStatus = useSystemStatus();
+  const explore = useExploreFilters(reports);
+  const installBanner = useInstallBanner();
+
+  const handleUpvote = (
+    reportId: string,
+    candidateUsername?: string,
+    options?: { forceVerify?: boolean }
+  ) => toggleUpvote(reportId, candidateUsername, options);
+
+  const handleToggleSave = (reportId: string) => {
+    toggleSaveReport(reportId);
+  };
+
+  const handleVoteFixed = async (params: VoteFixedPayload) => voteReportFixed(params);
+
+  const handleAddReport = async (
+    newReport: UrbanReport,
+    turnstileToken?: string,
+    candidateUsername?: string,
+    moderationImageDataUrl?: string,
+    clientClipChecked?: boolean,
+    moderationMeta?: {
+      r2Key?: string;
+      csamProbeToken?: string;
+      photoClearanceToken?: string;
+      draftDeleteToken?: string;
+    }
+  ) => {
+    const result = await addReport(
+      newReport,
+      turnstileToken,
+      candidateUsername,
+      moderationImageDataUrl,
+      clientClipChecked,
+      moderationMeta
+    );
+    if (result.ok) {
+      setCurrentTab('explore');
+      explore.setActivePreset('all');
+      explore.setSortMode('recent');
+    }
+    return result;
+  };
+
+  const handleFilterByAgencyFromLeaderboard = (agencyId: string) => {
+    explore.setSelectedAgency(agencyId);
+    setCurrentTab('explore');
+    if (explore.activePreset === 'saved') {
+      explore.setActivePreset('all');
+    }
+  };
+
+  const authoredReportIds = useMemo(() => {
+    void reports;
+    return typeof window !== 'undefined' ? getStoredAuthoredReportIds() : [];
+  }, [reports]);
+
+  const activityEvents = useMemo(() => {
+    void reports;
+    return typeof window !== 'undefined' ? getStoredActivityEvents() : [];
+  }, [reports]);
+
+  return (
+    <div className="min-h-screen bg-stone-100 text-stone-950 flex flex-col pb-24 sm:pb-28">
+      <Header
+        currentTab={currentTab}
+        setCurrentTab={setCurrentTab}
+        onOpenAgencyLeaderboard={() => setIsAgencyLeaderboardOpen(true)}
+        onOpenFaq={() => setIsFaqOpen(true)}
+        onOpenFromDevelopers={() => setIsFromDevelopersOpen(true)}
+        onOpenInstallGuide={
+          !installBanner.isStandalone ? installBanner.openModal : undefined
+        }
+      />
+
+      <main className="max-w-5xl w-full mx-auto px-0 sm:px-6 py-4 sm:py-6 flex-1">
+        <div className="max-w-2xl mx-auto w-full px-3 sm:px-0">
+          <InstallAppBanner
+            isVisible={installBanner.shouldShowBanner}
+            os={installBanner.detectedPlatform.os}
+            canTriggerNativePrompt={installBanner.canTriggerNativePrompt}
+            onTriggerNativeInstall={installBanner.triggerNativeInstall}
+            onOpenInstructions={installBanner.openModal}
+            onDismiss={installBanner.dismissForSession}
+            onSuppressPermanently={installBanner.suppressPermanently}
+          />
+        </div>
+        {currentTab === 'explore' ? (
+          <div className="max-w-2xl mx-auto w-full space-y-3 sm:space-y-4">
+            {!systemStatus.canSubmit && (
+              <div className="px-3 sm:px-0">
+                <AlertBanner
+                  message={
+                    systemStatus.reason ||
+                    'Read-only mode active: new submissions and fixes are paused while traffic cools down. Public map browsing, upvotes, and agency hotlines remain online.'
+                  }
+                />
+              </div>
+            )}
+
+            <FilterBar
+              activePreset={explore.activePreset}
+              onSelectPreset={explore.handleSelectPreset}
+              geoFilter={explore.geoFilter}
+              onClearGeoFilter={explore.handleClearGeoFilter}
+              onOpenPinModal={() => setIsDropPinModalOpen(true)}
+              savedCount={explore.savedCount}
+              searchQuery={explore.searchQuery}
+              setSearchQuery={explore.setSearchQuery}
+              selectedRegion={explore.selectedRegion}
+              onSelectRegion={explore.handleSelectRegion}
+              selectedCity={explore.selectedCity}
+              onSelectCity={explore.handleSelectCity}
+              selectedBarangay={explore.selectedBarangay}
+              onSelectBarangay={explore.handleSelectBarangay}
+              selectedCategory={explore.selectedCategory}
+              setSelectedCategory={explore.setSelectedCategory}
+              selectedAgency={explore.selectedAgency}
+              setSelectedAgency={explore.setSelectedAgency}
+              statusFilter={explore.statusFilter}
+              setStatusFilter={explore.setStatusFilter}
+              datePreset={explore.datePreset}
+              setDatePreset={explore.handleSetDatePreset}
+              customDateFrom={explore.customDateFrom}
+              setCustomDateFrom={explore.setCustomDateFrom}
+              customDateTo={explore.customDateTo}
+              setCustomDateTo={explore.setCustomDateTo}
+              sortMode={explore.sortMode}
+              setSortMode={explore.setSortMode}
+              onClearAllFilters={explore.handleClearAllFilters}
+              totalFilteredCount={explore.filteredItems.length}
+              viewMode={viewMode}
+              onChangeViewMode={setViewMode}
+            />
+
+            {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (
+              viewMode === 'map' ? (
+                <ExploreMapView
+                  items={explore.filteredItems}
+                  geoFilter={explore.geoFilter}
+                  onSelectAgency={(agencyId) => {
+                    explore.setSelectedAgency(agencyId);
+                    setViewMode('list');
+                  }}
+                />
+              ) : (
+                <div className="space-y-2.5 sm:space-y-4">
+                  {explore.filteredItems.map(({ report, distanceKm }, index) => (
+                    <ReportCard
+                      key={report.id}
+                      report={report}
+                      rankIndex={index}
+                      onUpvote={handleUpvote}
+                      onVoteFixed={handleVoteFixed}
+                      onToggleSave={handleToggleSave}
+                      distanceKm={distanceKm}
+                      onSelectAgency={(agencyId) => explore.setSelectedAgency(agencyId)}
+                    />
+                  ))}
+                </div>
+              )
+            ) : (
+              <ExploreEmptyState
+                isNearMeAwaitingLocation={explore.isNearMeAwaitingLocation}
+                nearMeStatus={explore.nearMeStatus}
+                activePreset={explore.activePreset}
+                savedCount={explore.savedCount}
+                geoFilter={explore.geoFilter}
+                totalReportsCount={reports.length}
+                onTriggerNativeGeolocation={explore.triggerNativeGeolocation}
+                onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
+                onSelectPreset={explore.handleSelectPreset}
+                onClearAllFilters={explore.handleClearAllFilters}
+                onOpenUploadModal={() => setIsUploadOpen(true)}
+              />
+            )}
+          </div>
+        ) : (
+          <ActivityHub
+            reports={reports}
+            authoredReportIds={authoredReportIds}
+            activityEvents={activityEvents}
+            onExploreAll={() => {
+              setCurrentTab('explore');
+              explore.handleSelectPreset('all');
+            }}
+            onOpenReportModal={() => setIsUploadOpen(true)}
+            onUpvote={handleUpvote}
+            onToggleSave={handleToggleSave}
+            onVoteFixed={handleVoteFixed}
+          />
+        )}
+      </main>
+
+      <FloatingDock
+        currentTab={currentTab}
+        setCurrentTab={setCurrentTab}
+        onOpenReportModal={() => setIsUploadOpen(true)}
+        isReadOnly={!systemStatus.canSubmit}
+      />
+
+      {explore.isNearMeConsentOpen && (
+        <NearMeConsentModal
+          isOpen={explore.isNearMeConsentOpen}
+          onConfirm={explore.handleConfirmNearMeConsent}
+          onCancel={explore.handleCancelNearMeConsent}
+        />
+      )}
+
+      {isDropPinModalOpen && (
+        <DropPinFilterModal
+          isOpen={isDropPinModalOpen}
+          initialCoordinates={
+            explore.geoFilter
+              ? { lat: explore.geoFilter.lat, lng: explore.geoFilter.lng }
+              : explore.lastGeoCenter
+          }
+          radiusKm={8}
+          onConfirm={(nextGeo) => {
+            setIsDropPinModalOpen(false);
+            explore.applyGeoFilter(nextGeo);
+          }}
+          onClose={() => setIsDropPinModalOpen(false)}
+        />
+      )}
+
+      {isAgencyLeaderboardOpen && (
+        <AgencyLeaderboardModal
+          isOpen={isAgencyLeaderboardOpen}
+          onClose={() => setIsAgencyLeaderboardOpen(false)}
+          aggregates={explore.blameAggregates}
+          onFilterByAgency={handleFilterByAgencyFromLeaderboard}
+        />
+      )}
+
+      {isFaqOpen && (
+        <FaqModal
+          isOpen={isFaqOpen}
+          onClose={() => setIsFaqOpen(false)}
+        />
+      )}
+
+      {isFromDevelopersOpen && (
+        <FromDevelopersModal
+          isOpen={isFromDevelopersOpen}
+          onClose={() => setIsFromDevelopersOpen(false)}
+        />
+      )}
+
+      {installBanner.isModalOpen && (
+        <InstallAppModal
+          isOpen={installBanner.isModalOpen}
+          onClose={installBanner.closeModal}
+          detectedPlatform={installBanner.detectedPlatform}
+          canTriggerNativePrompt={installBanner.canTriggerNativePrompt}
+          onTriggerNativeInstall={installBanner.triggerNativeInstall}
+          onSuppressPermanently={installBanner.suppressPermanently}
+        />
+      )}
+
+      {isUploadOpen && (
+        <UploadModal
+          isOpen={isUploadOpen}
+          onClose={() => setIsUploadOpen(false)}
+          onSubmitReport={handleAddReport}
+          existingReports={reports}
+          onUpvoteExistingReport={async (id, candidateUsername) => {
+            const result = await handleUpvote(id, candidateUsername, { forceVerify: true });
+            if (result.ok) {
+              setCurrentTab('explore');
+            }
+            return result;
+          }}
+        />
+      )}
+    </div>
+  );
+}

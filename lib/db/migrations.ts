@@ -1,0 +1,322 @@
+import {
+  DB_SCHEMA_VERSION,
+  FixProofRecord,
+  NormalizedDatabaseState,
+  ReportRecord,
+} from '../types';
+import { INITIAL_REPORTS } from '../initialData';
+import {
+  isDummyProofId,
+  isDummyReportId,
+  isProductionModeRuntime,
+} from '../demoConfig';
+import { isValidSafeId, sanitizeText, stripForbiddenObjectKeys } from '../security';
+import {
+  normalizeFixProofRecord,
+  normalizeReportRecordWithOrigin,
+  toSafeIsoString,
+} from './recordNormalizers';
+
+export {
+  normalizeFixProofRecord,
+  normalizeReportRecord,
+  normalizeReportRecordWithOrigin,
+  type NormalizeReportOptions,
+} from './recordNormalizers';
+export { hydrateUrbanReport } from './reportHydration';
+
+export const APPLIED_MIGRATIONS = [
+  '001_initial_legacy_bantay_to_ayusin',
+  '002_normalize_reports_and_fix_proofs',
+  '003_security_validation_and_bounds',
+  '004_isolate_and_purge_dev_data',
+  '005_canonical_entry_ids',
+  '006_viral_hardening',
+];
+
+/**
+ * Migrates any flat report list into the normalized multi-collection store with canonical 6-char IDs.
+ */
+export function migrateFlatReportsToNormalized(
+  rawReports: unknown[],
+  verificationsByReport: Record<string, string[]> = {},
+  fixVotesByReport: Record<string, string[]> = {}
+): NormalizedDatabaseState {
+  const reports: Record<string, ReportRecord> = {};
+  const fixProofs: Record<string, FixProofRecord> = {};
+  const takenIds = new Set<string>();
+  const idRemap: Record<string, string> = {};
+
+  for (const item of rawReports) {
+    const normalized = normalizeReportRecordWithOrigin(item, { takenIds });
+    if (!normalized) continue;
+
+    reports[normalized.record.id] = normalized.record;
+    if (normalized.sourceId !== normalized.record.id) {
+      idRemap[normalized.sourceId] = normalized.record.id;
+    }
+
+    const rawObj = item as Record<string, unknown>;
+    if (Array.isArray(rawObj.fixProofs)) {
+      for (const rawProof of rawObj.fixProofs) {
+        const normalizedProof = normalizeFixProofRecord(rawProof, normalized.record.id);
+        if (normalizedProof) {
+          fixProofs[normalizedProof.id] = {
+            ...normalizedProof,
+            reportId: normalized.record.id,
+          };
+        }
+      }
+    }
+  }
+
+  const remapVoteMap = (input: Record<string, string[]>): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const [key, voters] of Object.entries(input)) {
+      const targetKey = idRemap[key] || key;
+      if (reports[targetKey] && Array.isArray(voters)) {
+        out[targetKey] = Array.from(new Set([...(out[targetKey] || []), ...voters]));
+      }
+    }
+    return out;
+  };
+
+  return {
+    schemaVersion: DB_SCHEMA_VERSION,
+    updatedAt: new Date().toISOString(),
+    appliedMigrations: [...APPLIED_MIGRATIONS],
+    reports,
+    fixProofs,
+    verificationsByReport: remapVoteMap(verificationsByReport),
+    fixVotesByReport: remapVoteMap(fixVotesByReport),
+  };
+}
+
+/**
+ * Upgrades an existing `NormalizedDatabaseState` (or malformed snapshot) to the latest schema version,
+ * re-keying legacy `rep-*` IDs cleanly to canonical 6-character Crockford Base32 IDs.
+ */
+export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
+  if (!raw || typeof raw !== 'object') {
+    return createSeedDatabaseState();
+  }
+
+  if (Array.isArray(raw)) {
+    return migrateFlatReportsToNormalized(raw);
+  }
+
+  const candidate = stripForbiddenObjectKeys(raw as Record<string, unknown>);
+
+  const rawReportsMap =
+    candidate.reports && typeof candidate.reports === 'object' && !Array.isArray(candidate.reports)
+      ? stripForbiddenObjectKeys(candidate.reports as Record<string, unknown>)
+      : null;
+
+  if (!rawReportsMap) {
+    return createSeedDatabaseState();
+  }
+
+  const reports: Record<string, ReportRecord> = {};
+  const fixProofs: Record<string, FixProofRecord> = {};
+  const takenIds = new Set<string>();
+  const idRemap: Record<string, string> = {};
+
+  const isProd = isProductionModeRuntime();
+
+  for (const [entryKey, rawReport] of Object.entries(rawReportsMap)) {
+    const srcCandidate =
+      rawReport && typeof rawReport === 'object' && !Array.isArray(rawReport)
+        ? (rawReport as Record<string, unknown>)
+        : {};
+    const rawIdForProdCheck = isValidSafeId(srcCandidate.id) ? srcCandidate.id.trim() : entryKey;
+    if (isProd && (isDummyReportId(rawIdForProdCheck) || Boolean(srcCandidate.isDemo))) {
+      continue;
+    }
+
+    const normalized = normalizeReportRecordWithOrigin(rawReport, { takenIds });
+    if (!normalized) continue;
+    if (isProd && (isDummyReportId(normalized.record.id) || normalized.record.isDemo)) {
+      takenIds.delete(normalized.record.id);
+      continue;
+    }
+
+    reports[normalized.record.id] = normalized.record;
+    idRemap[entryKey] = normalized.record.id;
+    idRemap[normalized.sourceId] = normalized.record.id;
+
+    const rawObj = rawReport as Record<string, unknown>;
+    if (Array.isArray(rawObj.fixProofs)) {
+      for (const rawProof of rawObj.fixProofs) {
+        const normalizedProof = normalizeFixProofRecord(rawProof, normalized.record.id);
+        if (
+          normalizedProof &&
+          (!isProd || (!isDummyProofId(normalizedProof.id) && !normalizedProof.isDemo))
+        ) {
+          fixProofs[normalizedProof.id] = {
+            ...normalizedProof,
+            reportId: normalized.record.id,
+          };
+        }
+      }
+    }
+  }
+
+  const rawProofsMap =
+    candidate.fixProofs &&
+    typeof candidate.fixProofs === 'object' &&
+    !Array.isArray(candidate.fixProofs)
+      ? stripForbiddenObjectKeys(candidate.fixProofs as Record<string, unknown>)
+      : {};
+
+  for (const rawProof of Object.values(rawProofsMap)) {
+    const normalizedProof = normalizeFixProofRecord(rawProof);
+    if (!normalizedProof) continue;
+    const remappedReportId = idRemap[normalizedProof.reportId] || normalizedProof.reportId;
+    if (
+      reports[remappedReportId] &&
+      (!isProd || (!isDummyProofId(normalizedProof.id) && !normalizedProof.isDemo))
+    ) {
+      fixProofs[normalizedProof.id] = {
+        ...normalizedProof,
+        reportId: remappedReportId,
+      };
+    }
+  }
+
+  const sanitizeVoteMap = (input: unknown): Record<string, string[]> => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
+    const out: Record<string, string[]> = {};
+    for (const [rawReportId, voters] of Object.entries(cleanInput)) {
+      if (isProd && isDummyReportId(rawReportId)) continue;
+      const mappedId = idRemap[rawReportId] || rawReportId;
+      if (isProd && (isDummyReportId(mappedId) || !reports[mappedId])) continue;
+      if (isValidSafeId(mappedId) && reports[mappedId] && Array.isArray(voters)) {
+        const cleanVoters = voters.filter((v): v is string => isValidSafeId(v));
+        out[mappedId] = Array.from(new Set([...(out[mappedId] || []), ...cleanVoters]));
+      }
+    }
+    return out;
+  };
+
+  const sanitizeDeviceIdentities = (input: unknown) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
+    const out: Record<
+      string,
+      {
+        deviceId: string;
+        publicKeyJwk?: JsonWebKey | null;
+        username: string | null;
+        usernameNormalized?: string | null;
+        lockedAt?: string | null;
+        isDemo?: boolean;
+        createdAt: string;
+        updatedAt: string;
+      }
+    > = {};
+
+    for (const [id, rawRec] of Object.entries(cleanInput)) {
+      if (!isValidSafeId(id) || !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) {
+        continue;
+      }
+      const rec = stripForbiddenObjectKeys(rawRec as Record<string, unknown>);
+      const recIsDemo = Boolean(rec.isDemo);
+      if (isProd && recIsDemo) continue;
+      const username = typeof rec.username === 'string' ? sanitizeText(rec.username, 32) : '';
+      out[id] = {
+        deviceId: id,
+        publicKeyJwk:
+          rec.publicKeyJwk && typeof rec.publicKeyJwk === 'object'
+            ? (rec.publicKeyJwk as JsonWebKey)
+            : null,
+        username: username.length >= 2 ? username : null,
+        usernameNormalized: username.length >= 2 ? username.toLowerCase() : null,
+        lockedAt: typeof rec.lockedAt === 'string' ? toSafeIsoString(rec.lockedAt) : null,
+        isDemo: recIsDemo,
+        createdAt: toSafeIsoString(rec.createdAt),
+        updatedAt: toSafeIsoString(rec.updatedAt),
+      };
+    }
+    return out;
+  };
+
+  const rawSystemConfig =
+    candidate.systemConfig &&
+    typeof candidate.systemConfig === 'object' &&
+    !Array.isArray(candidate.systemConfig)
+      ? stripForbiddenObjectKeys(candidate.systemConfig as Record<string, unknown>)
+      : {};
+
+  const systemConfig: NormalizedDatabaseState['systemConfig'] = {};
+  if (typeof rawSystemConfig.maxDailyReports === 'number' && Number.isFinite(rawSystemConfig.maxDailyReports)) {
+    systemConfig.maxDailyReports = Math.max(0, Math.floor(rawSystemConfig.maxDailyReports));
+  }
+  if (typeof rawSystemConfig.maxStorageBytes === 'number' && Number.isFinite(rawSystemConfig.maxStorageBytes)) {
+    systemConfig.maxStorageBytes = Math.max(0, Math.floor(rawSystemConfig.maxStorageBytes));
+  }
+  if (typeof rawSystemConfig.maxReportsPerIp24h === 'number' && Number.isFinite(rawSystemConfig.maxReportsPerIp24h)) {
+    systemConfig.maxReportsPerIp24h = Math.max(0, Math.floor(rawSystemConfig.maxReportsPerIp24h));
+  }
+  if (typeof rawSystemConfig.forceReadOnly === 'boolean') {
+    systemConfig.forceReadOnly = rawSystemConfig.forceReadOnly;
+  }
+
+  const cutoff24hMs = Date.now() - 24 * 60 * 60 * 1000;
+  const ipSubmissions = Array.isArray(candidate.ipSubmissions)
+    ? candidate.ipSubmissions
+        .filter(
+          (entry): entry is { ipHash: string; createdAt: string } =>
+            Boolean(
+              entry &&
+                typeof entry === 'object' &&
+                typeof (entry as { ipHash?: unknown }).ipHash === 'string' &&
+                typeof (entry as { createdAt?: unknown }).createdAt === 'string'
+            )
+        )
+        .filter((entry) => {
+          const ts = new Date(entry.createdAt).getTime();
+          return Number.isFinite(ts) && ts >= cutoff24hMs;
+        })
+        .slice(-2000)
+    : [];
+
+  return {
+    schemaVersion: DB_SCHEMA_VERSION,
+    updatedAt: toSafeIsoString(candidate.updatedAt),
+    appliedMigrations: [...APPLIED_MIGRATIONS],
+    reports,
+    fixProofs,
+    verificationsByReport: sanitizeVoteMap(candidate.verificationsByReport),
+    fixVotesByReport: sanitizeVoteMap(candidate.fixVotesByReport),
+    deviceIdentities: sanitizeDeviceIdentities(candidate.deviceIdentities),
+    systemConfig,
+    ipSubmissions,
+  };
+}
+
+function createEmptyDatabaseState(): NormalizedDatabaseState {
+  return {
+    schemaVersion: DB_SCHEMA_VERSION,
+    updatedAt: new Date().toISOString(),
+    appliedMigrations: [...APPLIED_MIGRATIONS],
+    reports: {},
+    fixProofs: {},
+    verificationsByReport: {},
+    fixVotesByReport: {},
+    deviceIdentities: {},
+    systemConfig: {},
+    ipSubmissions: [],
+  };
+}
+
+/**
+ * Generates the initial normalized seed database from `INITIAL_REPORTS` in dev/demo mode,
+ * or an empty production database when dummy content is offloaded.
+ */
+export function createSeedDatabaseState(): NormalizedDatabaseState {
+  if (isProductionModeRuntime()) {
+    return createEmptyDatabaseState();
+  }
+  return migrateFlatReportsToNormalized(INITIAL_REPORTS);
+}

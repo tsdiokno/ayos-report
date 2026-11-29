@@ -1,0 +1,350 @@
+'use client';
+
+import { useState, useMemo, useCallback } from 'react';
+import { SortMode, StatusFilter } from '@/components/FilterBar';
+import { calculateBlameAggregates } from '@/lib/storage';
+import {
+  DateRangePreset,
+  ExplorePreset,
+  NormalizedGeoFilter,
+  UrbanReport,
+} from '@/lib/types';
+import { getCityByName } from '@/lib/phLocations';
+import { getCoordinatesForReport, getDistanceKm } from '@/lib/photoMetadata';
+import { formatReportIdForSearch } from '@/lib/reportId';
+
+export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
+
+export function useExploreFilters(reports: UrbanReport[]) {
+  const [isNearMeConsentOpen, setIsNearMeConsentOpen] = useState(false);
+
+  const [activePreset, setActivePreset] = useState<ExplorePreset>('all');
+  const [geoFilter, setGeoFilter] = useState<NormalizedGeoFilter | null>(null);
+  const [nearMeStatus, setNearMeStatus] = useState<NearMeStatus>('idle');
+  const [lastGeoCenter, setLastGeoCenter] = useState<{ lat: number; lng: number } | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedRegion, setSelectedRegion] = useState('all');
+  const [selectedCity, setSelectedCity] = useState('all');
+  const [selectedBarangay, setSelectedBarangay] = useState('all');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [selectedAgency, setSelectedAgency] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all');
+  const [dateReferenceNowMs, setDateReferenceNowMs] = useState<number>(0);
+  const [customDateFrom, setCustomDateFrom] = useState('');
+  const [customDateTo, setCustomDateTo] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('most_upvotes');
+
+  const handleSetDatePreset = useCallback((nextPreset: DateRangePreset) => {
+    setDateReferenceNowMs(Date.now());
+    setDatePreset(nextPreset);
+  }, []);
+
+  const clearAdministrativeGeography = useCallback(() => {
+    setSelectedRegion('all');
+    setSelectedCity('all');
+    setSelectedBarangay('all');
+  }, []);
+
+  const applyGeoFilter = useCallback(
+    (nextGeo: NormalizedGeoFilter) => {
+      setLastGeoCenter({ lat: nextGeo.lat, lng: nextGeo.lng });
+      clearAdministrativeGeography();
+      setGeoFilter(nextGeo);
+      setNearMeStatus('ready');
+      setActivePreset('near_me');
+    },
+    [clearAdministrativeGeography]
+  );
+
+  const clearGeoAndSwitchFromNearMe = useCallback(() => {
+    setGeoFilter(null);
+    setNearMeStatus('idle');
+    setActivePreset((prev) => (prev === 'near_me' ? 'all' : prev));
+    setSortMode((prev) => (prev === 'nearest' ? 'most_upvotes' : prev));
+  }, []);
+
+  const handleSelectRegion = useCallback(
+    (newRegion: string) => {
+      setSelectedRegion(newRegion);
+      setSelectedCity('all');
+      setSelectedBarangay('all');
+      if (newRegion !== 'all') {
+        clearGeoAndSwitchFromNearMe();
+      }
+    },
+    [clearGeoAndSwitchFromNearMe]
+  );
+
+  const handleSelectCity = useCallback(
+    (newCity: string) => {
+      setSelectedCity(newCity);
+      setSelectedBarangay('all');
+      if (newCity !== 'all') {
+        clearGeoAndSwitchFromNearMe();
+      }
+    },
+    [clearGeoAndSwitchFromNearMe]
+  );
+
+  const handleSelectBarangay = useCallback(
+    (newBarangay: string) => {
+      setSelectedBarangay(newBarangay);
+      if (newBarangay !== 'all') {
+        clearGeoAndSwitchFromNearMe();
+      }
+    },
+    [clearGeoAndSwitchFromNearMe]
+  );
+
+  const triggerNativeGeolocation = useCallback(() => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setNearMeStatus('denied');
+      return;
+    }
+
+    setNearMeStatus('locating');
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        applyGeoFilter({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          radiusKm: 8,
+          source: 'gps',
+        });
+      },
+      () => {
+        setNearMeStatus('denied');
+      },
+      {
+        enableHighAccuracy: false,
+        timeout: 9000,
+        maximumAge: 120_000,
+      }
+    );
+  }, [applyGeoFilter]);
+
+  const handleSelectPreset = useCallback(
+    (nextPreset: ExplorePreset) => {
+      if (nextPreset === 'near_me') {
+        setActivePreset('near_me');
+        if (geoFilter) {
+          clearAdministrativeGeography();
+          setNearMeStatus('ready');
+        } else {
+          setNearMeStatus('prompting');
+          setIsNearMeConsentOpen(true);
+        }
+        return;
+      }
+
+      if (nextPreset === 'saved') {
+        clearGeoAndSwitchFromNearMe();
+        setActivePreset('saved');
+        return;
+      }
+
+      clearGeoAndSwitchFromNearMe();
+      setActivePreset('all');
+    },
+    [geoFilter, clearAdministrativeGeography, clearGeoAndSwitchFromNearMe]
+  );
+
+  const handleClearGeoFilter = useCallback(() => {
+    clearGeoAndSwitchFromNearMe();
+  }, [clearGeoAndSwitchFromNearMe]);
+
+  const handleClearAllFilters = useCallback(() => {
+    setSearchQuery('');
+    setSelectedRegion('all');
+    setSelectedCity('all');
+    setSelectedBarangay('all');
+    setSelectedCategory('all');
+    setSelectedAgency('all');
+    setStatusFilter('all');
+    setDatePreset('all');
+    setCustomDateFrom('');
+    setCustomDateTo('');
+    setSortMode('most_upvotes');
+    setGeoFilter(null);
+    setNearMeStatus('idle');
+    if (activePreset === 'near_me') {
+      setActivePreset('all');
+    }
+  }, [activePreset]);
+
+  const handleConfirmNearMeConsent = useCallback(() => {
+    setIsNearMeConsentOpen(false);
+    triggerNativeGeolocation();
+  }, [triggerNativeGeolocation]);
+
+  const handleCancelNearMeConsent = useCallback(() => {
+    setIsNearMeConsentOpen(false);
+    setNearMeStatus('denied');
+  }, []);
+
+  const savedCount = useMemo(
+    () => reports.filter((r) => Boolean(r.userSaved)).length,
+    [reports]
+  );
+
+  const filteredItems = useMemo(() => {
+    if (activePreset === 'near_me' && !geoFilter) {
+      return [];
+    }
+
+    const nowMs = dateReferenceNowMs;
+    const weekAgoMs = nowMs > 0 ? nowMs - 7 * 24 * 60 * 60 * 1000 : 0;
+    const monthAgoMs = nowMs > 0 ? nowMs - 30 * 24 * 60 * 60 * 1000 : 0;
+    const fromMs = customDateFrom ? new Date(`${customDateFrom}T00:00:00`).getTime() : null;
+    const toMs = customDateTo ? new Date(`${customDateTo}T23:59:59.999`).getTime() : null;
+
+    const results: Array<{ report: UrbanReport; distanceKm?: number }> = [];
+
+    for (const item of reports) {
+      if (activePreset === 'saved' && !item.userSaved) continue;
+      if (statusFilter === 'active' && item.isLikelyFixed) continue;
+      if (statusFilter === 'resolved' && !item.isLikelyFixed) continue;
+
+      if (datePreset !== 'all') {
+        const createdMs = new Date(item.createdAt).getTime();
+        if (Number.isFinite(createdMs)) {
+          if (datePreset === 'week' && createdMs < weekAgoMs) continue;
+          if (datePreset === 'month' && createdMs < monthAgoMs) continue;
+          if (datePreset === 'custom') {
+            if (fromMs !== null && Number.isFinite(fromMs) && createdMs < fromMs) continue;
+            if (toMs !== null && Number.isFinite(toMs) && createdMs > toMs) continue;
+          }
+        }
+      }
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const idQuery = formatReportIdForSearch(searchQuery);
+        const matchCanonicalId = Boolean(idQuery) && item.id.includes(idQuery);
+        const matchDisplayTitle = item.displayTitle.toLowerCase().includes(q);
+        const matchDescription = item.description.toLowerCase().includes(q);
+        const matchStreet = item.location.street.toLowerCase().includes(q);
+        const matchBarangay = item.location.barangay.toLowerCase().includes(q);
+        const matchCity = item.location.city.toLowerCase().includes(q);
+        const matchAgency = item.primaryAgency.toLowerCase().includes(q);
+        if (
+          !matchCanonicalId &&
+          !matchDisplayTitle &&
+          !matchDescription &&
+          !matchStreet &&
+          !matchBarangay &&
+          !matchCity &&
+          !matchAgency
+        ) {
+          continue;
+        }
+      }
+
+      let distanceKm: number | undefined;
+      if (geoFilter) {
+        const coords = getCoordinatesForReport(item);
+        distanceKm = getDistanceKm(geoFilter.lat, geoFilter.lng, coords.lat, coords.lng);
+        if (distanceKm > geoFilter.radiusKm) continue;
+      } else {
+        if (selectedRegion !== 'all') {
+          const cityInfo = getCityByName(item.location.city);
+          const matchesRegion =
+            item.location.region === selectedRegion ||
+            (cityInfo && cityInfo.regionId === selectedRegion);
+          if (!matchesRegion) continue;
+        }
+        if (selectedCity !== 'all' && item.location.city !== selectedCity) continue;
+        if (selectedBarangay !== 'all' && item.location.barangay !== selectedBarangay) continue;
+      }
+
+      if (selectedCategory !== 'all' && item.category !== selectedCategory) continue;
+      if (selectedAgency !== 'all' && item.primaryAgency !== selectedAgency) continue;
+
+      results.push({ report: item, distanceKm });
+    }
+
+    results.sort((a, b) => {
+      if (sortMode === 'nearest' && typeof a.distanceKm === 'number' && typeof b.distanceKm === 'number') {
+        return a.distanceKm - b.distanceKm;
+      }
+      if (sortMode === 'most_upvotes') {
+        return (b.report.verificationsCount || 0) - (a.report.verificationsCount || 0);
+      }
+      if (sortMode === 'recent') {
+        return new Date(b.report.createdAt).getTime() - new Date(a.report.createdAt).getTime();
+      }
+      if (sortMode === 'critical') {
+        const sevMap = { critical: 3, high: 2, moderate: 1 };
+        return (
+          sevMap[b.report.severity] - sevMap[a.report.severity] ||
+          (b.report.verificationsCount || 0) - (a.report.verificationsCount || 0)
+        );
+      }
+      return 0;
+    });
+
+    return results;
+  }, [
+    reports,
+    activePreset,
+    geoFilter,
+    searchQuery,
+    selectedRegion,
+    selectedCity,
+    selectedBarangay,
+    selectedCategory,
+    selectedAgency,
+    statusFilter,
+    datePreset,
+    dateReferenceNowMs,
+    customDateFrom,
+    customDateTo,
+    sortMode,
+  ]);
+
+  const blameAggregates = useMemo(() => calculateBlameAggregates(reports), [reports]);
+
+  return {
+    activePreset,
+    setActivePreset,
+    geoFilter,
+    nearMeStatus,
+    lastGeoCenter,
+    isNearMeConsentOpen,
+    isNearMeAwaitingLocation: activePreset === 'near_me' && !geoFilter,
+    searchQuery,
+    setSearchQuery,
+    selectedRegion,
+    selectedCity,
+    selectedBarangay,
+    selectedCategory,
+    setSelectedCategory,
+    selectedAgency,
+    setSelectedAgency,
+    statusFilter,
+    setStatusFilter,
+    datePreset,
+    handleSetDatePreset,
+    customDateFrom,
+    setCustomDateFrom,
+    customDateTo,
+    setCustomDateTo,
+    sortMode,
+    setSortMode,
+    savedCount,
+    filteredItems,
+    blameAggregates,
+    applyGeoFilter,
+    triggerNativeGeolocation,
+    handleSelectPreset,
+    handleSelectRegion,
+    handleSelectCity,
+    handleSelectBarangay,
+    handleClearGeoFilter,
+    handleClearAllFilters,
+    handleConfirmNearMeConsent,
+    handleCancelNearMeConsent,
+  };
+}

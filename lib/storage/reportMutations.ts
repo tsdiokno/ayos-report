@@ -1,0 +1,566 @@
+import { ClientInteractionState, NormalizedDatabaseState, ReportRecord, UrbanReport } from '../types';
+import { ALIAS_REQUIRED_MESSAGE } from '../constants';
+import { hydrateUrbanReport, normalizeFixProofRecord, normalizeReportRecord } from '../db/migrations';
+import {
+  bindDeviceUsernameOnSubmit,
+  DeviceIdentitySnapshot,
+  getSignedDeviceHeaders,
+  initDeviceAuth,
+} from '../deviceAuth';
+import { sanitizeUsername } from '../security';
+import { formatReportTitle } from '../reportTitle';
+import { generateUniqueCanonicalId } from '../reportId';
+import type { ModerationErrorCode, ModerationField } from '../moderation/types';
+import { markSystemQuotaReached } from '@/hooks/useSystemStatus';
+import {
+  appendActivityEvent,
+  buildCompactReportLocation,
+  getClientInteractionState,
+  getNormalizedDatabase,
+  saveClientInteractionState,
+  saveNormalizedDatabase,
+} from './localCache';
+
+interface ModerationRejectionDetails {
+  error: string;
+  field?: ModerationField;
+  code?: ModerationErrorCode;
+  terminal?: boolean;
+  readOnly?: boolean;
+}
+
+async function rollbackAndParseRejection(
+  res: Response,
+  previousClient: ClientInteractionState,
+  previousDb: NormalizedDatabaseState,
+  fallbackMessage: string
+): Promise<ModerationRejectionDetails> {
+  saveClientInteractionState(previousClient);
+  saveNormalizedDatabase(previousDb);
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    message?: string;
+    reason?: string;
+    field?: ModerationField;
+    code?: ModerationErrorCode;
+    terminal?: boolean;
+    readOnly?: boolean;
+  };
+  const msg = data.reason || data.message || data.error || fallbackMessage;
+  if (res.status === 429 && data.readOnly) {
+    markSystemQuotaReached(msg);
+  }
+  return {
+    error: msg,
+    field: data.field,
+    code: data.code,
+    terminal: data.terminal,
+    readOnly: data.readOnly,
+  };
+}
+
+async function postSignedMutationAndSyncAlias<
+  TResponse extends { deviceIdentity?: { username?: string | null } },
+>(params: {
+  apiPath: string;
+  payload: unknown;
+  previousClient: ClientInteractionState;
+  previousDb: NormalizedDatabaseState;
+  fallbackErrorMessage: string;
+  devSnap: DeviceIdentitySnapshot | null;
+  candidateCleanUser: string;
+  logLabel: string;
+  onSuccessData?: (data: TResponse) => void;
+}): Promise<{ rejected?: ModerationRejectionDetails }> {
+  const {
+    apiPath,
+    payload,
+    previousClient,
+    previousDb,
+    fallbackErrorMessage,
+    devSnap,
+    candidateCleanUser,
+    logLabel,
+    onSuccessData,
+  } = params;
+
+  try {
+    const signedHeaders = await getSignedDeviceHeaders('POST', apiPath);
+    const res = await fetch(apiPath, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...signedHeaders,
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok && res.status >= 400 && res.status < 500) {
+      const rejection = await rollbackAndParseRejection(
+        res,
+        previousClient,
+        previousDb,
+        fallbackErrorMessage
+      );
+      return { rejected: rejection };
+    }
+
+    if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as TResponse;
+      onSuccessData?.(data);
+      const lockedName =
+        data.deviceIdentity?.username || (!devSnap?.isLocked ? candidateCleanUser : '');
+      if (lockedName) {
+        await bindDeviceUsernameOnSubmit(lockedName);
+      }
+    } else if (!devSnap?.isLocked && candidateCleanUser) {
+      await bindDeviceUsernameOnSubmit(candidateCleanUser);
+    }
+  } catch (err) {
+    console.warn(`${logLabel} failed:`, err);
+    if (candidateCleanUser) {
+      await bindDeviceUsernameOnSubmit(candidateCleanUser);
+    }
+  }
+
+  return {};
+}
+
+/**
+ * Toggle user crowdsourced verification ("Been Here") optimistically and persist to server
+ * with device cryptographic proof-of-possession and silent username binding.
+ */
+export async function toggleUpvote(
+  reportId: string,
+  candidateUsername?: string,
+  options?: { forceVerify?: boolean }
+): Promise<{
+  ok: boolean;
+  error?: string;
+  field?: ModerationField;
+  code?: ModerationErrorCode;
+  terminal?: boolean;
+}> {
+  const forceVerify = Boolean(options?.forceVerify);
+  const db = getNormalizedDatabase();
+  const client = getClientInteractionState();
+  const target = db.reports[reportId];
+  if (!target) {
+    return { ok: false, error: 'Report not found.' };
+  }
+
+  const targetProofs = Object.values(db.fixProofs).filter(
+    (p) => !p.archivedAt && p.reportId === reportId
+  );
+  const hydratedTarget = hydrateUrbanReport(target, targetProofs, {
+    verifiedReportIds: client.verifiedReportIds,
+    fixedVoteReportIds: client.fixedVoteReportIds,
+    savedReportIds: client.savedReportIds || [],
+  });
+  if (hydratedTarget.isLikelyFixed) {
+    if (forceVerify) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: 'This issue has reached resolution quorum and confirmations are closed.',
+    };
+  }
+
+  const hasVerified = client.verifiedReportIds.includes(reportId);
+  if (forceVerify && hasVerified) {
+    return { ok: true };
+  }
+  const nextVerified = forceVerify ? true : !hasVerified;
+
+  const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;
+  const cleanUser = sanitizeUsername(candidateUsername);
+  if (nextVerified && !devSnap?.username && !cleanUser) {
+    return {
+      ok: false,
+      field: 'username',
+      code: 'TOO_SHORT',
+      error: ALIAS_REQUIRED_MESSAGE,
+    };
+  }
+
+  const nextVerifiedIds = nextVerified
+    ? Array.from(new Set([...client.verifiedReportIds, reportId]))
+    : client.verifiedReportIds.filter((id) => id !== reportId);
+
+  const nextActivityEvents = nextVerified
+    ? appendActivityEvent(client.activityEvents, {
+        reportId,
+        action: 'verified',
+        occurredAt: new Date().toISOString(),
+        titleSnapshot: formatReportTitle(target.category, target.location),
+        locationSnapshot: buildCompactReportLocation(target.location),
+      })
+    : (client.activityEvents || []).filter(
+        (evt) => !(evt.reportId === reportId && evt.action === 'verified')
+      );
+
+  saveClientInteractionState({
+    ...client,
+    verifiedReportIds: nextVerifiedIds,
+    activityEvents: nextActivityEvents,
+  });
+
+  const updatedReport: ReportRecord = {
+    ...target,
+    verificationsCount: Math.max(1, (target.verificationsCount || 1) + (nextVerified ? 1 : -1)),
+    updatedAt: new Date().toISOString(),
+  };
+
+  saveNormalizedDatabase({
+    ...db,
+    reports: {
+      ...db.reports,
+      [reportId]: updatedReport,
+    },
+  });
+
+  if (typeof window !== 'undefined') {
+    const { rejected } = await postSignedMutationAndSyncAlias({
+      apiPath: `/api/reports/${encodeURIComponent(reportId)}/verify`,
+      payload: {
+        clientId: devSnap?.deviceId || client.clientId,
+        verified: nextVerified,
+        registeredUsername: !devSnap?.isLocked && cleanUser ? cleanUser : undefined,
+      },
+      previousClient: client,
+      previousDb: db,
+      fallbackErrorMessage: 'Confirmation was rejected. Please try again.',
+      devSnap,
+      candidateCleanUser: cleanUser,
+      logLabel: 'Background verification sync',
+    });
+    if (rejected) {
+      return { ok: false, ...rejected };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Vote that an issue is fixed / submit proof photo.
+ * Persists a normalized `FixProofRecord` separately from `ReportRecord`.
+ */
+export async function voteReportFixed(params: {
+  reportId: string;
+  hasPhoto: boolean;
+  photoDataUrl?: string;
+  moderationImageDataUrl?: string;
+  imageBytes?: number;
+  clientClipChecked?: boolean;
+  r2Key?: string;
+  csamProbeToken?: string;
+  photoClearanceToken?: string;
+  draftDeleteToken?: string;
+  notes?: string;
+  contributorAlias?: string;
+  turnstileToken?: string;
+}): Promise<{
+  success: boolean;
+  isLikelyFixed: boolean;
+  newScore: number;
+  error?: string;
+  field?: ModerationField;
+  code?: ModerationErrorCode;
+  terminal?: boolean;
+}> {
+  const {
+    reportId,
+    hasPhoto,
+    photoDataUrl,
+    moderationImageDataUrl,
+    imageBytes,
+    clientClipChecked,
+    r2Key,
+    csamProbeToken,
+    photoClearanceToken,
+    draftDeleteToken,
+    notes,
+    contributorAlias,
+    turnstileToken,
+  } = params;
+  const db = getNormalizedDatabase();
+  const client = getClientInteractionState();
+  const target = db.reports[reportId];
+
+  if (!target) {
+    return { success: false, isLikelyFixed: false, newScore: 0, error: 'Report not found.' };
+  }
+
+  const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;
+  const cleanUser = sanitizeUsername(contributorAlias);
+  const effectiveAlias = sanitizeUsername(devSnap?.username || cleanUser);
+  if (!effectiveAlias) {
+    return {
+      success: false,
+      isLikelyFixed: false,
+      newScore: 0,
+      field: 'username',
+      code: 'TOO_SHORT',
+      error: ALIAS_REQUIRED_MESSAGE,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const nextFixedIds = Array.from(new Set([...client.fixedVoteReportIds, reportId]));
+  const nextActivityEvents = appendActivityEvent(client.activityEvents, {
+    reportId,
+    action: 'fixed',
+    occurredAt: now,
+    titleSnapshot: formatReportTitle(target.category, target.location),
+    locationSnapshot: buildCompactReportLocation(target.location),
+  });
+  saveClientInteractionState({
+    ...client,
+    fixedVoteReportIds: nextFixedIds,
+    activityEvents: nextActivityEvents,
+  });
+  const proofId = `proof-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const nextFixProofs = { ...db.fixProofs };
+
+  let addedPhoto = false;
+  if (hasPhoto && photoDataUrl) {
+    const newProof = normalizeFixProofRecord(
+      {
+        id: proofId,
+        reportId,
+        imageUrl: photoDataUrl,
+        submittedAt: now,
+        contributorAlias: effectiveAlias,
+        notes: notes?.trim() || 'Katibayan na naayos na ang problema.',
+      },
+      reportId
+    );
+    if (newProof) {
+      nextFixProofs[newProof.id] = newProof;
+      addedPhoto = true;
+    }
+  }
+
+  const updatedReport: ReportRecord = {
+    ...target,
+    fixVotesCount: (target.fixVotesCount || 0) + (addedPhoto ? 0 : 1),
+    fixPhotosCount: (target.fixPhotosCount || 0) + (addedPhoto ? 1 : 0),
+    updatedAt: now,
+  };
+
+  const nextDb: NormalizedDatabaseState = {
+    ...db,
+    reports: {
+      ...db.reports,
+      [reportId]: updatedReport,
+    },
+    fixProofs: nextFixProofs,
+  };
+
+  saveNormalizedDatabase(nextDb);
+
+  const reportProofs = Object.values(nextFixProofs).filter(
+    (p) => p.reportId === reportId && !p.archivedAt
+  );
+  const hydrated = hydrateUrbanReport(updatedReport, reportProofs, {
+    verifiedReportIds: client.verifiedReportIds,
+    fixedVoteReportIds: nextFixedIds,
+    savedReportIds: client.savedReportIds || [],
+  });
+
+  if (typeof window !== 'undefined') {
+    const { rejected } = await postSignedMutationAndSyncAlias({
+      apiPath: `/api/reports/${encodeURIComponent(reportId)}/fix`,
+      payload: {
+        clientId: devSnap?.deviceId || client.clientId,
+        hasPhoto: addedPhoto,
+        photoDataUrl: addedPhoto ? photoDataUrl : undefined,
+        moderationImageDataUrl: addedPhoto ? moderationImageDataUrl : undefined,
+        imageBytes: addedPhoto && typeof imageBytes === 'number' ? imageBytes : undefined,
+        clientClipChecked:
+          addedPhoto && typeof clientClipChecked === 'boolean' ? clientClipChecked : undefined,
+        r2Key: addedPhoto ? r2Key : undefined,
+        csamProbeToken: addedPhoto ? csamProbeToken : undefined,
+        photoClearanceToken: addedPhoto ? photoClearanceToken : undefined,
+        draftDeleteToken: addedPhoto ? draftDeleteToken : undefined,
+        notes: notes?.trim() || undefined,
+        contributorAlias: effectiveAlias,
+        registeredUsername: !devSnap?.isLocked && cleanUser ? cleanUser : undefined,
+        proofId: addedPhoto ? proofId : undefined,
+        turnstileToken,
+      },
+      previousClient: client,
+      previousDb: db,
+      fallbackErrorMessage: 'Fix submission was rejected. Please try again.',
+      devSnap,
+      candidateCleanUser: cleanUser,
+      logLabel: 'Background fix vote sync',
+    });
+    if (rejected) {
+      return {
+        success: false,
+        isLikelyFixed: false,
+        newScore: 0,
+        ...rejected,
+      };
+    }
+  }
+
+  return {
+    success: true,
+    isLikelyFixed: hydrated.isLikelyFixed,
+    newScore: hydrated.fixScore,
+  };
+}
+
+export async function addReport(
+  newReport: UrbanReport,
+  turnstileToken?: string,
+  candidateUsername?: string,
+  moderationImageDataUrl?: string,
+  clientClipChecked?: boolean,
+  moderationMeta?: {
+    r2Key?: string;
+    csamProbeToken?: string;
+    photoClearanceToken?: string;
+    draftDeleteToken?: string;
+  }
+): Promise<{
+  ok: boolean;
+  report?: UrbanReport;
+  error?: string;
+  field?: ModerationField;
+  code?: ModerationErrorCode;
+  terminal?: boolean;
+}> {
+  const db = getNormalizedDatabase();
+  const client = getClientInteractionState();
+  const existingIds = new Set(Object.keys(db.reports));
+  const normalized = normalizeReportRecord(newReport, { takenIds: existingIds });
+  if (!normalized) {
+    return { ok: false, error: 'Invalid report data.' };
+  }
+  const uniqueLocalId = db.reports[normalized.id]
+    ? generateUniqueCanonicalId(existingIds)
+    : normalized.id;
+
+  const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;
+  const cleanUser = sanitizeUsername(candidateUsername || newReport.anonymousAlias);
+  const lockedOrCandidate = sanitizeUsername(devSnap?.username || cleanUser);
+  if (!lockedOrCandidate) {
+    return {
+      ok: false,
+      field: 'username',
+      code: 'TOO_SHORT',
+      error: ALIAS_REQUIRED_MESSAGE,
+    };
+  }
+  const authoritativeReport: ReportRecord = {
+    ...normalized,
+    id: uniqueLocalId,
+    anonymousAlias: lockedOrCandidate,
+  };
+
+  const nextVerifiedIds = Array.from(
+    new Set([...client.verifiedReportIds, authoritativeReport.id])
+  );
+  const nextAuthoredIds = Array.from(
+    new Set([...(client.authoredReportIds || []), authoritativeReport.id])
+  );
+  const nextActivityEvents = appendActivityEvent(client.activityEvents, {
+    reportId: authoritativeReport.id,
+    action: 'reported',
+    occurredAt: authoritativeReport.createdAt || new Date().toISOString(),
+    titleSnapshot: formatReportTitle(authoritativeReport.category, authoritativeReport.location),
+    locationSnapshot: buildCompactReportLocation(authoritativeReport.location),
+  });
+  saveClientInteractionState({
+    ...client,
+    verifiedReportIds: nextVerifiedIds,
+    authoredReportIds: nextAuthoredIds,
+    activityEvents: nextActivityEvents,
+  });
+
+  saveNormalizedDatabase({
+    ...db,
+    reports: {
+      ...db.reports,
+      [authoritativeReport.id]: authoritativeReport,
+    },
+  });
+
+  let finalRecord: ReportRecord = authoritativeReport;
+
+  if (typeof window !== 'undefined') {
+    const { rejected } = await postSignedMutationAndSyncAlias<{
+      report?: ReportRecord;
+      deviceIdentity?: { username?: string | null };
+    }>({
+      apiPath: '/api/reports',
+      payload: {
+        ...authoritativeReport,
+        moderationImageDataUrl: moderationImageDataUrl || undefined,
+        clientClipChecked: typeof clientClipChecked === 'boolean' ? clientClipChecked : undefined,
+        r2Key: moderationMeta?.r2Key,
+        csamProbeToken: moderationMeta?.csamProbeToken,
+        photoClearanceToken: moderationMeta?.photoClearanceToken,
+        draftDeleteToken: moderationMeta?.draftDeleteToken,
+        clientId: devSnap?.deviceId || client.clientId,
+        registeredUsername: !devSnap?.isLocked && cleanUser ? cleanUser : undefined,
+        turnstileToken,
+      },
+      previousClient: client,
+      previousDb: db,
+      fallbackErrorMessage: 'Report submission was rejected. Please try again.',
+      devSnap,
+      candidateCleanUser: cleanUser,
+      logLabel: 'Background report upload sync',
+      onSuccessData: (data) => {
+        if (!data.report) return;
+        const normalizedServer = normalizeReportRecord(data.report);
+        if (!normalizedServer) return;
+        finalRecord = normalizedServer;
+        if (normalizedServer.id !== authoritativeReport.id) {
+          saveNormalizedDatabase({
+            ...db,
+            reports: { ...db.reports, [normalizedServer.id]: normalizedServer },
+          });
+          const remapList = (ids: string[] | undefined) =>
+            Array.from(
+              new Set(
+                (ids || []).map((x) => (x === authoritativeReport.id ? normalizedServer.id : x))
+              )
+            );
+          saveClientInteractionState({
+            ...client,
+            verifiedReportIds: remapList(nextVerifiedIds),
+            authoredReportIds: remapList(nextAuthoredIds),
+            activityEvents: nextActivityEvents.map((evt) =>
+              evt.reportId === authoritativeReport.id
+                ? { ...evt, reportId: normalizedServer.id }
+                : evt
+            ),
+          });
+        } else {
+          saveNormalizedDatabase({
+            ...db,
+            reports: { ...db.reports, [normalizedServer.id]: normalizedServer },
+          });
+        }
+      },
+    });
+    if (rejected) {
+      return { ok: false, ...rejected };
+    }
+  }
+
+  const hydratedFinal = hydrateUrbanReport(finalRecord, [], {
+    verifiedReportIds: [finalRecord.id],
+    fixedVoteReportIds: client.fixedVoteReportIds,
+    savedReportIds: client.savedReportIds || [],
+  });
+  return { ok: true, report: hydratedFinal };
+}

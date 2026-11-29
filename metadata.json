@@ -1,0 +1,6 @@
+{
+  "name": "AyosReport",
+  "description": "Crowdsourced urban experience and infrastructure accountability platform for the Philippines with anonymous reporting, lite data mode, community thumbs down rankings, and agency blame dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

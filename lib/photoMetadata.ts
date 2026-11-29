@@ -1,0 +1,388 @@
+import { getCityByName } from './phLocations';
+import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
+import { PH_DEFAULT_CENTER, formatCoordPair, isWithinPhilippines } from './phBounds';
+import { DEFAULT_PH_COORDS } from './constants';
+import type { ReverseGeocodeRoadClass } from './types';
+import {
+  CITY_COORDINATE_ANCHORS,
+  getDistanceKm,
+  PhotoLocationMetadata,
+  PRESET_PHOTO_METADATA,
+} from './photoLocationData';
+
+export {
+  getDistanceKm,
+  PRESET_PHOTO_METADATA,
+  type PhotoLocationMetadata,
+  type PhotoMetadataStatus,
+} from './photoLocationData';
+
+/**
+ * Parses EXIF GPS coordinates from a JPEG file ArrayBuffer directly in pure JS
+ */
+export async function extractExifGps(file: File): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = (e) => {
+      try {
+        const buffer = e.target?.result as ArrayBuffer;
+        if (!buffer || buffer.byteLength < 64) {
+          resolve(null);
+          return;
+        }
+
+        const dataView = new DataView(buffer);
+        // Verify JPEG SOI marker (0xFFD8)
+        if (dataView.getUint16(0, false) !== 0xffd8) {
+          resolve(null);
+          return;
+        }
+
+        let offset = 2;
+        const length = dataView.byteLength;
+
+        while (offset < length - 4) {
+          const marker = dataView.getUint16(offset, false);
+          offset += 2;
+
+          // APP1 Marker (0xFFE1) holds EXIF
+          if (marker === 0xffe1) {
+            const app1Length = dataView.getUint16(offset, false);
+            const exifHeader =
+              String.fromCharCode(dataView.getUint8(offset + 2)) +
+              String.fromCharCode(dataView.getUint8(offset + 3)) +
+              String.fromCharCode(dataView.getUint8(offset + 4)) +
+              String.fromCharCode(dataView.getUint8(offset + 5));
+
+            if (exifHeader === 'Exif') {
+              const tiffOffset = offset + 8;
+              const isLittleEndian = dataView.getUint16(tiffOffset, false) === 0x4949;
+
+              // Read IFD0 offset
+              const firstIFDOffset = dataView.getUint32(tiffOffset + 4, isLittleEndian);
+              if (firstIFDOffset < 8 || firstIFDOffset > app1Length) {
+                resolve(null);
+                return;
+              }
+
+              // Scan IFD0 for GPSInfo tag (0x8825)
+              let curOffset = tiffOffset + firstIFDOffset;
+              const entriesCount = dataView.getUint16(curOffset, isLittleEndian);
+              curOffset += 2;
+
+              let gpsOffset = 0;
+              for (let i = 0; i < entriesCount; i++) {
+                const tag = dataView.getUint16(curOffset, isLittleEndian);
+                if (tag === 0x8825) {
+                  gpsOffset = dataView.getUint32(curOffset + 8, isLittleEndian);
+                  break;
+                }
+                curOffset += 12;
+              }
+
+              if (gpsOffset > 0) {
+                // Parse GPS Sub-IFD
+                const gpsDirOffset = tiffOffset + gpsOffset;
+                const gpsEntries = dataView.getUint16(gpsDirOffset, isLittleEndian);
+                let gpsTagOffset = gpsDirOffset + 2;
+
+                let latRef = 'N';
+                let lonRef = 'E';
+                let latVal: number | null = null;
+                let lonVal: number | null = null;
+
+                for (let i = 0; i < gpsEntries; i++) {
+                  const tag = dataView.getUint16(gpsTagOffset, isLittleEndian);
+
+                  if (tag === 0x0001) {
+                    latRef = String.fromCharCode(dataView.getUint8(gpsTagOffset + 8));
+                  } else if (tag === 0x0003) {
+                    lonRef = String.fromCharCode(dataView.getUint8(gpsTagOffset + 8));
+                  } else if (tag === 0x0002) {
+                    const valOffset = tiffOffset + dataView.getUint32(gpsTagOffset + 8, isLittleEndian);
+                    const deg = dataView.getUint32(valOffset, isLittleEndian) / dataView.getUint32(valOffset + 4, isLittleEndian);
+                    const min = dataView.getUint32(valOffset + 8, isLittleEndian) / dataView.getUint32(valOffset + 12, isLittleEndian);
+                    const sec = dataView.getUint32(valOffset + 16, isLittleEndian) / dataView.getUint32(valOffset + 20, isLittleEndian);
+                    latVal = deg + min / 60 + sec / 3600;
+                  } else if (tag === 0x0004) {
+                    const valOffset = tiffOffset + dataView.getUint32(gpsTagOffset + 8, isLittleEndian);
+                    const deg = dataView.getUint32(valOffset, isLittleEndian) / dataView.getUint32(valOffset + 4, isLittleEndian);
+                    const min = dataView.getUint32(valOffset + 8, isLittleEndian) / dataView.getUint32(valOffset + 12, isLittleEndian);
+                    const sec = dataView.getUint32(valOffset + 16, isLittleEndian) / dataView.getUint32(valOffset + 20, isLittleEndian);
+                    lonVal = deg + min / 60 + sec / 3600;
+                  }
+
+                  gpsTagOffset += 12;
+                }
+
+                if (latVal !== null && lonVal !== null) {
+                  const finalLat = latRef === 'S' ? -latVal : latVal;
+                  const finalLng = lonRef === 'W' ? -lonVal : lonVal;
+                  resolve({ lat: finalLat, lng: finalLng });
+                  return;
+                }
+              }
+            }
+            break;
+          } else if ((marker & 0xff00) === 0xff00 && marker !== 0xffd8 && marker !== 0xffd9) {
+            const nextLength = dataView.getUint16(offset, false);
+            offset += nextLength;
+          } else {
+            break;
+          }
+        }
+
+        resolve(null);
+      } catch (err) {
+        console.warn('Error reading EXIF GPS:', err);
+        resolve(null);
+      }
+    };
+    reader.readAsArrayBuffer(file.slice(0, 128 * 1024));
+  });
+}
+
+/**
+ * Resolves location metadata from an uploaded file or preset URL.
+ * Automatically tries EXIF GPS, then preset metadata, then sensible Philippine default.
+ */
+export async function detectLocationFromPhoto(
+  file?: File,
+  presetUrl?: string
+): Promise<PhotoLocationMetadata> {
+  if (IS_DUMMY_MODE_ENABLED && presetUrl && PRESET_PHOTO_METADATA[presetUrl]) {
+    return {
+      ...PRESET_PHOTO_METADATA[presetUrl],
+      metadataStatus: 'valid_ph',
+    };
+  }
+
+  if (file) {
+    try {
+      const gps = await extractExifGps(file);
+      if (gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lng)) {
+        const coordLabel = formatCoordPair(gps.lat, gps.lng);
+
+        if (!isWithinPhilippines(gps.lat, gps.lng)) {
+          return {
+            success: false,
+            source: 'exif_outside_ph',
+            metadataStatus: 'outside_ph',
+            street: '',
+            barangay: 'Ermita',
+            city: 'City of Manila',
+            regionId: 'NCR',
+            province: 'Metro Manila',
+            coordinates: { ...PH_DEFAULT_CENTER },
+            exifCoordinates: gps,
+            detailsText: `Image GPS metadata (${coordLabel}) is outside the Philippines. Pin the Philippine location on the map below to proceed.`,
+          };
+        }
+
+        let closest = CITY_COORDINATE_ANCHORS[0];
+        let minDistance = Infinity;
+
+        for (const anchor of CITY_COORDINATE_ANCHORS) {
+          const d = getDistanceKm(gps.lat, gps.lng, anchor.lat, anchor.lng);
+          if (d < minDistance) {
+            minDistance = d;
+            closest = anchor;
+          }
+        }
+
+        return {
+          success: true,
+          source: 'exif_gps',
+          metadataStatus: 'valid_ph',
+          street: closest.defaultStreet,
+          barangay: closest.defaultBarangay,
+          city: closest.city,
+          regionId: closest.regionId,
+          province: closest.province,
+          coordinates: gps,
+          exifCoordinates: gps,
+          detailsText: `Extracted from photo EXIF GPS: ${closest.city} (${coordLabel})`,
+        };
+      }
+    } catch (e) {
+      console.warn('Failed to parse EXIF metadata:', e);
+    }
+  }
+
+  return {
+    success: false,
+    source: 'no_metadata',
+    metadataStatus: 'missing_metadata',
+    street: '',
+    barangay: 'Ermita',
+    city: 'City of Manila',
+    regionId: 'NCR',
+    province: 'Metro Manila',
+    coordinates: { ...PH_DEFAULT_CENTER },
+    detailsText:
+      'No location metadata found in this photo. Please pin its location within the Philippines on the map below.',
+  };
+}
+
+export interface GeocodedAddress {
+  street: string;
+  barangay: string;
+  city: string;
+  province: string;
+  regionId: string;
+  landmark?: string;
+  countryCode?: string;
+  countryName?: string;
+  isInPhilippines?: boolean;
+  formattedAddress: string;
+  roadType?: string;
+  roadClass?: ReverseGeocodeRoadClass;
+  source: 'osm_nominatim' | 'local_database';
+}
+
+const CLIENT_GEOCODE_CACHE_MAX = 120;
+const CLIENT_GEOCODE_CACHE_TTL_MS = 10 * 60_000;
+const clientReverseGeocodeCache = new Map<
+  string,
+  { data: GeocodedAddress; expiresAt: number }
+>();
+
+function toCoordCacheKey(lat: number, lng: number): string {
+  return `${lat.toFixed(4)},${lng.toFixed(4)}`;
+}
+
+/**
+ * Instantaneous local Philippine coordinate reverse-lookup (zero external HTTP calls during map browsing).
+ * Full street/barangay reverse-geocoding via Nominatim is executed via `/api/geo/reverse` during pinning
+ * and once server-side on `POST /api/reports`.
+ */
+export async function reverseGeocodeLocalPH(
+  lat: number,
+  lng: number
+): Promise<GeocodedAddress> {
+  const inPhBounds = isWithinPhilippines(lat, lng);
+  if (!inPhBounds) {
+    return {
+      street: '',
+      barangay: '',
+      city: 'Outside Philippines',
+      province: '',
+      regionId: 'OUTSIDE_PH',
+      countryCode: 'xx',
+      countryName: 'Outside Philippines',
+      isInPhilippines: false,
+      formattedAddress: `Outside the Philippines (${formatCoordPair(lat, lng)})`,
+      roadClass: 'unknown',
+      source: 'local_database',
+    };
+  }
+
+  let closest = CITY_COORDINATE_ANCHORS[0];
+  let minDistance = Infinity;
+
+  for (const anchor of CITY_COORDINATE_ANCHORS) {
+    const d = getDistanceKm(lat, lng, anchor.lat, anchor.lng);
+    if (d < minDistance) {
+      minDistance = d;
+      closest = anchor;
+    }
+  }
+
+  const cityMatch = getCityByName(closest.city);
+  return {
+    street: closest.defaultStreet,
+    barangay: closest.defaultBarangay,
+    city: closest.city,
+    province: closest.province,
+    regionId: cityMatch ? cityMatch.regionId : closest.regionId,
+    countryCode: 'ph',
+    countryName: 'Philippines',
+    isInPhilippines: true,
+    formattedAddress: `${closest.defaultStreet}, Brgy. ${closest.defaultBarangay}, ${closest.city}`,
+    roadClass: 'unknown',
+    source: 'local_database',
+  };
+}
+
+export const reverseGeocodeWithOSM = reverseGeocodeLocalPH;
+
+/**
+ * Queries the rate-limited, cached server reverse-geotagging proxy (`/api/geo/reverse`)
+ * with an instant local Philippine database fallback on errors or non-PH coordinates.
+ */
+export async function reverseGeocodePinWithProxy(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<GeocodedAddress> {
+  if (!isWithinPhilippines(lat, lng)) {
+    return reverseGeocodeLocalPH(lat, lng);
+  }
+
+  const cacheKey = toCoordCacheKey(lat, lng);
+  const cached = clientReverseGeocodeCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  try {
+    const res = await fetch(
+      `/api/geo/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      }
+    );
+    if (!res.ok) {
+      return reverseGeocodeLocalPH(lat, lng);
+    }
+    const payload = (await res.json()) as { ok?: boolean; address?: GeocodedAddress };
+    if (payload?.ok && payload.address) {
+      if (clientReverseGeocodeCache.size >= CLIENT_GEOCODE_CACHE_MAX) {
+        const oldestKey = clientReverseGeocodeCache.keys().next().value;
+        if (oldestKey) clientReverseGeocodeCache.delete(oldestKey);
+      }
+      clientReverseGeocodeCache.set(cacheKey, {
+        data: payload.address,
+        expiresAt: Date.now() + CLIENT_GEOCODE_CACHE_TTL_MS,
+      });
+      return payload.address;
+    }
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw err;
+    }
+  }
+
+  return reverseGeocodeLocalPH(lat, lng);
+}
+
+/**
+ * Resolves reliable coordinates for any report using explicit coordinates,
+ * preset photo metadata, or city coordinate anchors with fallback.
+ */
+export function getCoordinatesForReport(report: {
+  location?: { city?: string; coordinates?: { lat: number; lng: number } };
+  imageUrl?: string;
+}): { lat: number; lng: number } {
+  if (report.location?.coordinates && report.location.coordinates.lat && report.location.coordinates.lng) {
+    return report.location.coordinates;
+  }
+  if (
+    IS_DUMMY_MODE_ENABLED &&
+    report.imageUrl &&
+    PRESET_PHOTO_METADATA[report.imageUrl]?.coordinates
+  ) {
+    return PRESET_PHOTO_METADATA[report.imageUrl].coordinates!;
+  }
+  const cityName = report.location?.city?.toLowerCase() || '';
+  const match = CITY_COORDINATE_ANCHORS.find(
+    (c) => c.city.toLowerCase() === cityName || cityName.includes(c.city.toLowerCase())
+  );
+  if (match) {
+    return { lat: match.lat, lng: match.lng };
+  }
+  return { ...DEFAULT_PH_COORDS };
+}
