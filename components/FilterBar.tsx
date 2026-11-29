@@ -17,6 +17,7 @@ import {
   ChevronDown,
   List,
   Map as MapIcon,
+  Trash2,
 } from 'lucide-react';
 import { CATEGORY_LABELS, AGENCIES } from '@/lib/agencies';
 import { PH_REGIONS, getBarangaysForCity } from '@/lib/phLocations';
@@ -38,6 +39,11 @@ const FilterDrawerModal = dynamic(
 
 const SaveFilterPresetModal = dynamic(
   () => import('./SaveFilterPresetModal').then((m) => m.SaveFilterPresetModal),
+  { ssr: false }
+);
+
+const DeleteFilterPresetModal = dynamic(
+  () => import('./DeleteFilterPresetModal').then((m) => m.DeleteFilterPresetModal),
   { ssr: false }
 );
 
@@ -82,6 +88,7 @@ interface FilterBarProps {
   savedPresets: FilterPreset[];
   onApplyPreset: (preset: FilterPreset) => void;
   onSavePreset: (label: string) => void;
+  onDeletePreset: (presetId: string) => void;
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -121,9 +128,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   savedPresets,
   onApplyPreset,
   onSavePreset,
+  onDeletePreset,
 }) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isSavePresetOpen, setIsSavePresetOpen] = useState(false);
+  const [isDeletePresetOpen, setIsDeletePresetOpen] = useState(false);
   const [isDraftVisible, setIsDraftVisible] = useState(false);
 
   const citiesForRegion = React.useMemo(() => {
@@ -163,6 +172,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   // Draft option: shown after the drawer closes with active filters; removed on cancel, save, or applying a view.
   const showDraftOption = isDraftVisible && activeFiltersCount > 0 && !matchedPreset;
   const canSaveCurrentView = activeFiltersCount > 0 && !matchedPreset;
+  // Delete is only offered while a saved view is the active feed selection.
+  const canDeleteCurrentView = activeFiltersCount > 0 && matchedPreset !== undefined;
   const currentViewLabel = React.useMemo(
     () => buildFilterPresetLabel(currentFilters),
     [currentFilters]
@@ -282,6 +293,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             >
               <Bookmark className="w-3.5 h-3.5 shrink-0" />
               <span>Save View</span>
+            </Button>
+          )}
+
+          {canDeleteCurrentView && (
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => setIsDeletePresetOpen(true)}
+              className="h-11 px-3.5 text-xs shrink-0 whitespace-nowrap text-red-700 hover:text-red-800"
+              aria-label="Delete this saved view"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Delete View</span>
             </Button>
           )}
 
@@ -557,6 +581,18 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           totalFilteredCount={totalFilteredCount}
           isAnyFilterActive={isAnyFilterActive}
           onClearAllFilters={onClearAllFilters}
+        />
+      )}
+
+      {isDeletePresetOpen && matchedPreset && (
+        <DeleteFilterPresetModal
+          isOpen={isDeletePresetOpen}
+          presetLabel={matchedPreset.label}
+          onConfirmDelete={() => {
+            onDeletePreset(matchedPreset.id);
+            setIsDeletePresetOpen(false);
+          }}
+          onCancel={() => setIsDeletePresetOpen(false)}
         />
       )}
 

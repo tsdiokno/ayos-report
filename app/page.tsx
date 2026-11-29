@@ -233,6 +233,7 @@ export default function HomePage() {
               onSavePreset={(label) =>
                 filterPresets.savePreset(explore.currentFilters, label)
               }
+              onDeletePreset={filterPresets.removePreset}
             />
 
             {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (
