@@ -9,3 +9,4 @@ coverage/
 .civicreporter-db/
 .ayusin-db/
 *.tsbuildinfo
+nul

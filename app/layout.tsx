@@ -1,3 +1,5 @@
+// Built with agentic coding by @tsdiokno
+
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css'; // Global styles
