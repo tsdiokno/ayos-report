@@ -43,15 +43,30 @@
 
 ## Getting Started
 
+### Prerequisites
+
+- **Node.js** 24.13.1 (see `.nvmrc`)
+- **pnpm** 11.18.0 (pinned via the `packageManager` field in `package.json`)
+
+### Setup
+
 ```bash
+# Copy the example environment file (.env.local is gitignored)
+cp .env.example .env.local
+
 # Install dependencies
-npm install
+pnpm install
 
 # Run the development server
-npm run dev
+pnpm dev
+
+# Typecheck and lint
+pnpm check
 
 # Build for production
-npm run build
+pnpm build
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to experience **AyosReport**.
+
+Supabase is optional for local development. When `SUPABASE_URL` is blank, report data is stored in `.civicreporter-db/database.json`. Local `pnpm dev` also loads starter seed data. Leave `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` blank to bypass Turnstile in development, and leave the `R2_*` variables blank to use the inline WebP fallback. `GEMINI_API_KEY` is listed as required for AI agency suggestions.

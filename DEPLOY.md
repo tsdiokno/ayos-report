@@ -80,9 +80,9 @@ This guide deploys **AyosReport** on the viral-hardened, zero-egress architectur
 2. In Cloudflare Dashboard → **Workers & Pages → Create → Pages → Connect to Git**.
 3. Configure Build Settings:
    - **Framework preset**: Next.js (or None)
-   - **Build command**: `npm run offload:dummy && npx @cloudflare/next-on-pages@1`
+   - **Build command**: `pnpm run offload:dummy && npx @cloudflare/next-on-pages@1`
    - **Build output directory**: `.vercel/output/static`
-   - **Node version env var**: `NODE_VERSION` = `22`
+   - **Node version env var**: `NODE_VERSION` = `24.13.1` *(matches `.nvmrc`)*
 4. Under **Settings → Functions → Compatibility Flags**, enable **`nodejs_compat`** for both Production and Preview.
 5. Configure **Environment Variables** (Production & Preview):
    - **Database & AI**:
@@ -105,7 +105,7 @@ This guide deploys **AyosReport** on the viral-hardened, zero-egress architectur
      - `CRON_SECRET` *(random 32+ char bearer secret)*
 
 ### Option B: Automated GitHub Actions (`.github/workflows/ci-deploy.yml`)
-Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) and repository variable `CF_PAGES_PROJECT_NAME`. Every push to `main` validates `npm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, builds with `@cloudflare/next-on-pages`, and deploys to Cloudflare Pages.
+Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) and repository variable `CF_PAGES_PROJECT_NAME`. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, builds with `@cloudflare/next-on-pages`, and deploys to Cloudflare Pages. Pull requests to `main` run only the quality gate (no migrations or deploy).
 
 ---
 
