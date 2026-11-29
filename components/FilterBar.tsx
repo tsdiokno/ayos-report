@@ -250,7 +250,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               <option value="all">All Reports</option>
               <option value="near_me">Near Me ({NEAR_ME_RADIUS_KM} km)</option>
               <option value="saved">
-                {savedCount > 0 ? `Saved (${savedCount})` : 'Saved'}
+                {savedCount > 0 ? `Saved Reports (${savedCount})` : 'Saved Reports'}
               </option>
               {savedPresets.length > 0 && (
                 <optgroup label="Saved views">

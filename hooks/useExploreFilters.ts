@@ -155,6 +155,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
       if (nextPreset === 'saved') {
         clearGeoAndSwitchFromNearMe();
         resetFeedFilters();
+        setSearchQuery('');
         setActivePreset('saved');
         return;
       }
@@ -190,6 +191,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
   }, [activePreset]);
 
   const applyFilterPreset = useCallback((filters: FilterPresetFilters) => {
+    setSearchQuery('');
     setSelectedRegion(filters.selectedRegion);
     setSelectedCity(filters.selectedCity);
     setSelectedBarangay(filters.selectedBarangay);
