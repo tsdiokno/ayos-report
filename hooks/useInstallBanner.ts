@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { createExternalStore } from '@/lib/externalStore';
 import {
   detectClientPlatform,
   type DetectedPlatform,
@@ -39,31 +40,9 @@ const SERVER_SNAPSHOT: InstallBannerState = {
   canTriggerNativePrompt: false,
 };
 
-let currentState: InstallBannerState = SERVER_SNAPSHOT;
+const installBannerStore = createExternalStore<InstallBannerState>(SERVER_SNAPSHOT);
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let listenersInitialized = false;
-const listeners = new Set<() => void>();
-
-function emitChange(): void {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function getSnapshot(): InstallBannerState {
-  return currentState;
-}
-
-function getServerSnapshot(): InstallBannerState {
-  return SERVER_SNAPSHOT;
-}
 
 function readSuppressedFlag(): boolean {
   if (typeof window === 'undefined') return false;
@@ -104,14 +83,13 @@ function initializeInstallListeners(): void {
   if (typeof window === 'undefined' || listenersInitialized) return;
   listenersInitialized = true;
 
-  currentState = {
-    ...currentState,
+  installBannerStore.update((current) => ({
+    ...current,
     isHydrated: true,
     isStandalone: checkStandaloneMode(),
     isPermanentlySuppressed: readSuppressedFlag(),
     detectedPlatform: detectClientPlatform(),
-  };
-  emitChange();
+  }));
 
   const nav = window.navigator as NavigatorWithInstallProps;
   if (nav.brave?.isBrave) {
@@ -119,11 +97,10 @@ function initializeInstallListeners(): void {
       .isBrave()
       .then((isBrave) => {
         if (isBrave) {
-          currentState = {
-            ...currentState,
+          installBannerStore.update((current) => ({
+            ...current,
             detectedPlatform: detectClientPlatform({ isBrave: true }),
-          };
-          emitChange();
+          }));
         }
       })
       .catch(() => undefined);
@@ -132,53 +109,51 @@ function initializeInstallListeners(): void {
   window.addEventListener('beforeinstallprompt', (e: Event) => {
     e.preventDefault();
     deferredPrompt = e as BeforeInstallPromptEvent;
-    currentState = { ...currentState, canTriggerNativePrompt: true };
-    emitChange();
+    installBannerStore.update((current) => ({ ...current, canTriggerNativePrompt: true }));
   });
 
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
-    currentState = {
-      ...currentState,
+    installBannerStore.update((current) => ({
+      ...current,
       isStandalone: true,
       isModalOpen: false,
       canTriggerNativePrompt: false,
-    };
-    emitChange();
+    }));
   });
 }
 
 export function useInstallBanner() {
-  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const state = useSyncExternalStore(
+    installBannerStore.subscribe,
+    installBannerStore.getSnapshot,
+    installBannerStore.getServerSnapshot
+  );
 
   useEffect(() => {
     initializeInstallListeners();
   }, []);
 
   const dismissForSession = useCallback(() => {
-    currentState = { ...currentState, isSessionDismissed: true };
-    emitChange();
+    installBannerStore.update((current) => ({ ...current, isSessionDismissed: true }));
   }, []);
 
   const suppressPermanently = useCallback(() => {
     writeSuppressedFlag();
-    currentState = {
-      ...currentState,
+    installBannerStore.update((current) => ({
+      ...current,
       isPermanentlySuppressed: true,
       isSessionDismissed: true,
       isModalOpen: false,
-    };
-    emitChange();
+    }));
   }, []);
 
   const openModal = useCallback(() => {
-    currentState = { ...currentState, isModalOpen: true };
-    emitChange();
+    installBannerStore.update((current) => ({ ...current, isModalOpen: true }));
   }, []);
 
   const closeModal = useCallback(() => {
-    currentState = { ...currentState, isModalOpen: false };
-    emitChange();
+    installBannerStore.update((current) => ({ ...current, isModalOpen: false }));
   }, []);
 
   const triggerNativeInstall = useCallback(async (): Promise<
@@ -189,13 +164,12 @@ export function useInstallBanner() {
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
       deferredPrompt = null;
-      currentState = {
-        ...currentState,
+      installBannerStore.update((current) => ({
+        ...current,
         isStandalone: true,
         isModalOpen: false,
         canTriggerNativePrompt: false,
-      };
-      emitChange();
+      }));
     }
     return outcome;
   }, []);

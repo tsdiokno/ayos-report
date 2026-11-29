@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { DEFAULT_SYSTEM_LIMITS } from '@/lib/constants';
+import { createExternalStore } from '@/lib/externalStore';
 import type { SystemStatusResponse } from '@/lib/types';
 
 const DEFAULT_STATUS: SystemStatusResponse = {
@@ -10,56 +11,33 @@ const DEFAULT_STATUS: SystemStatusResponse = {
   limits: { ...DEFAULT_SYSTEM_LIMITS },
 };
 
-let currentStatus: SystemStatusResponse = DEFAULT_STATUS;
+const systemStatusStore = createExternalStore<SystemStatusResponse>(DEFAULT_STATUS);
 let inflightRefresh: Promise<SystemStatusResponse> | null = null;
-const listeners = new Set<() => void>();
-
-function emitChange(): void {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function getSnapshot(): SystemStatusResponse {
-  return currentStatus;
-}
-
-function getServerSnapshot(): SystemStatusResponse {
-  return DEFAULT_STATUS;
-}
 
 export function markSystemQuotaReached(reason?: string): void {
-  currentStatus = {
-    ...currentStatus,
+  systemStatusStore.update((current) => ({
+    ...current,
     canSubmit: false,
     readOnly: true,
     throttleStage: 'read_only',
     reason:
       reason ||
-      currentStatus.reason ||
+      current.reason ||
       'Submissions are currently paused while traffic cools down. Public map browsing remains online.',
-  };
-  emitChange();
+  }));
 }
 
 export async function refreshSystemStatus(): Promise<SystemStatusResponse> {
-  if (typeof window === 'undefined') return currentStatus;
+  if (typeof window === 'undefined') return systemStatusStore.getSnapshot();
   if (inflightRefresh) return inflightRefresh;
 
   inflightRefresh = fetch('/api/system-status', { cache: 'default' })
     .then(async (res) => {
-      if (!res.ok) return currentStatus;
+      if (!res.ok) return systemStatusStore.getSnapshot();
       const data = (await res.json()) as Partial<SystemStatusResponse>;
       if (typeof data.canSubmit === 'boolean') {
-        currentStatus = {
-          canSubmit: data.canSubmit,
+        systemStatusStore.update((current) => ({
+          canSubmit: data.canSubmit as boolean,
           readOnly: Boolean(data.readOnly ?? !data.canSubmit),
           throttleStage: data.throttleStage ?? (data.canSubmit ? 'normal' : 'read_only'),
           reason: data.reason,
@@ -67,13 +45,12 @@ export async function refreshSystemStatus(): Promise<SystemStatusResponse> {
           dailyReportsCount: data.dailyReportsCount,
           storageBytesUsed: data.storageBytesUsed,
           spikeSignals: data.spikeSignals,
-          limits: data.limits || currentStatus.limits,
-        };
-        emitChange();
+          limits: data.limits || current.limits,
+        }));
       }
-      return currentStatus;
+      return systemStatusStore.getSnapshot();
     })
-    .catch(() => currentStatus)
+    .catch(() => systemStatusStore.getSnapshot())
     .finally(() => {
       inflightRefresh = null;
     });
@@ -86,7 +63,11 @@ export async function refreshSystemStatus(): Promise<SystemStatusResponse> {
  * so scaling limit increases propagate to active users within ~15 seconds.
  */
 export function useSystemStatus() {
-  const status = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const status = useSyncExternalStore(
+    systemStatusStore.subscribe,
+    systemStatusStore.getSnapshot,
+    systemStatusStore.getServerSnapshot
+  );
 
   useEffect(() => {
     void refreshSystemStatus();
