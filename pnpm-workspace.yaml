@@ -1,0 +1,9 @@
+allowBuilds:
+  '@google/genai': true
+  # onnxruntime-node is only pulled in as a transitive optional dep of
+  # @huggingface/transformers for Node execution. This app runs CLIP in the
+  # browser and aliases onnxruntime-node/web to false in next.config.ts.
+  # Furthermore onnxruntime-node@1.30.0 ships a corrupt script/install.js, so
+  # keep its postinstall blocked.
+  onnxruntime-node: false
+  protobufjs: true
