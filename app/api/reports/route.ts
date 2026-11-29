@@ -5,9 +5,8 @@ import {
   PersistenceConfigError,
 } from '@/lib/db/serverStore';
 import { extractR2MediaKey } from '@/lib/assetUrl';
-import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
-import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
-import { verifyCsamProbeClearanceToken, verifyDraftDeleteToken } from '@/lib/csam/tokens';
+import { enforceCloudflareCsamRouteProbe } from '@/lib/csam/routeProbeGate';
+import { verifyDraftDeleteToken } from '@/lib/csam/tokens';
 import { cleanupRejectedDraftIfOwned, estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
 import { getClientIp } from '@/lib/serverSecurity';
 import { sanitizeSafeImageUrl } from '@/lib/security';
@@ -19,7 +18,7 @@ import {
   buildModeration422Response,
   zodErrorTo422Response,
 } from '@/lib/moderation/serverResponse';
-import { API_BODY_LIMITS, API_RATE_LIMITS, TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
+import { API_BODY_LIMITS, API_RATE_LIMITS } from '@/lib/constants';
 import {
   attachResolvedDeviceCookie,
   enforceWriteRateLimit,
@@ -151,34 +150,15 @@ export async function POST(req: NextRequest) {
     }
 
     const resolvedR2Key = validated.r2Key || extractR2MediaKey(validatedImage) || undefined;
-    if (isCloudflareCsamScanEnabled() && resolvedR2Key) {
-      const probeCleared = Boolean(
-        validated.csamProbeToken &&
-          verifyCsamProbeClearanceToken(validated.csamProbeToken, resolvedR2Key)
-      );
-      if (!probeCleared) {
-        const probeRes = await probeCloudflareCacheFor451({
-          key: resolvedR2Key,
-          ipHash: quota.ipHash,
-          uploaderDeviceId: identityRes.identity.deviceId,
-          uploaderAlias: identityRes.identity.username,
-          userAgent: req.headers.get('user-agent'),
-        });
-        if (probeRes.blocked) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-              field: 'photo',
-              code: 'SAFETY_POLICY_VIOLATION',
-              message: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-              terminal: true,
-            },
-            { status: 451, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-          );
-        }
-      }
-    }
+    const probeBlock = await enforceCloudflareCsamRouteProbe({
+      key: resolvedR2Key,
+      probeToken: validated.csamProbeToken,
+      ipHash: quota.ipHash,
+      uploaderDeviceId: identityRes.identity.deviceId,
+      uploaderAlias: identityRes.identity.username,
+      userAgent: req.headers.get('user-agent'),
+    });
+    if (probeBlock) return probeBlock;
 
     const imageGate = await moderateServerImage({
       imageDataUrl: validatedImage,

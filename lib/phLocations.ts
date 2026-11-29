@@ -475,7 +475,7 @@ export const PH_REGIONS: RegionData[] = [
 ];
 
 // Helper to get all cities in flat array
-export const ALL_PREDETERMINED_CITIES: CityData[] = PH_REGIONS.flatMap((r) => r.cities);
+const ALL_PREDETERMINED_CITIES: CityData[] = PH_REGIONS.flatMap((r) => r.cities);
 
 // Helper to find a city by name or id
 export function getCityByName(name: string): CityData | undefined {

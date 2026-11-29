@@ -19,10 +19,6 @@ export const IS_DUMMY_MODE_ENABLED: boolean =
 
 export type AppEnvironmentMode = 'demo' | 'production';
 
-export const APP_ENVIRONMENT_MODE: AppEnvironmentMode = IS_DUMMY_MODE_ENABLED
-  ? 'demo'
-  : 'production';
-
 /**
  * Dynamic runtime check for server routes/stores (matches `IS_DUMMY_MODE_ENABLED`
  * in builds and supports isolated env overrides during automated testing).
@@ -47,9 +43,9 @@ export const DUMMY_REPORT_IDS = new Set([
   ...CANONICAL_SEED_IDS,
 ]);
 
-export const DUMMY_PROOF_PREFIX = 'proof-rep-';
+const DUMMY_PROOF_PREFIX = 'proof-rep-';
 
-export const DUMMY_IMAGE_PATHS = new Set([
+const DUMMY_IMAGE_PATHS = new Set([
   '/images/ph_road_pothole_1793237331296.jpg',
   '/images/ph_spaghetti_wires_1793237330975.jpg',
   '/images/ph_flooded_street_1793237331597.jpg',

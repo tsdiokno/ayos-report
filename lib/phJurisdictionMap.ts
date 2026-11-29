@@ -70,7 +70,7 @@ const MWSS_PROVINCES_AND_CITIES = new Set([
   'antipolo', 'antipolo city', 'rizal', 'bacoor', 'bacoor city', 'cavite', 'bulacan',
 ]);
 
-export const PH_ARTERIAL_CORRIDORS: readonly ArterialCorridor[] = [
+const PH_ARTERIAL_CORRIDORS: readonly ArterialCorridor[] = [
   {
     id: 'edsa',
     name: 'EDSA (C-4)',
@@ -222,7 +222,7 @@ export const PH_ARTERIAL_CORRIDORS: readonly ArterialCorridor[] = [
   },
 ];
 
-export const PH_TRANSIT_CORRIDORS: ReadonlyArray<{
+const PH_TRANSIT_CORRIDORS: ReadonlyArray<{
   name: string;
   bufferMeters: number;
   points: ReadonlyArray<readonly [number, number]>;
@@ -253,7 +253,7 @@ export const PH_TRANSIT_CORRIDORS: ReadonlyArray<{
   },
 ];
 
-export const NCR_FLOOD_ZONES: readonly FloodZoneCorridor[] = [
+const NCR_FLOOD_ZONES: readonly FloodZoneCorridor[] = [
   {
     id: 'pasig_river',
     name: 'Pasig River / Estero Pumping Zone',

@@ -37,30 +37,6 @@ export interface PlatformDetectionInput {
   isBrave?: boolean;
 }
 
-export const OS_OPTIONS: ReadonlyArray<{ value: DeviceOS; label: string }> = [
-  { value: 'ios', label: 'iPhone (iOS)' },
-  { value: 'ipados', label: 'iPad (iPadOS)' },
-  { value: 'android', label: 'Android' },
-  { value: 'macos', label: 'macOS' },
-  { value: 'windows', label: 'Windows' },
-  { value: 'chromeos', label: 'ChromeOS' },
-  { value: 'linux', label: 'Linux' },
-];
-
-export const BROWSER_OPTIONS: ReadonlyArray<{ value: BrowserId; label: string }> = [
-  { value: 'safari', label: 'Safari' },
-  { value: 'chrome', label: 'Chrome' },
-  { value: 'edge', label: 'Microsoft Edge' },
-  { value: 'samsung', label: 'Samsung Internet' },
-  { value: 'firefox', label: 'Firefox' },
-  { value: 'brave', label: 'Brave' },
-  { value: 'arc', label: 'Arc' },
-  { value: 'opera', label: 'Opera' },
-  { value: 'vivaldi', label: 'Vivaldi' },
-  { value: 'duckduckgo', label: 'DuckDuckGo' },
-  { value: 'in-app', label: 'In-App Browser' },
-];
-
 export const OS_LABEL_MAP: Record<DeviceOS, string> = {
   ios: 'iPhone (iOS)',
   ipados: 'iPad (iPadOS)',

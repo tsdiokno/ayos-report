@@ -40,7 +40,7 @@ function isDisallowedPrivateHost(hostname: string): boolean {
   return false;
 }
 
-export function sanitizeProbeBaseUrl(rawUrl?: string | null): string | null {
+function sanitizeProbeBaseUrl(rawUrl?: string | null): string | null {
   const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
   if (!trimmed) return null;
   try {

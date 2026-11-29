@@ -119,6 +119,25 @@ export async function insertSupabaseReport(
   return { ok: true, report: authoritative };
 }
 
+async function loadActiveSupabaseReport(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  canonicalId: string,
+  isProd: boolean
+): Promise<{ row: DbReportRow; report: ReportRecord } | null> {
+  const { data: reportRow, error: repErr } = await supabase
+    .from('reports')
+    .select('*')
+    .eq('id', canonicalId)
+    .is('archived_at', null)
+    .maybeSingle();
+
+  if (repErr || !reportRow) return null;
+  const row = reportRow as DbReportRow;
+  const report = fromDbReportRow(row);
+  if (!isActiveReportRecord(report, isProd)) return null;
+  return { row, report };
+}
+
 export async function toggleSupabaseVerification(params: {
   reportId: string;
   clientId: string;
@@ -128,17 +147,10 @@ export async function toggleSupabaseVerification(params: {
   if (!parsed) return null;
 
   const supabase = getSupabaseClient();
-  const { data: reportRow, error: repErr } = await supabase
-    .from('reports')
-    .select('*')
-    .eq('id', parsed.canonicalId)
-    .is('archived_at', null)
-    .maybeSingle();
-
-  if (repErr || !reportRow) return null;
-  const typedReportRow = reportRow as DbReportRow;
-  const parsedReport = fromDbReportRow(typedReportRow);
-  if (!isActiveReportRecord(parsedReport, parsed.isProd)) return null;
+  const loaded = await loadActiveSupabaseReport(supabase, parsed.canonicalId, parsed.isProd);
+  if (!loaded) return null;
+  const typedReportRow = loaded.row;
+  const parsedReport = loaded.report;
 
   const { count: proofsCount } = await supabase
     .from('fix_proofs')
@@ -226,17 +238,10 @@ export async function recordSupabaseFix(params: {
   if (!parsed) return null;
 
   const supabase = getSupabaseClient();
-  const { data: reportRow, error: repErr } = await supabase
-    .from('reports')
-    .select('*')
-    .eq('id', parsed.canonicalId)
-    .is('archived_at', null)
-    .maybeSingle();
-
-  if (repErr || !reportRow) return null;
-  const typedReport = reportRow as DbReportRow;
-  const parsedReport = fromDbReportRow(typedReport);
-  if (!isActiveReportRecord(parsedReport, parsed.isProd)) return null;
+  const loaded = await loadActiveSupabaseReport(supabase, parsed.canonicalId, parsed.isProd);
+  if (!loaded) return null;
+  const typedReport = loaded.row;
+  const parsedReport = loaded.report;
 
   const now = new Date().toISOString();
   let createdProof: FixProofRecord | null = null;

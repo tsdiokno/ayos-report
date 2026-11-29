@@ -25,11 +25,3 @@ export type GatekeeperResult =
       terminal?: boolean;
     };
 
-export interface ModerationFailurePayload {
-  ok: false;
-  error: string;
-  field?: ModerationField;
-  code?: ModerationErrorCode;
-  message?: string;
-  terminal?: boolean;
-}

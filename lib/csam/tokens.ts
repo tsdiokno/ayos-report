@@ -158,7 +158,7 @@ export function verifyPhotoClearanceToken(
   return false;
 }
 
-export function constantTimeEqualString(a: string, b: string): boolean {
+function constantTimeEqualString(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf-8');
   const bufB = Buffer.from(b, 'utf-8');
   if (bufA.length !== bufB.length || bufA.length === 0) return false;
