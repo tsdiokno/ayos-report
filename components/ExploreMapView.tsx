@@ -33,6 +33,8 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
   const clusterGroupRef = useRef<LeafletType.LayerGroup | null>(null);
 
+  // Mirrors mapInstanceRef in state so the marker effect re-runs once the async map init completes.
+  const [mapInstance, setMapInstance] = useState<LeafletType.Map | null>(null);
   const [selectedReport, setSelectedReport] = useState<UrbanReport | null>(null);
   const [detailsReport, setDetailsReport] = useState<UrbanReport | null>(null);
 
@@ -62,7 +64,12 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       });
 
       await addConfiguredTileLayer(L, map);
+      if (isCancelled) {
+        map.remove();
+        return;
+      }
       mapInstanceRef.current = map;
+      setMapInstance(map);
 
       setTimeout(() => {
         if (!isCancelled && mapInstanceRef.current) {
@@ -80,14 +87,16 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         mapInstanceRef.current = null;
         clusterGroupRef.current = null;
       }
+      setMapInstance(null);
     };
   }, [geoFilter]);
 
   useEffect(() => {
+    if (!mapInstance) return;
     let cancelled = false;
 
     async function syncMarkers() {
-      const map = mapInstanceRef.current;
+      const map = mapInstance;
       if (!map) return;
 
       const L = (await import('leaflet')).default;
@@ -140,7 +149,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [items, geoFilter]);
+  }, [mapInstance, items, geoFilter]);
 
   return (
     <div className="relative w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden border-y sm:border border-stone-200 shadow-2xs">
