@@ -16,7 +16,10 @@
     "check": "tsc --noEmit && eslint .",
     "check:ci": "tsc --noEmit && eslint . && vitest run",
     "clean": "next clean",
-    "offload:dummy": "node scripts/offload-dummy-data.mjs"
+    "offload:dummy": "node scripts/offload-dummy-data.mjs",
+    "dupes": "jscpd app components hooks lib workers scripts --min-lines 10 --min-tokens 70 --ignore \"**/__tests__/**,**/*.test.*,**/*.d.ts\" --reporters console",
+    "deadcode": "knip --no-progress",
+    "cycles": "madge --circular --extensions ts,tsx --ts-config tsconfig.json app components hooks lib"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
@@ -45,7 +48,10 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "9.39.5",
-    "eslint-config-next": "15.5.29",
+    "eslint-config-next": "16.4.6",
+    "jscpd": "^5.4.3",
+    "knip": "^6.49.0",
+    "madge": "^8.0.0",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vitest": "^5.1.2"

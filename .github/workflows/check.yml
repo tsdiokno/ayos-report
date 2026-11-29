@@ -25,3 +25,11 @@ jobs:
 
       - name: Run check:ci (typecheck, lint, vitest)
         run: pnpm run check:ci
+
+      - name: Secret scan (gitleaks, working tree)
+        env:
+          GITLEAKS_VERSION: '8.30.1'
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks dir . --config .gitleaks.toml --redact --no-banner --exit-code 1

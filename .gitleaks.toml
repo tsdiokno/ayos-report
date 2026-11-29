@@ -1,0 +1,20 @@
+# gitleaks config. Run locally: gitleaks git --redact   (committed history)
+#                                gitleaks dir . --redact (working tree)
+# CI runs gitleaks in .github/workflows/check.yml. Keep this file in sync with §2 of AGENTS.md.
+
+title = "AyosReport gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local, generated, and placeholder paths that are not real secrets"
+paths = [
+  '''\.env\.example$''',
+  '''^\.next-dev/''',
+  '''^\.next/''',
+  '''^\.civicreporter-db/''',
+  '''^node_modules/''',
+  '''^lib/csam/__tests__/''',
+  '''pnpm-lock\.yaml$''',
+]
