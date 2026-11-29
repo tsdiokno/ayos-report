@@ -49,13 +49,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
 
-      - name: Install standalone compaction dependencies
-        run: npm install --no-save @supabase/supabase-js aws4fetch sharp
+      - name: Install dependencies from lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Run 90-day resolved media compaction
         env:

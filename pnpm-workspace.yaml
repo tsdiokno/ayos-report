@@ -1,3 +1,9 @@
+# Hoist sharp to the root node_modules so scripts/compact-media.mjs (run by the
+# cron-maintenance workflow, outside the app bundle) can `import('sharp')`.
+# sharp is otherwise only a transitive dep of @huggingface/transformers.
+publicHoistPattern:
+  - sharp
+
 allowBuilds:
   '@google/genai': true
   # onnxruntime-node is only pulled in as a transitive optional dep of
