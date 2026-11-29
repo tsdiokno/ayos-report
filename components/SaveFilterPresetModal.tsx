@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Bookmark } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { ModalHeader } from './ModalPrimitives';
@@ -21,10 +21,15 @@ export const SaveFilterPresetModal: React.FC<SaveFilterPresetModalProps> = ({
   onCancel,
 }) => {
   const [label, setLabel] = useState(defaultLabel);
+  const [prevSync, setPrevSync] = useState({ isOpen, defaultLabel });
 
-  useEffect(() => {
+  // Re-seed the draft label when the modal opens or the default changes.
+  // Done during render (React's "adjusting state when props change" pattern)
+  // instead of in an effect, so the stale label is never painted.
+  if (prevSync.isOpen !== isOpen || prevSync.defaultLabel !== defaultLabel) {
+    setPrevSync({ isOpen, defaultLabel });
     if (isOpen) setLabel(defaultLabel);
-  }, [isOpen, defaultLabel]);
+  }
 
   const trimmedLabel = label.trim();
 
