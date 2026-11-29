@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Megaphone, BarChart3, Download, Heart, HelpCircle } from 'lucide-react';
+import { Megaphone, BarChart3, Building2, Download, Heart, HelpCircle } from 'lucide-react';
 import { PrimaryNavTab } from './MobileTabBar';
 import { Button } from './Button';
 import { APP_NAME } from '@/lib/brand';
@@ -13,6 +13,7 @@ interface HeaderProps {
   onOpenAgencyLeaderboard?: () => void;
   onOpenFaq?: () => void;
   onOpenFromDevelopers?: () => void;
+  onOpenAgencyInquiry?: () => void;
   onOpenInstallGuide?: () => void;
 }
 
@@ -21,6 +22,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAgencyLeaderboard,
   onOpenFaq,
   onOpenFromDevelopers,
+  onOpenAgencyInquiry,
   onOpenInstallGuide,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -53,7 +55,11 @@ export const Header: React.FC<HeaderProps> = ({
   }, [isMenuOpen]);
 
   const hasMenuItems = Boolean(
-    onOpenAgencyLeaderboard || onOpenFaq || onOpenFromDevelopers || onOpenInstallGuide
+    onOpenAgencyLeaderboard ||
+      onOpenFaq ||
+      onOpenFromDevelopers ||
+      onOpenAgencyInquiry ||
+      onOpenInstallGuide
   );
 
   return (
@@ -157,6 +163,22 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <Heart className="w-4 h-4 text-yellow-600 shrink-0" />
                     <span>From The Developer/s</span>
+                  </Button>
+                )}
+
+                {onOpenAgencyInquiry && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onOpenAgencyInquiry();
+                    }}
+                    className="w-full justify-start text-left gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 hover:text-stone-950 rounded-lg"
+                  >
+                    <Building2 className="w-4 h-4 text-yellow-600 shrink-0" />
+                    <span className="text-left">Representing a Government Agency?</span>
                   </Button>
                 )}
               </div>

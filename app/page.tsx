@@ -39,6 +39,10 @@ const FromDevelopersModal = dynamic(
   () => import('@/components/FromDevelopersModal').then((m) => m.FromDevelopersModal),
   { ssr: false }
 );
+const AgencyInquiryModal = dynamic(
+  () => import('@/components/AgencyInquiryModal').then((m) => m.AgencyInquiryModal),
+  { ssr: false }
+);
 const ExploreMapView = dynamic(
   () => import('@/components/ExploreMapView').then((m) => m.ExploreMapView),
   { ssr: false }
@@ -84,6 +88,7 @@ export default function HomePage() {
   const [isAgencyLeaderboardOpen, setIsAgencyLeaderboardOpen] = useState(false);
   const [isFaqOpen, setIsFaqOpen] = useState(false);
   const [isFromDevelopersOpen, setIsFromDevelopersOpen] = useState(false);
+  const [isAgencyInquiryOpen, setIsAgencyInquiryOpen] = useState(false);
 
   const systemStatus = useSystemStatus();
   const explore = useExploreFilters(reports);
@@ -156,6 +161,7 @@ export default function HomePage() {
         onOpenAgencyLeaderboard={() => setIsAgencyLeaderboardOpen(true)}
         onOpenFaq={() => setIsFaqOpen(true)}
         onOpenFromDevelopers={() => setIsFromDevelopersOpen(true)}
+        onOpenAgencyInquiry={() => setIsAgencyInquiryOpen(true)}
         onOpenInstallGuide={
           !installBanner.isStandalone ? installBanner.openModal : undefined
         }
@@ -332,6 +338,13 @@ export default function HomePage() {
         <FromDevelopersModal
           isOpen={isFromDevelopersOpen}
           onClose={() => setIsFromDevelopersOpen(false)}
+        />
+      )}
+
+      {isAgencyInquiryOpen && (
+        <AgencyInquiryModal
+          isOpen={isAgencyInquiryOpen}
+          onClose={() => setIsAgencyInquiryOpen(false)}
         />
       )}
 
