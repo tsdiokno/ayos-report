@@ -66,7 +66,7 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
   - Rejections return HTTP `422` `{ ok: false, field, code, message, terminal? }`.
   - Text (`lib/moderation/text/`): six PH languages plus shorthand. Allows civic complaints about broken infrastructure; blocks slurs, threats, doxxing, and impersonation.
   - Image: client canvas blank check, then lazy CLIP. CLIP is skipped on slow or `Save-Data` connections and reported as `clientClipChecked`. The server checks local CSAM hashes first (`terminal: true`, never forwarded externally), then runs the fail-open OpenAI and Gemini Vision checks when `!clientClipChecked`.
-  - Cloudflare CSAM pipeline (active only when its env vars are set): Stage 2 uploads compressed WebP to R2 once and probes the Cloudflare cache for HTTP `451`. Stage 3 runs AI categorization and anti-spam (`SPAM_OR_OFF_TOPIC`). Unsubmitted or rejected drafts are deleted.
+  - Cloudflare CSAM pipeline (active only when its env vars are set): Stage 2 uploads compressed WebP to R2 once and probes the Cloudflare cache for HTTP `451`. Report routes call `enforceCloudflareCsamRouteProbe` (`lib/csam/routeProbeGate.ts`) instead of inlining the probe. Stage 3 runs AI categorization and anti-spam (`SPAM_OR_OFF_TOPIC`). Unsubmitted or rejected drafts are deleted.
   - A CSAM or `451` hit triggers takedown, preservation under `quarantine/csam/`, and RA 11930, 10175 (Sec. 13), and 9775 artifacts.
 - **Spike & capacity** (`lib/systemConfig.ts`, `lib/spikeProtection.ts`): Stage 1 raises per-IP limits; Stage 2 switches the app to app-wide Read-Only. A hard storage ceiling and a manual Read-Only switch also apply.
 - **Gemini:** Server-side `@google/genai` only. Model defaults to `gemini-4-hydrogen`, overridable via `GEMINI_MODEL` (`lib/constants.ts`). Classification calls use `ThinkingLevel.LOW` and a structured JSON `responseSchema`.
@@ -82,12 +82,13 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
 - **Known baseline (as of the last scan; these are not regressions):**
   - `pnpm cycles`: 1 cycle, `components/FilterBar.tsx` ↔ `components/filter/FilterDrawerModal.tsx`. `pnpm cycles` exits `1` because of it, so judge only new cycles.
   - `pnpm deadcode`: `workers/csam-email-worker/worker.js` is an intentional unused file (separate deploy). Unlisted `postcss-load-config` (`postcss.config.mjs`) and `sharp` (`scripts/compact-media.mjs`) are intentional. Many unused exports are barrel re-exports or test hooks (for example, `resetStorageRuntimeCacheForTests`, `clearReverseGeocodeCacheForTests`). Duplicate exports are also expected: `FloatingDock|MobileTabBar`, `addConfiguredTileLayer|addOsmTileLayer`, and `reverseGeocodeLocalPH|reverseGeocodeWithOSM`.
-  - `pnpm dupes`: 12 clones at the last scan. Treat clones in `lib/` and `hooks/` as the first candidates to consolidate; ignore clones that are test fixtures.
+  - `pnpm dupes`: 8 clones at the last scan. The remaining `lib/` clones are reviewed and kept: the parallel structure of `lib/db/serverStoreMutations.ts` and `lib/db/supabaseReportMutations.ts` (the persistence I/O differs by design), and the repeated field list in `lib/csam/legalArtifacts.ts` (legal output must stay byte-identical). Treat new clones in `lib/` and `hooks/` as the first candidates to consolidate; ignore clones that are test fixtures.
   - Refresh these notes only when a finding is fixed or a new one is confirmed by a scan. Do not log scan history here.
 
 ## 8. Canonical Shared Seams
 Reuse these. Do not fork them.
 - **Write guard:** `lib/api/writeGuard.ts`, shared by `app/api/reports/**`, `device/session`, `uploads/**`, `gemini/**`, `geo/**`, `internal/csam-*`, `cron/**`, `health`, and `system-status`.
+- **CSAM route probe gate:** `lib/csam/routeProbeGate.ts`, shared by `app/api/reports/route.ts` and `app/api/reports/[id]/fix/route.ts`. Returns the terminal `451` response or `null`. Do not re-inline the probe in a route.
 - **UI primitives:** `components/Button.tsx`, `ModalShell.tsx`, `ModalPrimitives.tsx`, `FixedStatusPill.tsx`, `EmptyStateCard.tsx`, `DeviceNameField.tsx`.
 - **Shared hooks:** `hooks/useLeafletMap.ts`, `hooks/usePhotoUploadPipeline.ts`.
 - **Persistence & storage:** `lib/db/serverStore.ts` dispatches to the local `.civicreporter-db/` store or `lib/db/supabaseStore.ts`. `lib/storage.ts` is the client cache and sync barrel.
