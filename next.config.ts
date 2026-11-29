@@ -116,7 +116,7 @@ export default function nextConfig(phase: string): NextConfig {
       },
     ];
   },
-  webpack: (config, { dev, isServer }) => {
+  webpack: (config, { isServer }) => {
     if (isServer) {
       config.resolve.alias = {
         ...(config.resolve.alias || {}),
@@ -138,13 +138,6 @@ export default function nextConfig(phase: string): NextConfig {
           emit: false,
         },
       });
-    }
-    // HMR is disabled in AI Studio via DISABLE_HMR env var.
-    // Do not modify—file watching is disabled to prevent flickering during agent edits.
-    if (dev && process.env.DISABLE_HMR === 'true') {
-      config.watchOptions = {
-        ignored: /.*/,
-      };
     }
     return config;
   },

@@ -12,6 +12,7 @@ import {
 import type { GatekeeperResult } from '@/lib/moderation/types';
 import { sanitizeText } from '@/lib/security';
 import { ISSUE_CATEGORIES, IssueCategory, VisualRoadEnvironment } from '@/lib/types';
+import { GEMINI_MODEL } from '@/lib/constants';
 
 const GEMINI_HTTP_TIMEOUT_MS = 18_000;
 const GEMINI_RACE_TIMEOUT_MS = 12_000;
@@ -101,7 +102,7 @@ export async function runSingleCallVisionAnalysis(params: {
   try {
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: GEMINI_HTTP_TIMEOUT_MS },
+      httpOptions: { timeout: GEMINI_HTTP_TIMEOUT_MS },
     });
 
     const systemInstruction = `Analyze this uploaded image for ${APP_NAME}, a Philippine street/civic hazard reporting platform. Do NOT assign or mention government agencies.
@@ -122,7 +123,7 @@ If valid_civic_issue, also set:
 4. visualContextEvidence: brief 3-8 word factual cue or "".`;
 
     const apiPromise = ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: GEMINI_MODEL,
       contents: {
         parts: [
           { inlineData: { mimeType: params.mimeType, data: params.base64 } },

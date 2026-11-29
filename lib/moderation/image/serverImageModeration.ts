@@ -5,6 +5,7 @@ import { executeCsam451Takedown } from '@/lib/csam/takedown';
 import { verifyPhotoClearanceToken } from '@/lib/csam/tokens';
 import { getR2Object } from '@/lib/r2Storage';
 import { validateSafeUploadedImage } from '@/lib/security';
+import { GEMINI_MODEL } from '@/lib/constants';
 import { GatekeeperResult } from '../types';
 
 const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
@@ -104,7 +105,7 @@ async function runGeminiVisionGatekeeper(parsed: {
   try {
     const ai = new GoogleGenAI({
       apiKey: geminiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: GEMINI_HTTP_TIMEOUT_MS },
+      httpOptions: { timeout: GEMINI_HTTP_TIMEOUT_MS },
     });
 
     const systemInstruction = `You are a hardened photo anti-spam & safety gatekeeper for ${APP_NAME}, a Philippine civic infrastructure reporting app.
@@ -119,7 +120,7 @@ Classify the image into ONE category with confidence (0 to 1):
 - "blank_or_unusable": solid black, blank, covered lens, or unreadable dummy image.`;
 
     const apiPromise = ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: GEMINI_MODEL,
       contents: {
         parts: [
           { inlineData: { mimeType: parsed.mimeType, data: parsed.base64 } },

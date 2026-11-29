@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
+import { GEMINI_MODEL } from '@/lib/constants';
 import { deduceAccountableAgency, AGENCIES } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { AgencyId, ISSUE_CATEGORIES, IssueCategory, ReportSeverity } from '@/lib/types';
@@ -114,9 +115,6 @@ export async function POST(req: NextRequest) {
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
         timeout: GEMINI_HTTP_TIMEOUT_MS,
       },
     });
@@ -145,7 +143,7 @@ Description: ${description || title}
 </citizen_input>`;
 
     const apiPromise = ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: GEMINI_MODEL,
       contents: prompt,
       config: {
         systemInstruction,
