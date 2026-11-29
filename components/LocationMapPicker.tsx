@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { MapPin, RefreshCw, RotateCcw, Check, Navigation, AlertTriangle } from 'lucide-react';
 import { reverseGeocodePinWithProxy, GeocodedAddress } from '@/lib/photoMetadata';
 import { isWithinPhilippines } from '@/lib/phBounds';
-import { addOsmTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
+import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
 import { formatLandmarkProximity } from '@/lib/reportTitle';
 import type * as LeafletType from 'leaflet';
 import { Button } from './Button';
@@ -174,7 +174,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       });
 
       // Add configured tile layer & high-contrast accent pin icon
-      await addOsmTileLayer(L, map);
+      await addConfiguredTileLayer(L, map);
       if (isCancelled) {
         map.remove();
         return;

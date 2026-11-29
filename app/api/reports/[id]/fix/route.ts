@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractR2MediaKey } from '@/lib/assetUrl';
-import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
 import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
 import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
 import { verifyCsamProbeClearanceToken, verifyDraftDeleteToken } from '@/lib/csam/tokens';
+import { cleanupRejectedDraftIfOwned, estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
 import { PersistenceConfigError, recordServerFix } from '@/lib/db/serverStore';
 import { deleteR2Object } from '@/lib/r2Storage';
 import { isValidSafeId, validateSafeUploadedImage } from '@/lib/security';
@@ -30,20 +30,6 @@ import { recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 
 export const dynamic = 'force-dynamic';
-
-function estimateDataUrlBytes(url?: string): number {
-  if (!url || !url.startsWith('data:')) return 0;
-  const commaIdx = url.indexOf(',');
-  if (commaIdx === -1) return 0;
-  return Math.floor(((url.length - commaIdx - 1) * 3) / 4);
-}
-
-async function cleanupRejectedDraftIfOwned(r2Key?: string, draftDeleteToken?: string) {
-  if (!r2Key || !draftDeleteToken) return;
-  if (!verifyDraftDeleteToken(draftDeleteToken, r2Key)) return;
-  const active = await isMediaKeyReferencedActive(r2Key).catch(() => true);
-  if (!active) await deleteR2Object(r2Key).catch(() => {});
-}
 
 export async function POST(
   req: NextRequest,

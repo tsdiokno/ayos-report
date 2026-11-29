@@ -5,7 +5,7 @@ import {
   getCoordinatesForReport,
   getDistanceKm,
   PhotoMetadataStatus,
-  reverseGeocodeWithOSM,
+  reverseGeocodeLocalPH,
 } from './photoMetadata';
 import { isWithinPhilippines } from './phBounds';
 import { extractTokens } from './similarity';
@@ -97,7 +97,7 @@ export async function inferFixPhotoLocation(file: File): Promise<FixPhotoGeoInfe
     if (!gps || !Number.isFinite(gps.lat) || !Number.isFinite(gps.lng)) {
       return { hasGps: false, metadataStatus: 'missing_metadata' };
     }
-    const address = await reverseGeocodeWithOSM(gps.lat, gps.lng);
+    const address = await reverseGeocodeLocalPH(gps.lat, gps.lng);
     const inPh =
       isWithinPhilippines(gps.lat, gps.lng) && address.isInPhilippines !== false;
     return {

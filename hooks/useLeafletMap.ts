@@ -42,11 +42,6 @@ export async function addConfiguredTileLayer(L: typeof LeafletType, map: Leaflet
   }).addTo(map);
 }
 
-/**
- * Preserved export alias for existing Leaflet map consumers.
- */
-export const addOsmTileLayer = addConfiguredTileLayer;
-
 export function createAccentPinIcon(L: typeof LeafletType, size: 'sm' | 'md' = 'md') {
   const outerPx = size === 'sm' ? 34 : 36;
   const pinPx = size === 'sm' ? 30 : 32;

@@ -4,7 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type * as LeafletType from 'leaflet';
 import { DEFAULT_PH_COORDS } from '@/lib/constants';
-import { addOsmTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
+import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
 
 interface ReportPinMapProps {
   coordinates: { lat: number; lng: number };
@@ -35,7 +35,7 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
         dragging: true,
       });
 
-      await addOsmTileLayer(L, map);
+      await addConfiguredTileLayer(L, map);
 
       const customPinIcon = createAccentPinIcon(L, 'sm');
 

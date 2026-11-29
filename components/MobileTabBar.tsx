@@ -69,6 +69,3 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
     </nav>
   );
 };
-
-// Aliased export for backwards compatibility
-export const MobileTabBar = FloatingDock;

@@ -305,8 +305,6 @@ export async function reverseGeocodeLocalPH(
   };
 }
 
-export const reverseGeocodeWithOSM = reverseGeocodeLocalPH;
-
 /**
  * Queries the rate-limited, cached server reverse-geotagging proxy (`/api/geo/reverse`)
  * with an instant local Philippine database fallback on errors or non-PH coordinates.
