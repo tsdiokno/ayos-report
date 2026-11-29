@@ -22,11 +22,22 @@ import { CATEGORY_LABELS, AGENCIES } from '@/lib/agencies';
 import { PH_REGIONS, getBarangaysForCity } from '@/lib/phLocations';
 import { DateRangePreset, ExplorePreset, NormalizedGeoFilter } from '@/lib/types';
 import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
+import {
+  buildFilterPresetLabel,
+  findMatchingFilterPreset,
+  type FilterPreset,
+  type FilterPresetFilters,
+} from '@/lib/filterPresets';
 import { FilterChip } from './filter/FilterChip';
 import { Button } from './Button';
 
 const FilterDrawerModal = dynamic(
   () => import('./filter/FilterDrawerModal').then((m) => m.FilterDrawerModal),
+  { ssr: false }
+);
+
+const SaveFilterPresetModal = dynamic(
+  () => import('./SaveFilterPresetModal').then((m) => m.SaveFilterPresetModal),
   { ssr: false }
 );
 
@@ -67,6 +78,10 @@ interface FilterBarProps {
   totalFilteredCount: number;
   viewMode?: 'list' | 'map';
   onChangeViewMode?: (mode: 'list' | 'map') => void;
+  currentFilters: FilterPresetFilters;
+  savedPresets: FilterPreset[];
+  onApplyPreset: (preset: FilterPreset) => void;
+  onSavePreset: (label: string) => void;
 }
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -102,8 +117,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   totalFilteredCount,
   viewMode = 'list',
   onChangeViewMode,
+  currentFilters,
+  savedPresets,
+  onApplyPreset,
+  onSavePreset,
 }) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isSavePresetOpen, setIsSavePresetOpen] = useState(false);
+  const [isDraftVisible, setIsDraftVisible] = useState(false);
 
   const citiesForRegion = React.useMemo(() => {
     if (selectedRegion === 'all') {
@@ -133,6 +154,39 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
   const isAnyFilterActive =
     searchQuery.trim() !== '' || activeFiltersCount > 0 || geoFilter !== null;
+
+  const matchedPreset = React.useMemo(
+    () => findMatchingFilterPreset(savedPresets, currentFilters),
+    [savedPresets, currentFilters]
+  );
+
+  // Draft option: shown after the drawer closes with active filters; removed on cancel, save, or applying a view.
+  const showDraftOption = isDraftVisible && activeFiltersCount > 0 && !matchedPreset;
+  const canSaveCurrentView = activeFiltersCount > 0 && !matchedPreset;
+  const currentViewLabel = React.useMemo(
+    () => buildFilterPresetLabel(currentFilters),
+    [currentFilters]
+  );
+
+  const feedSelectValue = matchedPreset && activeFiltersCount > 0
+    ? `preset:${matchedPreset.id}`
+    : showDraftOption
+    ? 'draft'
+    : activePreset;
+
+  const handleFeedSelectChange = (value: string) => {
+    if (value.startsWith('preset:')) {
+      const preset = savedPresets.find((p) => `preset:${p.id}` === value);
+      if (preset) {
+        setIsDraftVisible(false);
+        onApplyPreset(preset);
+      }
+      return;
+    }
+    if (value === 'draft') return;
+    setIsDraftVisible(false);
+    onSelectPreset(value as ExplorePreset);
+  };
 
   const selectedRegionName =
     selectedRegion !== 'all'
@@ -189,8 +243,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
             <select
               aria-label="Feed view"
-              value={activePreset}
-              onChange={(e) => onSelectPreset(e.target.value as ExplorePreset)}
+              value={feedSelectValue}
+              onChange={(e) => handleFeedSelectChange(e.target.value)}
               className="w-full h-11 pl-10 pr-9 text-xs font-bold bg-stone-100 hover:bg-stone-200/70 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors appearance-none cursor-pointer truncate"
             >
               <option value="all">All Reports</option>
@@ -198,6 +252,18 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               <option value="saved">
                 {savedCount > 0 ? `Saved (${savedCount})` : 'Saved'}
               </option>
+              {savedPresets.length > 0 && (
+                <optgroup label="Saved views">
+                  {savedPresets.map((preset) => (
+                    <option key={preset.id} value={`preset:${preset.id}`}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {showDraftOption && (
+                <option value="draft">{`${currentViewLabel} (unsaved)`}</option>
+              )}
             </select>
 
             <ChevronDown
@@ -205,6 +271,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               className="w-4 h-4 text-stone-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
             />
           </div>
+
+          {canSaveCurrentView && (
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => setIsSavePresetOpen(true)}
+              className="h-11 px-3.5 text-xs shrink-0 whitespace-nowrap"
+              aria-label="Save current filters as a view"
+            >
+              <Bookmark className="w-3.5 h-3.5 shrink-0" />
+              <span>Save View</span>
+            </Button>
+          )}
 
           <Button
             variant="default"
@@ -447,7 +526,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       {isDrawerOpen && (
         <FilterDrawerModal
           isOpen={isDrawerOpen}
-          onClose={() => setIsDrawerOpen(false)}
+          onClose={() => {
+            setIsDrawerOpen(false);
+            setIsDraftVisible(true);
+          }}
           geoFilter={geoFilter}
           statusFilter={statusFilter}
           setStatusFilter={setStatusFilter}
@@ -475,6 +557,22 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           totalFilteredCount={totalFilteredCount}
           isAnyFilterActive={isAnyFilterActive}
           onClearAllFilters={onClearAllFilters}
+        />
+      )}
+
+      {isSavePresetOpen && (
+        <SaveFilterPresetModal
+          isOpen={isSavePresetOpen}
+          defaultLabel={currentViewLabel}
+          onConfirmSave={(label) => {
+            onSavePreset(label);
+            setIsSavePresetOpen(false);
+            setIsDraftVisible(false);
+          }}
+          onCancel={() => {
+            setIsSavePresetOpen(false);
+            setIsDraftVisible(false);
+          }}
         />
       )}
     </>

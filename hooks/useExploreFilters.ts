@@ -12,6 +12,7 @@ import {
 import { getCityByName } from '@/lib/phLocations';
 import { getCoordinatesForReport, getDistanceKm } from '@/lib/photoMetadata';
 import { formatReportIdForSearch } from '@/lib/reportId';
+import type { FilterPresetFilters } from '@/lib/filterPresets';
 
 export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
 
@@ -125,12 +126,24 @@ export function useExploreFilters(reports: UrbanReport[]) {
     );
   }, [applyGeoFilter]);
 
+  // Preset-controlled filters that must not carry over when switching feed views.
+  const resetFeedFilters = useCallback(() => {
+    clearAdministrativeGeography();
+    setSelectedCategory('all');
+    setSelectedAgency('all');
+    setStatusFilter('all');
+    setDatePreset('all');
+    setCustomDateFrom('');
+    setCustomDateTo('');
+    setSortMode('most_upvotes');
+  }, [clearAdministrativeGeography]);
+
   const handleSelectPreset = useCallback(
     (nextPreset: ExplorePreset) => {
       if (nextPreset === 'near_me') {
+        resetFeedFilters();
         setActivePreset('near_me');
         if (geoFilter) {
-          clearAdministrativeGeography();
           setNearMeStatus('ready');
         } else {
           setNearMeStatus('prompting');
@@ -141,14 +154,16 @@ export function useExploreFilters(reports: UrbanReport[]) {
 
       if (nextPreset === 'saved') {
         clearGeoAndSwitchFromNearMe();
+        resetFeedFilters();
         setActivePreset('saved');
         return;
       }
 
       clearGeoAndSwitchFromNearMe();
+      resetFeedFilters();
       setActivePreset('all');
     },
-    [geoFilter, clearAdministrativeGeography, clearGeoAndSwitchFromNearMe]
+    [geoFilter, resetFeedFilters, clearGeoAndSwitchFromNearMe]
   );
 
   const handleClearGeoFilter = useCallback(() => {
@@ -174,6 +189,23 @@ export function useExploreFilters(reports: UrbanReport[]) {
     }
   }, [activePreset]);
 
+  const applyFilterPreset = useCallback((filters: FilterPresetFilters) => {
+    setSelectedRegion(filters.selectedRegion);
+    setSelectedCity(filters.selectedCity);
+    setSelectedBarangay(filters.selectedBarangay);
+    setSelectedCategory(filters.selectedCategory);
+    setSelectedAgency(filters.selectedAgency);
+    setStatusFilter(filters.statusFilter);
+    setDateReferenceNowMs(Date.now());
+    setDatePreset(filters.datePreset);
+    setCustomDateFrom(filters.customDateFrom);
+    setCustomDateTo(filters.customDateTo);
+    setSortMode(filters.sortMode);
+    setGeoFilter(null);
+    setNearMeStatus('idle');
+    setActivePreset('all');
+  }, []);
+
   const handleConfirmNearMeConsent = useCallback(() => {
     setIsNearMeConsentOpen(false);
     triggerNativeGeolocation();
@@ -183,6 +215,33 @@ export function useExploreFilters(reports: UrbanReport[]) {
     setIsNearMeConsentOpen(false);
     setNearMeStatus('denied');
   }, []);
+
+  const currentFilters = useMemo<FilterPresetFilters>(
+    () => ({
+      selectedRegion,
+      selectedCity,
+      selectedBarangay,
+      selectedCategory,
+      selectedAgency,
+      statusFilter,
+      datePreset,
+      customDateFrom,
+      customDateTo,
+      sortMode,
+    }),
+    [
+      selectedRegion,
+      selectedCity,
+      selectedBarangay,
+      selectedCategory,
+      selectedAgency,
+      statusFilter,
+      datePreset,
+      customDateFrom,
+      customDateTo,
+      sortMode,
+    ]
+  );
 
   const savedCount = useMemo(
     () => reports.filter((r) => Boolean(r.userSaved)).length,
@@ -344,6 +403,8 @@ export function useExploreFilters(reports: UrbanReport[]) {
     handleSelectBarangay,
     handleClearGeoFilter,
     handleClearAllFilters,
+    currentFilters,
+    applyFilterPreset,
     handleConfirmNearMeConsent,
     handleCancelNearMeConsent,
   };

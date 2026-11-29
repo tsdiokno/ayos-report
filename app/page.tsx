@@ -52,6 +52,7 @@ const InstallAppModal = dynamic(
   { ssr: false }
 );
 import { useExploreFilters } from '@/hooks/useExploreFilters';
+import { useFilterPresets } from '@/hooks/useFilterPresets';
 import { useInstallBanner } from '@/hooks/useInstallBanner';
 import { useSystemStatus } from '@/hooks/useSystemStatus';
 import type { VoteFixedPayload } from '@/hooks/useMarkFixedForm';
@@ -92,6 +93,7 @@ export default function HomePage() {
 
   const systemStatus = useSystemStatus();
   const explore = useExploreFilters(reports);
+  const filterPresets = useFilterPresets();
   const installBanner = useInstallBanner();
 
   const handleUpvote = (
@@ -225,6 +227,12 @@ export default function HomePage() {
               totalFilteredCount={explore.filteredItems.length}
               viewMode={viewMode}
               onChangeViewMode={setViewMode}
+              currentFilters={explore.currentFilters}
+              savedPresets={filterPresets.presets}
+              onApplyPreset={(preset) => explore.applyFilterPreset(preset.filters)}
+              onSavePreset={(label) =>
+                filterPresets.savePreset(explore.currentFilters, label)
+              }
             />
 
             {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (

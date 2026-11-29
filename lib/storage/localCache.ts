@@ -23,6 +23,7 @@ export const STORAGE_KEY_DB_V2 = 'civicreporter_db_v2';
 export const STORAGE_KEY_CLIENT_V2 = 'civicreporter_client_v2';
 export const STORAGE_KEY_ENV_MODE = 'civicreporter_env_mode_v1';
 export const LS_DEVICE_META_KEY = 'civicreporter_device_meta_v1';
+export const STORAGE_KEY_FILTER_PRESETS_V1 = 'civicreporter_filter_presets_v1';
 
 export const LEGACY_KEY_DB_V2_AYUSIN = 'ayusin_db_v2';
 export const LEGACY_KEY_CLIENT_V2_AYUSIN = 'ayusin_client_v2';
