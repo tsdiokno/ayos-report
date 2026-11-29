@@ -153,7 +153,7 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
               {isConfirmed ? (
                 <>
                   <CheckCircle2 className="w-5 h-5 text-positive shrink-0" />
-                  <span>You have seen this in person</span>
+                  <span>Thank you for confirming</span>
                 </>
               ) : (
                 <span>Have you seen this in person?</span>
@@ -169,7 +169,7 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
 
             <p className="text-xs text-stone-700 pt-1 leading-relaxed">
               {isConfirmed
-                ? "You confirmed you have seen this in person. Tap \"No, I haven't\" if you made a mistake."
+                ? "Your confirmation helps verify this report is still active. Tap \"No, I haven't\" to undo this, or Cancel to close."
                 : "Please only tap Yes if you've seen this yourself. Your confirmation helps verify this report is still active."}
             </p>
           </div>

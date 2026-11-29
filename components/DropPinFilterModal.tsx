@@ -69,14 +69,14 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
           <div className="flex items-center gap-2">
             <MapPin className="w-4 h-4 text-yellow-600" />
             <h2 id="drop-pin-filter-title" className="text-base font-bold text-stone-950">
-              Drop a Pin ({radiusKm} km radius)
+              Drop a Pin
             </h2>
           </div>
         </ModalHeader>
 
         <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3 bg-stone-100/60">
           <p className="text-xs text-stone-600 leading-relaxed">
-            Tap anywhere on the map or drag the pin to browse reported issues within {radiusKm} km of that neighborhood.
+            Tap anywhere on the map or drag the pin to browse reported issues near that neighborhood.
           </p>
 
           <LocationMapPicker
@@ -109,7 +109,7 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
             }}
             className="text-xs whitespace-nowrap"
           >
-            Show reports within {radiusKm} km
+            Show reports
           </Button>
         </div>
     </ModalShell>

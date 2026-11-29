@@ -10,7 +10,6 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ExplorePreset, NormalizedGeoFilter } from '@/lib/types';
-import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import type { NearMeStatus } from '@/hooks/useExploreFilters';
 import { EmptyStateCard } from './EmptyStateCard';
 import { Button } from './Button';
@@ -50,7 +49,7 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
           spaceClass="space-y-3.5"
           icon={<RefreshCw className="w-8 h-8 text-yellow-600 mx-auto animate-spin" />}
           title="Checking your location..."
-          description={`Looking for nearby reported issues within an ${NEAR_ME_RADIUS_KM} km radius.`}
+          description="Looking for nearby reported issues."
           action={
             <Button
               variant="default"
@@ -73,7 +72,7 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
         descriptionWidthClass="max-w-sm"
         icon={<Navigation className="w-9 h-9 text-stone-500 mx-auto" />}
         title="Location needed for Near Me"
-        description={`Share your current location or drop a pin on OpenStreetMap to see issues within an ${NEAR_ME_RADIUS_KM} km radius.`}
+        description="Share your current location or drop a pin on OpenStreetMap to see nearby issues."
         action={
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1 max-w-sm mx-auto">
             <Button

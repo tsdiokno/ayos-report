@@ -4,7 +4,6 @@ import React from 'react';
 import { Navigation } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { ModalHeader } from './ModalPrimitives';
-import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import { APP_NAME } from '@/lib/brand';
 import { Button } from './Button';
 
@@ -42,7 +41,7 @@ export const NearMeConsentModal: React.FC<NearMeConsentModalProps> = ({
               Use your location to find nearby reports?
             </h2>
             <p className="text-xs sm:text-sm text-stone-700 leading-relaxed">
-              {APP_NAME} checks your coordinates only on this device to show civic issues within an {NEAR_ME_RADIUS_KM} km radius. Your location is never tracked or stored on our servers.
+              {APP_NAME} checks your coordinates only on this device to show nearby civic issues. Your location is never tracked or stored on our servers.
             </p>
           </div>
 

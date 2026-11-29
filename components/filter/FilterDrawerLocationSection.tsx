@@ -3,7 +3,6 @@
 import React from 'react';
 import { MapPin } from 'lucide-react';
 import { PH_REGIONS } from '@/lib/phLocations';
-import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import { NormalizedGeoFilter } from '@/lib/types';
 
 interface FilterDrawerLocationSectionProps {
@@ -39,7 +38,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
           <span>Area (Region → City → Barangay)</span>
         </span>
         {geoFilter && (
-          <span className="text-[11px] text-stone-500">Replaces {NEAR_ME_RADIUS_KM} km Near Me</span>
+          <span className="text-[11px] text-stone-500">Replaces Near Me</span>
         )}
       </div>
 

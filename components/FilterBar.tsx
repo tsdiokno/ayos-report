@@ -22,7 +22,6 @@ import {
 import { CATEGORY_LABELS, AGENCIES } from '@/lib/agencies';
 import { PH_REGIONS, getBarangaysForCity } from '@/lib/phLocations';
 import { DateRangePreset, ExplorePreset, NormalizedGeoFilter } from '@/lib/types';
-import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import {
   buildFilterPresetLabel,
   findMatchingFilterPreset,
@@ -259,7 +258,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               className="w-full h-11 pl-10 pr-9 text-xs font-bold bg-stone-100 hover:bg-stone-200/70 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors appearance-none cursor-pointer truncate"
             >
               <option value="all">All Reports</option>
-              <option value="near_me">Near Me ({NEAR_ME_RADIUS_KM} km)</option>
+              <option value="near_me">Near Me</option>
               <option value="saved">
                 {savedCount > 0 ? `Saved Reports (${savedCount})` : 'Saved Reports'}
               </option>
