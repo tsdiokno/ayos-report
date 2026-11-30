@@ -1,7 +1,7 @@
 import type * as LeafletType from 'leaflet';
 import {
   CARTO_ATTRIBUTION,
-  CARTO_LIGHT_TILE_URL,
+  CARTO_TILE_URL,
   MAP_PIN_COLORS,
   OSM_ATTRIBUTION,
   OSM_TILE_URL,
@@ -11,7 +11,7 @@ import {
 /**
  * Adds the configured Leaflet map layer:
  * 1. Optional Protomaps vector `.pmtiles` layer when `NEXT_PUBLIC_PMTILES_URL` is configured (recommended once custom R2 domain is attached).
- * 2. Production-safe Carto raster tiles (`CARTO_LIGHT_TILE_URL`) or explicit `NEXT_PUBLIC_TILE_URL` override (with OSM fallback in local dev).
+ * 2. Production-safe Carto raster tiles (`CARTO_TILE_URL`, keyed by `NEXT_PUBLIC_CARTO_API_KEY`) or explicit `NEXT_PUBLIC_TILE_URL` override (with OSM fallback in local dev).
  */
 export async function addConfiguredTileLayer(L: typeof LeafletType, map: LeafletType.Map) {
   const pmtilesUrl = (process.env.NEXT_PUBLIC_PMTILES_URL || '').trim();
@@ -33,7 +33,7 @@ export async function addConfiguredTileLayer(L: typeof LeafletType, map: Leaflet
   const customTileUrl = (process.env.NEXT_PUBLIC_TILE_URL || '').trim();
   const tileUrl =
     customTileUrl ||
-    (process.env.NODE_ENV === 'production' ? CARTO_LIGHT_TILE_URL : OSM_TILE_URL);
+    (process.env.NODE_ENV === 'production' ? CARTO_TILE_URL : OSM_TILE_URL);
 
   const isCarto = tileUrl.includes('basemaps.cartocdn.com');
   return L.tileLayer(tileUrl, {

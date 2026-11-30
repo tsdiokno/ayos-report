@@ -3,8 +3,11 @@ export const DEFAULT_PH_COORDS = {
   lng: 120.9842,
 } as const;
 
-export const CARTO_LIGHT_TILE_URL =
-  'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+// Public Carto key (browser-visible by design, sent as a tile query parameter).
+const CARTO_API_KEY = (process.env.NEXT_PUBLIC_CARTO_API_KEY || '').trim();
+export const CARTO_TILE_URL =
+  `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png` +
+  (CARTO_API_KEY ? `?key=${encodeURIComponent(CARTO_API_KEY)}` : '');
 export const CARTO_ATTRIBUTION = '© OpenStreetMap contributors © CARTO';
 export const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 export const OSM_ATTRIBUTION = '© OpenStreetMap contributors';

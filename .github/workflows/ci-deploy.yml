@@ -43,6 +43,8 @@ jobs:
           NEXT_PUBLIC_REPORTS_FEED_URL: ${{ vars.NEXT_PUBLIC_REPORTS_FEED_URL || '/cdn/reports.json' }}
           NEXT_PUBLIC_PMTILES_URL: ${{ vars.NEXT_PUBLIC_PMTILES_URL || '' }}
           NEXT_PUBLIC_TILE_URL: ${{ vars.NEXT_PUBLIC_TILE_URL || '' }}
+          NEXT_PUBLIC_CARTO_API_KEY: ${{ vars.NEXT_PUBLIC_CARTO_API_KEY || '' }}
+
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
         run: pnpm run build
@@ -152,6 +154,8 @@ jobs:
           NEXT_PUBLIC_REPORTS_FEED_URL: ${{ vars.NEXT_PUBLIC_REPORTS_FEED_URL || '/cdn/reports.json' }}
           NEXT_PUBLIC_PMTILES_URL: ${{ vars.NEXT_PUBLIC_PMTILES_URL || '' }}
           NEXT_PUBLIC_TILE_URL: ${{ vars.NEXT_PUBLIC_TILE_URL || '' }}
+          NEXT_PUBLIC_CARTO_API_KEY: ${{ vars.NEXT_PUBLIC_CARTO_API_KEY || '' }}
+
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
         run: pnpm exec opennextjs-cloudflare build && pnpm exec opennextjs-cloudflare deploy
