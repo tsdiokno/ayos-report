@@ -56,11 +56,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     onUpvoteExistingReport,
   });
 
+  // Nothing is pre-filled until a photo is staged (production has no preset photo).
+  const hasStagedPhoto = Boolean(form.imageDataUrl);
   const canResetDescription =
+    hasStagedPhoto &&
     Boolean(form.aiSuggestedDescription) &&
     form.description.trim() !== form.aiSuggestedDescription.trim();
   const canResetCategory =
-    Boolean(form.aiSuggestedCategory) && form.category !== form.aiSuggestedCategory;
+    hasStagedPhoto &&
+    Boolean(form.aiSuggestedCategory) &&
+    form.category !== form.aiSuggestedCategory;
 
   const agencyLocationContext = {
     city: form.selectedCityName,
@@ -70,6 +75,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   };
   const baseAssignedAgency = AGENCIES[form.assignedAgency] || AGENCIES.LGU_BARANGAY;
   const resolvedAgency = resolveRegionalAgencyInfo(baseAssignedAgency, agencyLocationContext);
+  const showAgencyAdjustmentControls =
+    hasStagedPhoto && !form.isManualOverride && Boolean(form.agencyAdjustment);
 
   return (
     <ModalShell
@@ -267,22 +274,30 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     Auto
                   </Button>
                 )}
-                <Button
-                  variant="link"
-                  size="inline"
-                  onClick={form.handleToggleCategoryEdit}
-                  className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
-                >
-                  {form.isEditingCategory ? 'Done' : 'Change'}
-                </Button>
+                {hasStagedPhoto && (
+                  <Button
+                    variant="link"
+                    size="inline"
+                    onClick={form.handleToggleCategoryEdit}
+                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                  >
+                    {form.isEditingCategory ? 'Done' : 'Change'}
+                  </Button>
+                )}
               </div>
             </div>
 
-            <div className="text-xs font-bold text-stone-950 leading-snug">
-              {CATEGORY_LABELS[form.category]?.label}
+            <div
+              className={`text-xs font-bold leading-snug ${
+                hasStagedPhoto ? 'text-stone-950' : 'text-stone-400 font-medium'
+              }`}
+            >
+              {hasStagedPhoto
+                ? CATEGORY_LABELS[form.category]?.label
+                : 'Upload a photo above to auto-fill category'}
             </div>
 
-            {form.isEditingCategory && (
+            {hasStagedPhoto && form.isEditingCategory && (
               <select
                 value={form.category}
                 onChange={(e) => form.handleCategoryChange(e.target.value as IssueCategory)}
@@ -305,7 +320,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
                   Responsible Agency
                 </span>
-                {!form.isManualOverride && form.agencyAdjustment && (
+                {showAgencyAdjustmentControls && form.agencyAdjustment && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-yellow-100 text-yellow-900 border border-yellow-300">
                     <ArrowLeftRight className="w-3 h-3 shrink-0" />
                     <span>{form.agencyAdjustment.badgeLabel}</span>
@@ -314,7 +329,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                {!form.isManualOverride && form.agencyAdjustment && (
+                {showAgencyAdjustmentControls && form.agencyAdjustment && (
                   <Button
                     variant="link"
                     size="inline"
@@ -330,22 +345,30 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     }
                   </Button>
                 )}
-                <Button
-                  variant="link"
-                  size="inline"
-                  onClick={form.handleToggleManualAgency}
-                  className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium shrink-0"
-                >
-                  {form.isManualOverride ? 'Auto' : 'Change'}
-                </Button>
+                {hasStagedPhoto && (
+                  <Button
+                    variant="link"
+                    size="inline"
+                    onClick={form.handleToggleManualAgency}
+                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium shrink-0"
+                  >
+                    {form.isManualOverride ? 'Auto' : 'Change'}
+                  </Button>
+                )}
               </div>
             </div>
 
-            <div className="text-xs font-bold text-stone-950 leading-snug">
-              {resolvedAgency.code} · {resolvedAgency.fullName}
+            <div
+              className={`text-xs font-bold leading-snug ${
+                hasStagedPhoto ? 'text-stone-950' : 'text-stone-400 font-medium'
+              }`}
+            >
+              {hasStagedPhoto
+                ? `${resolvedAgency.code} · ${resolvedAgency.fullName}`
+                : 'Upload a photo above to determine responsible agency'}
             </div>
 
-            {form.isManualOverride && (
+            {hasStagedPhoto && form.isManualOverride && (
               <select
                 value={form.assignedAgency}
                 onChange={(e) => {
@@ -441,6 +464,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 form.isSubmitting ||
                 form.isCompressing ||
                 form.isAnalyzingPhoto ||
+                !form.isPhotoVerified ||
                 isTurnstileMissingInProd
               }
             >

@@ -191,6 +191,8 @@ export function useUploadReportForm({
   const aiRequestSeqRef = useRef(0);
   const draftR2Ref = useRef<DraftR2UploadMeta | null>(null);
   const photoClearanceTokenRef = useRef<string | null>(null);
+  // True only after the photo cleared the AI verification pipeline (photoClearanceToken issued).
+  const [isPhotoVerified, setIsPhotoVerified] = useState(false);
   const photoAnalysisCacheRef = useRef<
     Map<
       string,
@@ -209,6 +211,7 @@ export function useUploadReportForm({
     const activeDraft = draftR2Ref.current;
     draftR2Ref.current = null;
     photoClearanceTokenRef.current = null;
+    setIsPhotoVerified(false);
     if (activeDraft) {
       void deleteUnsubmittedDraftPhoto({
         r2Key: activeDraft.r2Key,
@@ -352,6 +355,7 @@ export function useUploadReportForm({
       draftR2Ref.current = null;
       photoClearanceTokenRef.current = null;
     }
+    setIsPhotoVerified(false);
     descriptionEditedRef.current = false;
     categoryEditedRef.current = false;
 
@@ -519,6 +523,7 @@ export function useUploadReportForm({
         const cached = photoAnalysisCacheRef.current.get(fingerprint);
         if (cached && cached.r2Key === (draftMeta?.r2Key ?? undefined)) {
           photoClearanceTokenRef.current = cached.photoClearanceToken || null;
+          setIsPhotoVerified(Boolean(cached.photoClearanceToken));
           setAiSuggestedCategory(cached.category);
           setAiSuggestedDescription(cached.description);
           setVisualEnvironment(cached.visualEnvironment);
@@ -558,6 +563,7 @@ export function useUploadReportForm({
         if (seq !== aiRequestSeqRef.current || controller.signal.aborted) return;
 
         if (result.rejected) {
+          setIsPhotoVerified(false);
           setImageDataUrl('');
           setPrimaryBlob(null);
           setModerationImageDataUrl('');
@@ -587,6 +593,7 @@ export function useUploadReportForm({
           const nextVisualEnv = result.visualEnvironment || 'unknown';
           const nextVisualEvidence = result.visualContextEvidence || '';
           photoClearanceTokenRef.current = result.photoClearanceToken || null;
+          setIsPhotoVerified(Boolean(result.photoClearanceToken));
           if (draftR2Ref.current && result.photoClearanceToken) {
             draftR2Ref.current = {
               ...draftR2Ref.current,
@@ -627,6 +634,7 @@ export function useUploadReportForm({
             }
           );
         } else {
+          setIsPhotoVerified(false);
           setAiAnalysisSkipped(true);
           if (!descriptionEditedRef.current) {
             setIsEditingDescription(true);
@@ -635,6 +643,7 @@ export function useUploadReportForm({
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         if (seq === aiRequestSeqRef.current) {
+          setIsPhotoVerified(false);
           setAiAnalysisSkipped(true);
           if (!descriptionEditedRef.current) {
             setIsEditingDescription(true);
@@ -819,6 +828,7 @@ export function useUploadReportForm({
         aiAbortControllerRef.current?.abort();
         aiRequestSeqRef.current += 1;
         cleanupDraftPhoto();
+        setIsPhotoVerified(false);
         descriptionEditedRef.current = false;
         categoryEditedRef.current = false;
         setIsEditingDescription(false);
@@ -868,6 +878,7 @@ export function useUploadReportForm({
         if (!stage2.ok) {
           draftR2Ref.current = null;
           photoClearanceTokenRef.current = null;
+          setIsPhotoVerified(false);
           setIsAnalyzingPhoto(false);
           setImageDataUrl('');
           setPrimaryBlob(null);
@@ -1179,6 +1190,7 @@ export function useUploadReportForm({
     imageSizeKb,
     isCompressing: primaryPipeline.isCompressing,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
+    isPhotoVerified,
     isAnalyzingPhoto,
     aiAnalysisSkipped,
     detectedLocationMeta,
