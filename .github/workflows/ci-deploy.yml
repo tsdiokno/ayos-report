@@ -53,6 +53,7 @@ jobs:
     outputs:
       supabase_ready: ${{ steps.check.outputs.supabase_ready }}
       cloudflare_ready: ${{ steps.check.outputs.cloudflare_ready }}
+      runtime_secrets_ready: ${{ steps.check.outputs.runtime_secrets_ready }}
     steps:
       - name: Check secrets
         id: check
@@ -62,7 +63,19 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          DEVICE_AUTH_SECRET: ${{ secrets.DEVICE_AUTH_SECRET }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$TURNSTILE_SECRET_KEY" ] && [ -n "$NEXT_PUBLIC_TURNSTILE_SITE_KEY" ] && [ -n "$DEVICE_AUTH_SECRET" ] && [ -n "$CRON_SECRET" ]; then
+            echo "runtime_secrets_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime_secrets_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Runtime secrets missing (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TURNSTILE_SECRET_KEY, NEXT_PUBLIC_TURNSTILE_SITE_KEY, DEVICE_AUTH_SECRET, CRON_SECRET). Deploy is skipped."
+          fi
           if [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_PROJECT_REF" ] && [ -n "$SUPABASE_DB_PASSWORD" ]; then
             echo "supabase_ready=true" >> "$GITHUB_OUTPUT"
           else
@@ -108,7 +121,8 @@ jobs:
       (needs.supabase-migrate.result == 'success' || needs.supabase-migrate.result == 'skipped') &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      needs.preflight.outputs.cloudflare_ready == 'true'
+      needs.preflight.outputs.cloudflare_ready == 'true' &&
+      needs.preflight.outputs.runtime_secrets_ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -141,3 +155,21 @@ jobs:
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
         run: pnpm exec opennextjs-cloudflare build && pnpm exec opennextjs-cloudflare deploy
+
+      - name: Sync runtime secrets to Cloudflare Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          DEVICE_AUTH_SECRET: ${{ secrets.DEVICE_AUTH_SECRET }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY TURNSTILE_SECRET_KEY DEVICE_AUTH_SECRET CRON_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "Missing $name" >&2
+              exit 1
+            fi
+            printf '%s' "${!name}" | pnpm exec wrangler secret put "$name"
+          done
