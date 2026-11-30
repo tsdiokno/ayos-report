@@ -24,7 +24,7 @@ Use the narrowest command that answers the question.
 | Production build | `pnpm build` | Writes `.next/`. Run only to verify build-time or production-only behavior. |
 | Workers build | `pnpm exec opennextjs-cloudflare build` | Writes `.open-next/`. Runs `pnpm build` internally. Fails on Windows without Developer Mode (symlink `EPERM`); verify in CI or on Linux. |
 | Workers preview | `pnpm run preview` | Builds and serves the app in the local Workers runtime (`workerd`). |
-| Workers deploy | `pnpm run deploy` | Builds and runs `opennextjs-cloudflare deploy`. CI runs this on push to `main`. Server secrets must already exist via `wrangler secret put`. |
+| Workers deploy | `pnpm run deploy` | Builds and runs `opennextjs-cloudflare deploy`. CI runs this on push to `main`. CI syncs required and optional server secrets (`ci-deploy.yml`) and fails unless `/api/health` reports `ok: true`. |
 | Duplicate code scan | `pnpm dupes` | jscpd over app/components/hooks/lib/workers/scripts. Runs in under 0.1s; prints a clone table (about 50 lines) ending in `Found N clones`. On-demand only; not part of `check`. Read the clone list before reading the files it names. |
 | Dead-code scan | `pnpm deadcode` | knip over the project. Reports unused files, exports, types, and unlisted dependencies (about 80 lines). Use it instead of grepping for export usage. On-demand only; not part of `check`. Verify before deleting. Known baseline in §7. |
 | Import-cycle scan | `pnpm cycles` | madge over `app`, `components`, `hooks`, and `lib`. Prints circular imports and exits `1` when any exist. Use it instead of tracing imports by hand. On-demand only; not part of `check`. Known baseline in §7. |
@@ -62,7 +62,7 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
 - **`lib/`:** Domain logic, `zod` schemas, PH geography and bounds, device auth (`lib/deviceAuth*.ts`, `lib/serverDeviceAuth.ts`), moderation (`lib/moderation/`), CSAM pipeline (`lib/csam/`), client storage (`lib/storage/`), and server persistence (`lib/db/`).
 - **`workers/csam-email-worker/`:** Cloudflare Email Routing worker. Deployed separately from the app.
 - **Edge runtime:** Do not add `export const runtime = 'edge'`. OpenNext on Workers does not support it. All routes use the Node runtime on Workers.
-- **Cloudflare config:** `wrangler.jsonc` (Worker `ayos-report`, `nodejs_compat`), `open-next.config.ts`, and `public/_headers` (immutable `/_next/static/*` cache). `next.config.ts` calls `initOpenNextCloudflareForDev()` in dev only.
+- **Cloudflare config:** `wrangler.jsonc` (Worker `ayos-report`, `nodejs_compat`, `keep_vars: true`), `open-next.config.ts`, and `public/_headers` (immutable `/_next/static/*` cache). `next.config.ts` calls `initOpenNextCloudflareForDev()` in dev only.
 
 ## 6. Core Product & Technical Invariants
 - **Stack:** Next.js 15 App Router, React 19, TypeScript (`strict`, `@/*` maps to the repo root), Tailwind CSS v4 (`app/globals.css`), `zod` v4.

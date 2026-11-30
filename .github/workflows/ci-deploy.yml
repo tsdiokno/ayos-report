@@ -165,11 +165,36 @@ jobs:
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
           DEVICE_AUTH_SECRET: ${{ secrets.DEVICE_AUTH_SECRET }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY TURNSTILE_SECRET_KEY DEVICE_AUTH_SECRET CRON_SECRET; do
             if [ -z "${!name}" ]; then
-              echo "Missing $name" >&2
+              echo "Missing required secret $name" >&2
               exit 1
             fi
             printf '%s' "${!name}" | pnpm exec wrangler secret put "$name"
           done
+          for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME GEMINI_API_KEY OPENAI_API_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "Optional secret $name not set; skipping"
+              continue
+            fi
+            printf '%s' "${!name}" | pnpm exec wrangler secret put "$name"
+          done
+
+      - name: Verify deployed /api/health
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "Repository variable APP_URL is not set; cannot verify deploy" >&2
+            exit 1
+          fi
+          body=$(curl -sS --retry 5 --retry-delay 10 --retry-all-errors "$APP_URL/api/health")
+          echo "$body"
+          echo "$body" | grep -q '"ok":true'
