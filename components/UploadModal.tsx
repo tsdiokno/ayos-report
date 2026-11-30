@@ -56,8 +56,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     onUpvoteExistingReport,
   });
 
-  // Nothing is pre-filled until a photo is staged (production has no preset photo).
-  const hasStagedPhoto = Boolean(form.imageDataUrl);
+  // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
+  // Gates the map/detected-address readout and all AI-derived description cards.
+  const hasStagedPhoto = form.isPhotoVerified;
   const canResetDescription =
     hasStagedPhoto &&
     Boolean(form.aiSuggestedDescription) &&
@@ -148,6 +149,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             onPresetSelect={form.handlePresetSelect}
           />
 
+          {hasStagedPhoto && (
           <LocationMapPicker
             initialCoordinates={form.mapCoordinates}
             initialAddress={form.presetLocationAddress}
@@ -156,8 +158,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             requiresExplicitPin={form.requiresExplicitPhPin}
             hasUserPinned={form.hasUserPinnedInPh}
           />
+          )}
 
           {/* 1. Description Summary Card (pre-filled by AI, unlocked only via Change) */}
+          {hasStagedPhoto && (
           <div
             className={`rounded-xl p-3 space-y-1.5 shadow-2xs border ${
               form.fieldErrors.description
@@ -243,8 +247,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               </p>
             )}
           </div>
+          )}
 
-          {form.hasSimilarMatches && !form.dismissedSimilar && (
+          {hasStagedPhoto && form.hasSimilarMatches && !form.dismissedSimilar && (
             <DuplicateMatchBanner
               similarReports={form.similarReports}
               onDismiss={() => form.setDismissedSimilar(true)}
@@ -254,6 +259,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           )}
 
           {/* 2. Category Summary Card (pre-filled by AI, unlocked only via Change) */}
+          {hasStagedPhoto && (
           <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
@@ -312,8 +318,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               </select>
             )}
           </div>
+          )}
 
           {/* 3. Responsible Agency Summary Card (deterministic Category + Map Jurisdiction + Photo Contradiction Auto-Switch) */}
+          {hasStagedPhoto && (
           <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -388,6 +396,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               </select>
             )}
           </div>
+          )}
 
           <div
             onClick={() => form.setIsSevere(!form.isSevere)}
