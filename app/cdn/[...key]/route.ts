@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidStaticR2Key } from '@/lib/assetUrl';
 import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';

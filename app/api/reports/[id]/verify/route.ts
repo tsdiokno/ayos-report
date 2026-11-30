@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { NextRequest, NextResponse } from 'next/server';
 import { PersistenceConfigError, toggleServerVerification } from '@/lib/db/serverStore';
 import { checkReportIpDeviceBurst } from '@/lib/serverDeviceAuth';

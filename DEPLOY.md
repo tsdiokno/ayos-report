@@ -119,6 +119,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    - **Database & AI**:
      - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
      - `GEMINI_API_KEY` *(used server-side by `/api/gemini/suggest-agency` with 10s+ deadline)*
+     - `OPENAI_API_KEY` *(optional; server-side image safety net via `/v1/moderations`. Omit it and the check fails open cleanly)*
      - `DEVICE_AUTH_SECRET` *(32+ char random secret)*
      - `OFFLOAD_DUMMY_DATA` = `"true"`
      - `NEXT_PUBLIC_OFFLOAD_DUMMY_DATA` = `"true"`

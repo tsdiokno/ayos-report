@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { NextResponse } from 'next/server';
 import { DB_SCHEMA_VERSION } from '@/lib/types';
 import { isSupabaseConfigured } from '@/lib/db/supabaseStore';

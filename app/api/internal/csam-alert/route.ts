@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { NextRequest, NextResponse } from 'next/server';
 import { extractR2MediaKey, isValidStaticR2Key } from '@/lib/assetUrl';
 import { getCsamWebhookSecret } from '@/lib/csam/config';

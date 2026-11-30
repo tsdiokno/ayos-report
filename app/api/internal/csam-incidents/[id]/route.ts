@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getCsamAdminSecret } from '@/lib/csam/config';
 import { getCsamIncidentById } from '@/lib/csam/incidentStore';

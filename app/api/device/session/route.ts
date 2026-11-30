@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/serverSecurity';
 import { PersistenceConfigError } from '@/lib/db/serverStore';

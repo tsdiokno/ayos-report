@@ -1,3 +1,5 @@
+export const runtime = 'edge';
+
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
