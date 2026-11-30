@@ -18,12 +18,42 @@ on:
           - compact-media
 
 jobs:
+  preflight:
+    name: Check required secrets and variables
+    runs-on: ubuntu-latest
+    outputs:
+      app_ready: ${{ steps.check.outputs.app_ready }}
+      compact_ready: ${{ steps.check.outputs.compact_ready }}
+    steps:
+      - name: Check secrets and variables
+        id: check
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          if [ -n "$APP_URL" ] && [ -n "$CRON_SECRET" ]; then
+            echo "app_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_BUCKET_NAME" ]; then
+            echo "compact_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "compact_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
   sync-static-feed:
     name: Sync static reports.json to Cloudflare R2
+    needs: preflight
     if: >-
       (github.event.schedule == '*/5 * * * *' || github.event.inputs.mode == 'sync-feed') &&
-      vars.APP_URL != '' &&
-      secrets.CRON_SECRET != ''
+      needs.preflight.outputs.app_ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger /api/cron/sync-feed
@@ -36,14 +66,10 @@ jobs:
 
   compact-resolved-media:
     name: Compact 90-day resolved media thumbnails on R2
+    needs: preflight
     if: >-
       (github.event.schedule == '0 18 * * *' || github.event.inputs.mode == 'compact-media') &&
-      secrets.SUPABASE_URL != '' &&
-      secrets.SUPABASE_SERVICE_ROLE_KEY != '' &&
-      secrets.R2_ACCOUNT_ID != '' &&
-      secrets.R2_ACCESS_KEY_ID != '' &&
-      secrets.R2_SECRET_ACCESS_KEY != '' &&
-      secrets.R2_BUCKET_NAME != ''
+      needs.preflight.outputs.compact_ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -72,7 +98,7 @@ jobs:
         run: node scripts/compact-media.mjs
 
       - name: Refresh reports.json & storage stats
-        if: vars.APP_URL != '' && secrets.CRON_SECRET != ''
+        if: needs.preflight.outputs.app_ready == 'true'
         run: |
           curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "${{ vars.APP_URL }}/api/cron/sync-feed"

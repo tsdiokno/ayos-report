@@ -47,15 +47,40 @@ jobs:
           OFFLOAD_DUMMY_DATA: "true"
         run: pnpm run build
 
+  preflight:
+    name: Check required secrets
+    runs-on: ubuntu-latest
+    outputs:
+      supabase_ready: ${{ steps.check.outputs.supabase_ready }}
+      cloudflare_ready: ${{ steps.check.outputs.cloudflare_ready }}
+    steps:
+      - name: Check secrets
+        id: check
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_PROJECT_REF" ] && [ -n "$SUPABASE_DB_PASSWORD" ]; then
+            echo "supabase_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "supabase_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "cloudflare_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cloudflare_ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
   supabase-migrate:
     name: Apply Supabase Migrations (includes viral hardening schema)
-    needs: quality-gate
+    needs: [quality-gate, preflight]
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      secrets.SUPABASE_ACCESS_TOKEN != '' &&
-      secrets.SUPABASE_PROJECT_REF != '' &&
-      secrets.SUPABASE_DB_PASSWORD != ''
+      needs.preflight.outputs.supabase_ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -76,15 +101,14 @@ jobs:
 
   cloudflare-deploy:
     name: Deploy to Cloudflare Pages + Functions
-    needs: [quality-gate, supabase-migrate]
+    needs: [quality-gate, supabase-migrate, preflight]
     if: >-
       always() &&
       needs.quality-gate.result == 'success' &&
       (needs.supabase-migrate.result == 'success' || needs.supabase-migrate.result == 'skipped') &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      secrets.CLOUDFLARE_API_TOKEN != '' &&
-      secrets.CLOUDFLARE_ACCOUNT_ID != ''
+      needs.preflight.outputs.cloudflare_ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
