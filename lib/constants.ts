@@ -3,11 +3,12 @@ export const DEFAULT_PH_COORDS = {
   lng: 120.9842,
 } as const;
 
-// Public Carto key (browser-visible by design, sent as a tile query parameter).
+// Public Carto key (browser-visible by design, sent as a `key` query parameter on the vector style URL).
 const CARTO_API_KEY = (process.env.NEXT_PUBLIC_CARTO_API_KEY || '').trim();
-export const CARTO_TILE_URL =
-  `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png` +
-  (CARTO_API_KEY ? `?key=${encodeURIComponent(CARTO_API_KEY)}` : '');
+// Empty when no key is configured; the map hook then falls back to OSM raster tiles.
+export const CARTO_VECTOR_STYLE_URL = CARTO_API_KEY
+  ? `https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json?key=${encodeURIComponent(CARTO_API_KEY)}`
+  : '';
 export const CARTO_ATTRIBUTION = '© OpenStreetMap contributors © CARTO';
 export const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 export const OSM_ATTRIBUTION = '© OpenStreetMap contributors';

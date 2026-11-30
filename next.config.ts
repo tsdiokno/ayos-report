@@ -27,6 +27,7 @@ const imgSources = [
   "'self'",
   'data:',
   'blob:',
+  'https://basemaps.cartocdn.com',
   'https://*.basemaps.cartocdn.com',
   'https://*.tile.openstreetmap.org',
   'https://unpkg.com',
@@ -35,6 +36,7 @@ const imgSources = [
 
 const connectSources = [
   "'self'",
+  'https://basemaps.cartocdn.com',
   'https://*.basemaps.cartocdn.com',
   'https://*.tile.openstreetmap.org',
   'https://*.r2.cloudflarestorage.com',

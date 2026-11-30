@@ -1,7 +1,7 @@
 import type * as LeafletType from 'leaflet';
 import {
   CARTO_ATTRIBUTION,
-  CARTO_TILE_URL,
+  CARTO_VECTOR_STYLE_URL,
   MAP_PIN_COLORS,
   OSM_ATTRIBUTION,
   OSM_TILE_URL,
@@ -9,11 +9,16 @@ import {
 } from '@/lib/constants';
 
 /**
- * Adds the configured Leaflet map layer:
- * 1. Optional Protomaps vector `.pmtiles` layer when `NEXT_PUBLIC_PMTILES_URL` is configured (recommended once custom R2 domain is attached).
- * 2. Production-safe Carto raster tiles (`CARTO_TILE_URL`, keyed by `NEXT_PUBLIC_CARTO_API_KEY`) or explicit `NEXT_PUBLIC_TILE_URL` override (with OSM fallback in local dev).
+ * Adds the configured Leaflet map layer, in priority order:
+ * 1. Optional Protomaps vector `.pmtiles` layer when `NEXT_PUBLIC_PMTILES_URL` is configured.
+ * 2. Explicit raster `NEXT_PUBLIC_TILE_URL` override.
+ * 3. Carto vector basemap (MapLibre GL style, keyed by `NEXT_PUBLIC_CARTO_API_KEY`) rendered through `@maplibre/maplibre-gl-leaflet`.
+ * 4. OSM raster tiles when no key is configured (warned in production).
  */
-export async function addConfiguredTileLayer(L: typeof LeafletType, map: LeafletType.Map) {
+export async function addConfiguredTileLayer(
+  L: typeof LeafletType,
+  map: LeafletType.Map
+): Promise<LeafletType.Layer> {
   const pmtilesUrl = (process.env.NEXT_PUBLIC_PMTILES_URL || '').trim();
   if (pmtilesUrl) {
     try {
@@ -31,14 +36,30 @@ export async function addConfiguredTileLayer(L: typeof LeafletType, map: Leaflet
   }
 
   const customTileUrl = (process.env.NEXT_PUBLIC_TILE_URL || '').trim();
-  const tileUrl =
-    customTileUrl ||
-    (process.env.NODE_ENV === 'production' ? CARTO_TILE_URL : OSM_TILE_URL);
+  if (customTileUrl) {
+    const isCarto = customTileUrl.includes('basemaps.cartocdn.com');
+    return L.tileLayer(customTileUrl, {
+      maxZoom: 19,
+      attribution: isCarto ? CARTO_ATTRIBUTION : OSM_ATTRIBUTION,
+    }).addTo(map);
+  }
 
-  const isCarto = tileUrl.includes('basemaps.cartocdn.com');
-  return L.tileLayer(tileUrl, {
+  if (CARTO_VECTOR_STYLE_URL) {
+    try {
+      const { maplibreGL } = await import('@maplibre/maplibre-gl-leaflet');
+      return maplibreGL({ style: CARTO_VECTOR_STYLE_URL }).addTo(map);
+    } catch (err) {
+      console.warn('Carto vector basemap failed to initialize, falling back to OSM raster tiles:', err);
+    }
+  } else if (process.env.NODE_ENV === 'production') {
+    console.warn(
+      'NEXT_PUBLIC_CARTO_API_KEY is empty at build time; falling back to OSM raster tiles. Set the key and rebuild.'
+    );
+  }
+
+  return L.tileLayer(OSM_TILE_URL, {
     maxZoom: 19,
-    attribution: isCarto ? CARTO_ATTRIBUTION : OSM_ATTRIBUTION,
+    attribution: OSM_ATTRIBUTION,
   }).addTo(map);
 }
 

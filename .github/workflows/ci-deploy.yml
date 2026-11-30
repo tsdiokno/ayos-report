@@ -145,6 +145,15 @@ jobs:
       - name: Offload dummy sample assets and seed data
         run: node scripts/offload-dummy-data.mjs
 
+      - name: Require Carto basemap key
+        env:
+          NEXT_PUBLIC_CARTO_API_KEY: ${{ vars.NEXT_PUBLIC_CARTO_API_KEY || '' }}
+        run: |
+          if [ -z "$NEXT_PUBLIC_CARTO_API_KEY" ]; then
+            echo "::error::GitHub repository variable NEXT_PUBLIC_CARTO_API_KEY is empty. The map would fall back to OSM tiles. Set it under Settings > Secrets and variables > Actions > Variables (Cloudflare dashboard build variables do not reach this job)."
+            exit 1
+          fi
+
       - name: Build and deploy to Cloudflare Workers (OpenNext)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
