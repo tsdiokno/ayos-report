@@ -21,6 +21,7 @@ const MAX_REJECTION_BUFFER = 5000;
 
 const globalForSpike = globalThis as unknown as {
   __civicReporterRejectionTimestamps?: number[];
+  __civicReporterRejectionSink?: (timestampMs: number) => void;
 };
 
 export function resolveSpikeProtectionConfig(
@@ -90,6 +91,12 @@ export function recordAbuseRejectionSignal(): void {
     list.splice(0, list.length - MAX_REJECTION_BUFFER);
   }
   globalForSpike.__civicReporterRejectionTimestamps = list;
+  globalForSpike.__civicReporterRejectionSink?.(now);
+}
+
+/** Registers a persistence hook (for example, the shared Supabase ledger). Pass null to clear. */
+export function setAbuseRejectionSink(sink: ((timestampMs: number) => void) | null): void {
+  globalForSpike.__civicReporterRejectionSink = sink ?? undefined;
 }
 
 export function countRecentAbuseRejections(windowMs: number): number {

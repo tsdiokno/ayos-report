@@ -7,7 +7,7 @@ Local working guide for **AyosReport**, a Philippine urban issue reporting and a
 - **Runtime:** Node 24.13.1 (`.nvmrc`, `engines.node`).
 - **Install:** `pnpm install`. Never hand-edit `pnpm-lock.yaml`. If pnpm blocks a dependency's install script, record the decision in `allowBuilds` in `pnpm-workspace.yaml`.
 - **Local env:** Copy `.env.example` to `.env.local` (gitignored). Declare every new variable in `.env.example` first.
-- **Local data:** No Supabase is needed. When `SUPABASE_URL` is blank, state lives in `.civicreporter-db/database.json`. `supabase/migrations/` (`0001`–`0008`) is the authoritative schema for hosted Postgres.
+- **Local data:** No Supabase is needed. When `SUPABASE_URL` is blank, state lives in `.civicreporter-db/database.json`. `supabase/migrations/` (`0001`–`0009`) is the authoritative schema for hosted Postgres.
 - **Demo mode:** Local `pnpm dev` runs with starter seed data and `Sample:` helpers enabled. Production and CI builds strip them via `lib/demoConfig.ts`.
 - **Deploy target:** Cloudflare Workers via OpenNext (`@opennextjs/cloudflare`, `wrangler.jsonc`), served at `*.workers.dev`. Cloudflare Pages and `@cloudflare/next-on-pages` are retired. `CF_WORKERS=1` (set in `wrangler.jsonc` `vars`) marks the hosted runtime.
 - **Free-plan limits (must not be exceeded):** Workers Free: 100,000 requests/day, 10 ms CPU per request, 50 subrequests per request, 64 MiB script. Stay on Free unless the user approves a paid plan. Do not add per-request work that breaks these limits.
@@ -75,7 +75,7 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
   - Image: client canvas blank check, then lazy CLIP. CLIP is skipped on slow or `Save-Data` connections and reported as `clientClipChecked`. The server checks local CSAM hashes first (`terminal: true`, never forwarded externally), then runs the fail-open OpenAI and Gemini Vision checks when `!clientClipChecked`.
   - Cloudflare CSAM pipeline (active only when its env vars are set): Stage 2 uploads compressed WebP to R2 once and probes the Cloudflare cache for HTTP `451`. Report routes call `enforceCloudflareCsamRouteProbe` (`lib/csam/routeProbeGate.ts`) instead of inlining the probe. Stage 3 runs AI categorization and anti-spam (`SPAM_OR_OFF_TOPIC`). Unsubmitted or rejected drafts are deleted.
   - A CSAM or `451` hit triggers takedown, preservation under `quarantine/csam/`, and RA 11930, 10175 (Sec. 13), and 9775 artifacts.
-- **Spike & capacity** (`lib/systemConfig.ts`, `lib/spikeProtection.ts`): Stage 1 raises per-IP limits; Stage 2 switches the app to app-wide Read-Only. A hard storage ceiling and a manual Read-Only switch also apply.
+- **Spike & capacity** (`lib/systemConfig.ts`, `lib/spikeProtection.ts`): Stage 1 raises per-IP limits; Stage 2 switches the app to app-wide Read-Only. A hard storage ceiling and a manual Read-Only switch also apply. Abuse rejections are counted per isolate and mirrored to `abuse_rejection_ledger` (migration 0009) when Supabase is configured; the status check uses the larger of the local and shared counts. Runtime overrides live in the `system_config` row `key = 'limits'` (snake_case JSON).
 - **Gemini:** Server-side `@google/genai` only. Model defaults to `gemini-4-hydrogen`, overridable via `GEMINI_MODEL` (`lib/constants.ts`). Classification calls use `ThinkingLevel.LOW` and a structured JSON `responseSchema`.
 - **Production hygiene:** Seed data and sample helpers are gated by `lib/demoConfig.ts` flags so production builds strip them.
 

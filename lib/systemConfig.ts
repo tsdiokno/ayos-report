@@ -12,6 +12,7 @@ import {
   getEffectivePerIp24hLimit,
   recordAbuseRejectionSignal,
   resolveSpikeProtectionConfig,
+  setAbuseRejectionSink,
   type SpikeProtectionConfig,
 } from './spikeProtection';
 
@@ -325,7 +326,10 @@ export async function getSystemStatus(options?: { bypassCache?: boolean }): Prom
 
   const { dailyReportsCount, storageBytesUsed, recentBurstCount, recentDistinctIps } =
     await measureDailyStorageAndBurstUsage(spikeConfig.windowMinutes);
-  const recentRejectionCount = countRecentAbuseRejections(spikeConfig.windowMinutes * 60_000);
+  const windowMs = spikeConfig.windowMinutes * 60_000;
+  const localRejectionCount = countRecentAbuseRejections(windowMs);
+  const sharedRejectionCount = await countSharedAbuseRejections(windowMs);
+  const recentRejectionCount = Math.max(localRejectionCount, sharedRejectionCount);
 
   const decision = evaluateSystemThrottleState({
     limits,
@@ -402,6 +406,45 @@ export async function recordIpSubmission(ipHash: string): Promise<void> {
     state.ipSubmissions = recent.slice(-2000);
     await persistStateToDisk(state);
   });
+}
+
+const SHARED_REJECTION_RETENTION_MS = 2 * DAY_MS;
+
+// Mirrors abuse rejections into Postgres so the elevated-abuse condition counts across
+// Workers isolates. Fails open to the local per-isolate counter on any error.
+async function persistSharedAbuseRejection(timestampMs: number): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  try {
+    const supabase = getSupabaseClient();
+    await supabase
+      .from('abuse_rejection_ledger')
+      .insert({ created_at: new Date(timestampMs).toISOString() });
+  } catch {
+    // Non-fatal: local per-isolate counting still applies
+  }
+}
+
+setAbuseRejectionSink((timestampMs) => {
+  void persistSharedAbuseRejection(timestampMs);
+});
+
+async function countSharedAbuseRejections(windowMs: number): Promise<number> {
+  if (!isSupabaseConfigured()) return 0;
+  try {
+    const supabase = getSupabaseClient();
+    const now = Date.now();
+    await supabase
+      .from('abuse_rejection_ledger')
+      .delete()
+      .lt('created_at', new Date(now - SHARED_REJECTION_RETENTION_MS).toISOString());
+    const { count } = await supabase
+      .from('abuse_rejection_ledger')
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', new Date(now - Math.max(1000, windowMs)).toISOString());
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
 }
 
 export type QuotaEnforcementResult =

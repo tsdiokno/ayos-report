@@ -54,6 +54,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    6. `supabase/migrations/0006_viral_hardening.sql` *(adds `image_bytes`, `resolved_at`, `compacted_at`, `system_config`, `ip_submission_ledger`, and `get_storage_usage_bytes()` RPC)*
    7. `supabase/migrations/0007_expand_categories_and_agencies.sql`
    8. `supabase/migrations/0008_csam_incidents.sql` *(creates private RLS-locked `csam_incidents` table for developer-only legal preservation records)*
+   9. `supabase/migrations/0009_abuse_rejection_ledger.sql` *(creates the RLS-locked `abuse_rejection_ledger` timestamp table that shares abuse-rejection counts across Workers isolates)*
 3. Copy your credentials from **Project Settings → API**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose with `NEXT_PUBLIC_`)*
@@ -155,12 +156,10 @@ Add these GitHub repository **Variables** and **Secrets**:
 To lift limits immediately without redeploying code, run SQL in Supabase **SQL Editor**:
 ```sql
 INSERT INTO public.system_config (key, value) VALUES
-  ('MAX_DAILY_REPORTS', '1000'),
-  ('MAX_STORAGE_BYTES', '21474836480'),
-  ('MAX_REPORTS_PER_IP_24H', '5'),
-  ('FORCE_READ_ONLY', 'false')
+  ('limits', '{"max_daily_reports": 1000, "max_storage_bytes": 8589934592, "max_reports_per_ip_24h": 5, "force_read_only": false}'::jsonb)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
 ```
+The app reads only the `limits` row, using snake_case keys. Spike keys (`spike_window_minutes`, `spike_burst_writes_threshold`, `spike_distinct_ip_threshold`, `spike_soft_daily_ratio`, `spike_soft_storage_ratio`, `spike_rejection_threshold`) can be added to the same JSON object. Keep `max_storage_bytes` at or below `8589934592` (8 GB), the Free-tier budget ceiling. Omitted keys fall back to the environment values.
 Active clients poll `/api/system-status` (`s-maxage=15`) on window focus and before submit, unlocking within ~15 seconds.
 
 ### Attaching a Custom Domain + Self-Hosted `.pmtiles` (Zero-Code Switch)
@@ -189,8 +188,8 @@ Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly fr
 | :--- | :--- | :--- | :--- |
 | **Static Read Feed & Media (`/cdn/*`)** | Cloudflare R2: `10 GB` storage, `1M` Class A / `10M` Class B ops/mo, **$0 egress** | `/cdn/[...key]` wraps R2 fetches in Cloudflare Workers' `caches.default` Cache API (`s-maxage=86400` photos, `s-maxage=300` `reports.json`). Repeated edge POP hits bypass R2 & Worker compute, reducing Worker requests per viewer. | Extreme global viral spikes could exhaust the `100,000/day` Workers Free request quota and return errors until the next UTC day, unless Workers Paid ($5/mo) is active. Spike throttling (Stage 1/2) limits writes but does not cap read requests. |
 | **Map Tiles & Geocoding** | Carto raster tiles / R2 custom domain `.pmtiles` (no per-request billing) | Zero browser Nominatim requests (reverse-geocoding runs once at write time on `POST /api/reports`). Leaving `NEXT_PUBLIC_PMTILES_URL` unset on `*.workers.dev` uses free Carto raster tiles instead of firing 30+ `.pmtiles` range requests per pan against the `100k/day` Worker request quota; `leaflet.markercluster` prevents DOM lag at high pin density. | None on read paths; write-time Nominatim fails open cleanly with Philippine bounding-box labels. |
-| **Write Compute & Database (Supabase Free)** | Supabase Free: `500 MB` DB, `5 GB` egress | Public Explore feed reads `reports.json` instead of querying Postgres. Every write (`POST /api/reports`, `POST /api/reports/[id]/fix`, `POST /api/uploads/presign`) validates Turnstile + IP ledger (`MAX_REPORTS_PER_IP_24H=3`) + `MAX_DAILY_REPORTS=250` + `MAX_STORAGE_BYTES=8 GB`. Once tripped, the app transitions cleanly into **Read-Only Mode** (`429 QUOTA_REACHED`), freezing writes while keeping reading/browsing 100% online. | Upvotes (`/verify`) remain lightweight idempotent updates during Read-Only Mode; heavy DB write flooding is capped by `API_RATE_LIMITS` and IP rate limits. |
-| **Storage Stock Accumulation** | `10 GB` R2 Free (`MAX_STORAGE_BYTES=8 GB` circuit breaker) | Browser WebP compression (`<=1200px`, `<150 KB`, max 2 photos/report) caps baseline growth (~300 KB/report max). Daily compaction worker downscales >90d resolved photos to `480px` WebP (`quality: 60`) in place, reclaiming `image_bytes` headroom without ever deleting historical civic records. | Hard storage ceiling (`8 GB`) freezes new photo uploads automatically at 80% of free tier so zero overage charges can occur. |
+| **Write Compute & Database (Supabase Free)** | Supabase Free: `500 MB` DB, `5 GB` egress | Public Explore feed reads `reports.json` instead of querying Postgres. Every write (`POST /api/reports`, `POST /api/reports/[id]/fix`, `POST /api/uploads/presign`) validates Turnstile + IP ledger (`MAX_REPORTS_PER_IP_24H=3`) + `MAX_DAILY_REPORTS=250` + `MAX_STORAGE_BYTES=8 GB`. The daily cap alone only tightens limits (Stage 1: still open, per-IP cap drops to 1). Full **Read-Only Mode** (`429 QUOTA_REACHED`) engages when the daily cap combines with burst, distributed-IP, storage-pressure, or abuse-rejection signals, or when storage reaches `MAX_STORAGE_BYTES` or `FORCE_READ_ONLY=true`. Reads stay 100% online. | Upvotes (`/verify`) remain lightweight idempotent updates during Read-Only Mode; heavy DB write flooding is capped by `API_RATE_LIMITS` and IP rate limits. |
+| **Storage Stock Accumulation** | `10 GB` R2 Free (`MAX_STORAGE_BYTES=8 GB` circuit breaker) | Browser WebP compression (`<=1200px`, `<150 KB`, max 2 photos/report) caps baseline growth (~300 KB/report max). Daily compaction worker downscales >90d resolved photos to `480px` WebP (`quality: 60`) in place, reclaiming `image_bytes` headroom without ever deleting historical civic records. | Storage pressure at 85% of `MAX_STORAGE_BYTES` (`SPIKE_SOFT_STORAGE_RATIO`) enters Stage 1. The hard ceiling at 100% of `MAX_STORAGE_BYTES` (`8 GB`) freezes new photo uploads so zero overage charges can occur. |
 
 ### Final Verdict: Will this configuration prevent infrastructure costs when traffic significantly increases?
 
