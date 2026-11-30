@@ -3,7 +3,7 @@ import next from "eslint-config-next";
 
 export default defineConfig([
   {
-    ignores: [".next/**", ".next-dev/**", ".civicreporter-db/**"],
+    ignores: [".next/**", ".next-dev/**", ".open-next/**", ".civicreporter-db/**"],
   },
   {
     extends: [...next],

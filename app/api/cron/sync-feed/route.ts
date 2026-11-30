@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { NextRequest, NextResponse } from 'next/server';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 import { verifyCronBearerToken } from '@/lib/serverSecurity';

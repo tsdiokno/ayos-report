@@ -9,6 +9,8 @@ Local working guide for **AyosReport**, a Philippine urban issue reporting and a
 - **Local env:** Copy `.env.example` to `.env.local` (gitignored). Declare every new variable in `.env.example` first.
 - **Local data:** No Supabase is needed. When `SUPABASE_URL` is blank, state lives in `.civicreporter-db/database.json`. `supabase/migrations/` (`0001`–`0008`) is the authoritative schema for hosted Postgres.
 - **Demo mode:** Local `pnpm dev` runs with starter seed data and `Sample:` helpers enabled. Production and CI builds strip them via `lib/demoConfig.ts`.
+- **Deploy target:** Cloudflare Workers via OpenNext (`@opennextjs/cloudflare`, `wrangler.jsonc`), served at `*.workers.dev`. Cloudflare Pages and `@cloudflare/next-on-pages` are retired. `CF_WORKERS=1` (set in `wrangler.jsonc` `vars`) marks the hosted runtime.
+- **Free-plan limits (must not be exceeded):** Workers Free: 100,000 requests/day, 10 ms CPU per request, 50 subrequests per request, 64 MiB script. Stay on Free unless the user approves a paid plan. Do not add per-request work that breaks these limits.
 
 ## 2. Commands
 Use the narrowest command that answers the question.
@@ -20,6 +22,9 @@ Use the narrowest command that answers the question.
 | One test file | `pnpm exec vitest run <path>` | Only for code covered by an existing test. |
 | Full suite | `pnpm check:ci` | Adds the full Vitest run. Use for CI, on explicit request, or after critical-boundary changes. |
 | Production build | `pnpm build` | Writes `.next/`. Run only to verify build-time or production-only behavior. |
+| Workers build | `pnpm exec opennextjs-cloudflare build` | Writes `.open-next/`. Runs `pnpm build` internally. Fails on Windows without Developer Mode (symlink `EPERM`); verify in CI or on Linux. |
+| Workers preview | `pnpm run preview` | Builds and serves the app in the local Workers runtime (`workerd`). |
+| Workers deploy | `pnpm run deploy` | Builds and runs `opennextjs-cloudflare deploy`. CI runs this on push to `main`. Server secrets must already exist via `wrangler secret put`. |
 | Duplicate code scan | `pnpm dupes` | jscpd over app/components/hooks/lib/workers/scripts. Runs in under 0.1s; prints a clone table (about 50 lines) ending in `Found N clones`. On-demand only; not part of `check`. Read the clone list before reading the files it names. |
 | Dead-code scan | `pnpm deadcode` | knip over the project. Reports unused files, exports, types, and unlisted dependencies (about 80 lines). Use it instead of grepping for export usage. On-demand only; not part of `check`. Verify before deleting. Known baseline in §7. |
 | Import-cycle scan | `pnpm cycles` | madge over `app`, `components`, `hooks`, and `lib`. Prints circular imports and exits `1` when any exist. Use it instead of tracing imports by hand. On-demand only; not part of `check`. Known baseline in §7. |
@@ -56,6 +61,8 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
 - **`hooks/`:** Stateful UI, filter, form, and map logic, decoupled from JSX.
 - **`lib/`:** Domain logic, `zod` schemas, PH geography and bounds, device auth (`lib/deviceAuth*.ts`, `lib/serverDeviceAuth.ts`), moderation (`lib/moderation/`), CSAM pipeline (`lib/csam/`), client storage (`lib/storage/`), and server persistence (`lib/db/`).
 - **`workers/csam-email-worker/`:** Cloudflare Email Routing worker. Deployed separately from the app.
+- **Edge runtime:** Do not add `export const runtime = 'edge'`. OpenNext on Workers does not support it. All routes use the Node runtime on Workers.
+- **Cloudflare config:** `wrangler.jsonc` (Worker `ayos-report`, `nodejs_compat`), `open-next.config.ts`, and `public/_headers` (immutable `/_next/static/*` cache). `next.config.ts` calls `initOpenNextCloudflareForDev()` in dev only.
 
 ## 6. Core Product & Technical Invariants
 - **Stack:** Next.js 15 App Router, React 19, TypeScript (`strict`, `@/*` maps to the repo root), Tailwind CSS v4 (`app/globals.css`), `zod` v4.

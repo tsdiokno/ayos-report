@@ -6,6 +6,10 @@ publicHoistPattern:
 
 allowBuilds:
   '@google/genai': true
+  # esbuild and workerd are required by `opennextjs-cloudflare build` and the
+  # local Workers runtime (preview/deploy). Both are first-party build tools.
+  esbuild: true
+  workerd: true
   # onnxruntime-node is only pulled in as a transitive optional dep of
   # @huggingface/transformers for Node execution. This app runs CLIP in the
   # browser and aliases onnxruntime-node/web to false in next.config.ts.

@@ -4,7 +4,7 @@ compatibility_date = "2026-01-01"
 
 [vars]
 # Public app base URL hosting /api/internal/csam-alert (override via Cloudflare Dashboard or wrangler deploy)
-APP_URL = "https://your-ayosreport-domain.pages.dev"
+APP_URL = "https://ayos-report.<your-subdomain>.workers.dev"
 # Optional backup inbox verified in Cloudflare Email Routing
 # FORWARD_ALERT_EMAIL = "compliance@yourdomain.ph"
 

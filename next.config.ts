@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
+import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare';
 
 function extractOrigin(rawUrl?: string): string | null {
   const value = (rawUrl || '').trim();
@@ -61,6 +62,11 @@ const contentSecurityPolicy = [
 
 export default function nextConfig(phase: string): NextConfig {
   const isDevServer = phase === PHASE_DEVELOPMENT_SERVER;
+
+  if (isDevServer) {
+    // Exposes Cloudflare bindings to `next dev` (OpenNext local-dev setup).
+    initOpenNextCloudflareForDev();
+  }
 
   return {
     ...(isDevServer ? { distDir: '.next-dev' } : {}),

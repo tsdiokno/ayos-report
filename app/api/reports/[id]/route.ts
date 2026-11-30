@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerReportById, PersistenceConfigError } from '@/lib/db/serverStore';
 import { hydrateUrbanReport } from '@/lib/db/migrations';

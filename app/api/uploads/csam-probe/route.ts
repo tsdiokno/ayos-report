@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { NextRequest, NextResponse } from 'next/server';
 import { API_BODY_LIMITS, API_RATE_LIMITS, TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
 import { enforceWriteRateLimit, parseWriteBody } from '@/lib/api/writeGuard';

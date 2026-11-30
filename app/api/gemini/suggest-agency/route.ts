@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { GEMINI_MODEL } from '@/lib/constants';

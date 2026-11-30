@@ -1,11 +1,13 @@
-# AyosReport Deployment Guide (Cloudflare Pages + Functions · Cloudflare R2 · Supabase Free · Leaflet)
+# AyosReport Deployment Guide (Cloudflare Workers + OpenNext · Cloudflare R2 · Supabase Free · Leaflet)
 
 This guide deploys **AyosReport** on the viral-hardened, zero-egress architecture:
 
-- **Frontend & API**: Cloudflare Pages + Functions (`@cloudflare/next-on-pages`)
+- **Frontend & API**: Cloudflare Workers via OpenNext (`@opennextjs/cloudflare`), served at `https://ayos-report.<your-subdomain>.workers.dev`
 - **Photo Storage & Static Feed**: Cloudflare R2 + edge-cached `/cdn/[...key]` proxy (`caches.default`)
 - **Database**: Supabase Free (Postgres + Row Level Security)
-- **Map UI**: Existing Leaflet UI (Carto raster tiles on `*.pages.dev`, optional zero-egress Protomaps `.pmtiles` on R2 once a custom domain is attached)
+- **Map UI**: Existing Leaflet UI (Carto raster tiles on `*.workers.dev`, optional zero-egress Protomaps `.pmtiles` on R2 once a custom domain is attached)
+
+> Replace `<your-subdomain>` with your Cloudflare account's workers.dev subdomain (set in the dashboard under **Workers & Pages → Change subdomain**). Everywhere this guide says `<your-domain>` or `<your-project>`, use `ayos-report.<your-subdomain>.workers.dev` until you attach a custom domain.
 
 ---
 
@@ -20,14 +22,14 @@ Both are server-only random strings. Generate each one separately, never reuse v
    - **Node (any OS):** `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 2. Copy the output into:
    - Local: `.env.local` as `DEVICE_AUTH_SECRET="<value>"`
-   - Cloudflare Pages: **Settings → Environment Variables** (Production and Preview) as `DEVICE_AUTH_SECRET`
+   - Cloudflare Workers: set with `wrangler secret put DEVICE_AUTH_SECRET` (or **Workers & Pages → ayos-report → Settings → Variables and Secrets**)
 3. Optional: if you leave it blank, the app derives a key from `TURNSTILE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY`. Setting it explicitly is recommended so rotating those keys does not invalidate device sessions.
 
 ### `CRON_SECRET` (Bearer token for `/api/cron/*`)
 1. Generate a random 32+ character value using the same commands as above (for example, `openssl rand -hex 32`).
 2. Store it in three places, using the **same value** each time:
    - Local: `.env.local` as `CRON_SECRET="<value>"`
-   - Cloudflare Pages: **Settings → Environment Variables** (Production and Preview) as `CRON_SECRET`
+   - Cloudflare Workers: `wrangler secret put CRON_SECRET` (or the dashboard secrets page)
    - GitHub: **Repository → Settings → Secrets and variables → Actions → New repository secret** named `CRON_SECRET` (used by `.github/workflows/cron-maintenance.yml`)
 3. Verify after deploy (replace `<your-domain>`):
    ```bash
@@ -66,7 +68,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    [
      {
        "AllowedOrigins": [
-         "https://*.pages.dev",
+         "https://*.workers.dev",
          "http://localhost:3000"
        ],
        "AllowedMethods": ["PUT", "GET", "HEAD"],
@@ -81,14 +83,14 @@ Both are server-only random strings. Generate each one separately, never reuse v
    - `R2_ACCESS_KEY_ID`
    - `R2_SECRET_ACCESS_KEY`
    - `R2_BUCKET_NAME` (`civicreporter-media`)
-4. **Do NOT enable `*.r2.dev` public traffic in production** — keep `NEXT_PUBLIC_ASSETS_BASE_URL="/cdn"` while on `*.pages.dev`. All public reads (`/cdn/reports.json` and `/cdn/reports/...`) route through `/app/cdn/[...key]/route.ts`, which wraps R2 fetches in Cloudflare Workers' `caches.default` Cache API so repeat reads hit the edge POP before burning R2 Class B operations or Worker compute.
+4. **Do NOT enable `*.r2.dev` public traffic in production** — keep `NEXT_PUBLIC_ASSETS_BASE_URL="/cdn"` while on `*.workers.dev`. All public reads (`/cdn/reports.json` and `/cdn/reports/...`) route through `app/cdn/[...key]/route.ts`, which wraps R2 fetches in Cloudflare Workers' `caches.default` Cache API so repeat reads hit the edge POP before burning R2 Class B operations or Worker compute.
 
 ---
 
 ## Step 3: Set Up Cloudflare Turnstile & Content Safety
 
 1. In Cloudflare Dashboard → **Turnstile → Add Widget**:
-   - Hostnames: `<your-project>.pages.dev`, your custom domain, and *(optional for local testing)* `localhost`.
+   - Hostnames: `ayos-report.<your-subdomain>.workers.dev`, your custom domain, and *(optional for local testing)* `localhost`.
    - Mode: **Managed**.
 2. Copy:
    - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`
@@ -104,40 +106,34 @@ Both are server-only random strings. Generate each one separately, never reuse v
 
 ---
 
-## Step 4: Deploy Frontend & API to Cloudflare Pages + Functions
+## Step 4: Deploy Frontend & API to Cloudflare Workers (OpenNext)
 
-### Option A: Cloudflare Pages Git Integration
-1. Push your repository to GitHub (`main` branch).
-2. In Cloudflare Dashboard → **Workers & Pages → Create → Pages → Connect to Git**.
-3. Configure Build Settings:
-   - **Framework preset**: Next.js (or None)
-   - **Build command**: `pnpm run offload:dummy && npx @cloudflare/next-on-pages@1`
-   - **Build output directory**: `.vercel/output/static`
-   - **Node version env var**: `NODE_VERSION` = `24.13.1` *(matches `.nvmrc`)*
-4. Under **Settings → Functions → Compatibility Flags**, enable **`nodejs_compat`** for both Production and Preview.
-5. Configure **Environment Variables** (Production & Preview):
-   - **Database & AI**:
-     - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
-     - `GEMINI_API_KEY` *(used server-side by `/api/gemini/suggest-agency` with 10s+ deadline)*
-     - `OPENAI_API_KEY` *(optional; server-side image safety net via `/v1/moderations`. Omit it and the check fails open cleanly)*
-     - `DEVICE_AUTH_SECRET` *(32+ char random secret)*
-     - `OFFLOAD_DUMMY_DATA` = `"true"`
-     - `NEXT_PUBLIC_OFFLOAD_DUMMY_DATA` = `"true"`
-   - **R2 & Edge Proxy**:
-     - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
-     - `NEXT_PUBLIC_ASSETS_BASE_URL` = `"/cdn"`
-     - `NEXT_PUBLIC_REPORTS_FEED_URL` = `"/cdn/reports.json"`
-     - Leave `NEXT_PUBLIC_PMTILES_URL` **unset** on `*.pages.dev` *(Leaflet defaults to free `CARTO_LIGHT_TILE_URL` raster tiles so panning does not send 30+ range requests per viewport against the 100k/day Function quota)*
-   - **Circuit Breakers & Anti-Bot**:
-     - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
-     - `MAX_DAILY_REPORTS` = `"250"`
-     - `MAX_STORAGE_BYTES` = `"8589934592"` *(8 GB ceiling safely below R2's 10 GB free tier)*
-     - `MAX_REPORTS_PER_IP_24H` = `"3"`
-     - `FORCE_READ_ONLY` = `"false"`
-     - `CRON_SECRET` *(random 32+ char bearer secret)*
+The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `ayos-report` (`wrangler.jsonc`). Workers are on the Free plan (`100,000` requests/day, `10 ms` CPU per request, `50` subrequests per request). There is no Pages project to create.
+
+### Option A: Manual Deploy (from your machine)
+1. Install dependencies: `pnpm install`.
+2. Log in once: `pnpm exec wrangler login`.
+3. Copy `.env.example` values into Worker secrets (server-only keys, never in `wrangler.jsonc`):
+   - `pnpm exec wrangler secret put SUPABASE_SERVICE_ROLE_KEY`
+   - `pnpm exec wrangler secret put GEMINI_API_KEY`
+   - `pnpm exec wrangler secret put DEVICE_AUTH_SECRET`
+   - `pnpm exec wrangler secret put TURNSTILE_SECRET_KEY`
+   - `pnpm exec wrangler secret put CRON_SECRET`
+   - `pnpm exec wrangler secret put R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
+   - Optional: `OPENAI_API_KEY`, `CSAM_*` variables (Step 3)
+4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`.
+5. Build and deploy: `pnpm run deploy` (runs `opennextjs-cloudflare build` then `opennextjs-cloudflare deploy`).
+6. Preview the Workers runtime locally before deploying: `pnpm run preview`.
+
+> **Build-time variables:** `NEXT_PUBLIC_*` values are inlined at build time. Set them in your shell or `.env.local` before running `pnpm run deploy`, not as Worker secrets.
 
 ### Option B: Automated GitHub Actions (`.github/workflows/ci-deploy.yml`)
-Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`) and repository variable `CF_PAGES_PROJECT_NAME`. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, builds with `@cloudflare/next-on-pages`, and deploys to Cloudflare Pages. Pull requests to `main` run only the quality gate (no migrations or deploy).
+Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`). The `CLOUDFLARE_API_TOKEN` needs **Workers Scripts: Edit** permission. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, and runs `opennextjs-cloudflare build && opennextjs-cloudflare deploy`. Pull requests to `main` run only the quality gate (no migrations or deploy).
+
+> Server secrets (Step 4 Option A, item 3) are not set by the workflow. Set them once with `wrangler secret put`, or the deployed Worker will fail at runtime.
+
+### Pages Retirement
+If an earlier `ayos-report` Cloudflare Pages project exists, delete it after the Worker is live so there is one deployment to manage. Delete any `*.pages.dev` Turnstile hostnames and R2 CORS origins once you have confirmed the Worker URL.
 
 ---
 
@@ -148,7 +144,7 @@ Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABA
 2. **Daily (`compact-media`)**: executes `scripts/compact-media.mjs` (using `sharp`) to downscale photos from reports marked `RESOLVED` for **> 90 days** to `480px` WebP (`quality: 60`) **in place** using exact existing R2 keys—never deleting civic history—then refreshes `reports.json` and reclaims `image_bytes` headroom.
 
 Add these GitHub repository **Variables** and **Secrets**:
-- Variable: `APP_URL` = `https://<your-project>.pages.dev`
+- Variable: `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`
 - Secrets: `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
 
 ---
@@ -171,10 +167,10 @@ Active clients poll `/api/system-status` (`s-maxage=15`) on window focus and bef
 Once you attach a custom domain to Cloudflare and link an R2 custom domain (e.g., `https://assets.yourdomain.ph`):
 1. Upload a Philippines `.pmtiles` extract (e.g., from Protomaps) to R2 as `map.pmtiles`.
 2. Update R2 CORS `AllowedOrigins` to include `https://yourdomain.ph`.
-3. Update two Cloudflare Pages env vars and redeploy once:
+3. Update two variables in `wrangler.jsonc` (`vars`) or the dashboard, then redeploy once:
    - `NEXT_PUBLIC_ASSETS_BASE_URL` = `"https://assets.yourdomain.ph"`
    - `NEXT_PUBLIC_PMTILES_URL` = `"https://assets.yourdomain.ph/map.pmtiles"`
-Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly from Cloudflare's static R2 CDN cache with **zero Pages Function invocations**.
+Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly from Cloudflare's R2 CDN with **zero Worker invocations**.
 
 ---
 
@@ -191,13 +187,13 @@ Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly fr
 
 | Layer | Free Tier Ceiling | Viral Spike Defense Mechanism | Residual Exposure |
 | :--- | :--- | :--- | :--- |
-| **Static Read Feed & Media (`/cdn/*`)** | Cloudflare R2: `10 GB` storage, `1M` Class A / `10M` Class B ops/mo, **$0 egress** | `/cdn/[...key]` wraps R2 fetches in Cloudflare Workers' `caches.default` Cache API (`s-maxage=86400` photos, `s-maxage=300` `reports.json`). On `*.pages.dev`, repeated edge POP hits bypass R2 & Worker compute, stretching the `100k/day` Pages Function free quota ~20x. Attaching a custom R2 domain later drops static read Function invocations to **0**. | Extreme global viral spikes (`> ~2M` edge cache misses/uncached page hits in 24h while still on `*.pages.dev`) could exhaust the 100k/day Pages Function free quota and return temporary `429`/Worker limit errors unless Workers Paid ($5/mo) or a custom R2 domain is active. |
-| **Map Tiles & Geocoding** | Carto raster tiles / R2 custom domain `.pmtiles` (no per-request billing) | Zero browser Nominatim requests (reverse-geocoding runs once at write time on `POST /api/reports`). Leaving `NEXT_PUBLIC_PMTILES_URL` unset on `*.pages.dev` uses free Carto raster tiles instead of firing 30+ `.pmtiles` range requests per pan against the `100k/day` Function quota; `leaflet.markercluster` prevents DOM lag at high pin density. | None on read paths; write-time Nominatim fails open cleanly with Philippine bounding-box labels. |
+| **Static Read Feed & Media (`/cdn/*`)** | Cloudflare R2: `10 GB` storage, `1M` Class A / `10M` Class B ops/mo, **$0 egress** | `/cdn/[...key]` wraps R2 fetches in Cloudflare Workers' `caches.default` Cache API (`s-maxage=86400` photos, `s-maxage=300` `reports.json`). Repeated edge POP hits bypass R2 & Worker compute, reducing Worker requests per viewer. | Extreme global viral spikes could exhaust the `100,000/day` Workers Free request quota and return errors until the next UTC day, unless Workers Paid ($5/mo) is active. Spike throttling (Stage 1/2) limits writes but does not cap read requests. |
+| **Map Tiles & Geocoding** | Carto raster tiles / R2 custom domain `.pmtiles` (no per-request billing) | Zero browser Nominatim requests (reverse-geocoding runs once at write time on `POST /api/reports`). Leaving `NEXT_PUBLIC_PMTILES_URL` unset on `*.workers.dev` uses free Carto raster tiles instead of firing 30+ `.pmtiles` range requests per pan against the `100k/day` Worker request quota; `leaflet.markercluster` prevents DOM lag at high pin density. | None on read paths; write-time Nominatim fails open cleanly with Philippine bounding-box labels. |
 | **Write Compute & Database (Supabase Free)** | Supabase Free: `500 MB` DB, `5 GB` egress | Public Explore feed reads `reports.json` instead of querying Postgres. Every write (`POST /api/reports`, `POST /api/reports/[id]/fix`, `POST /api/uploads/presign`) validates Turnstile + IP ledger (`MAX_REPORTS_PER_IP_24H=3`) + `MAX_DAILY_REPORTS=250` + `MAX_STORAGE_BYTES=8 GB`. Once tripped, the app transitions cleanly into **Read-Only Mode** (`429 QUOTA_REACHED`), freezing writes while keeping reading/browsing 100% online. | Upvotes (`/verify`) remain lightweight idempotent updates during Read-Only Mode; heavy DB write flooding is capped by `API_RATE_LIMITS` and IP rate limits. |
 | **Storage Stock Accumulation** | `10 GB` R2 Free (`MAX_STORAGE_BYTES=8 GB` circuit breaker) | Browser WebP compression (`<=1200px`, `<150 KB`, max 2 photos/report) caps baseline growth (~300 KB/report max). Daily compaction worker downscales >90d resolved photos to `480px` WebP (`quality: 60`) in place, reclaiming `image_bytes` headroom without ever deleting historical civic records. | Hard storage ceiling (`8 GB`) freezes new photo uploads automatically at 80% of free tier so zero overage charges can occur. |
 
 ### Final Verdict: Will this configuration prevent infrastructure costs when traffic significantly increases?
 
-**Yes — with one explicit distinction around Cloudflare's `*.pages.dev` Function invocation cap:**
-1. **Zero surprise billing (`$0` overage risk):** Supabase Free, Cloudflare Pages Free, Cloudflare Turnstile Free, and Cloudflare R2 with the `8 GB` storage circuit breaker + `250/day` report cap + client WebP compression + Turnstile/IP gatekeepers **physically prevent metered database, bandwidth egress, AI, or object-storage bills from spiking** during a 100x traffic surge. When quotas fill, the platform enters **Read-Only Mode** gracefully instead of scaling into paid overages.
-2. **Survivability at 100x traffic:** Because public browsing reads `reports.json` and photos through edge cache (`caches.default`) and geocoding/clustering require zero backend DB calls, a massive read spike does **not** overload Supabase or R2 egress. If a viral spike exceeds Cloudflare Pages' `100,000` free Function invocations/day while still on `*.pages.dev` (with no credit card/paid plan attached), Cloudflare hard-caps excess uncached Function hits rather than billing you—and attaching a **custom domain directly to R2** eliminates Function invocations for all static media, `reports.json`, and `.pmtiles` reads completely.
+**Yes — with one explicit distinction around the Workers Free `100,000` requests/day cap:**
+1. **Zero surprise billing (`$0` overage risk):** Supabase Free, Cloudflare Workers Free, Cloudflare Turnstile Free, and Cloudflare R2 with the `8 GB` storage circuit breaker + `250/day` report cap + client WebP compression + Turnstile/IP gatekeepers **physically prevent metered database, bandwidth egress, AI, or object-storage bills from spiking** during a 100x traffic surge. When quotas fill, the platform enters **Read-Only Mode** gracefully instead of scaling into paid overages.
+2. **Survivability at 100x traffic:** Because public browsing reads `reports.json` and photos through edge cache (`caches.default`) and geocoding/clustering require zero backend DB calls, a massive read spike does **not** overload Supabase or R2 egress. If a viral spike exceeds Workers Free `100,000` requests/day, Cloudflare returns errors for the rest of that UTC day rather than billing you (Workers Free has no overage charges). Attaching a **custom domain directly to R2** serves static media, `reports.json`, and `.pmtiles` reads without Worker invocations.

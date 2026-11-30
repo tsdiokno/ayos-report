@@ -85,7 +85,7 @@ export class PersistenceConfigError extends Error {
 }
 
 export function isHostedVercelRuntime(): boolean {
-  return process.env.VERCEL === '1' || process.env.CF_PAGES === '1';
+  return process.env.VERCEL === '1' || process.env.CF_WORKERS === '1';
 }
 
 function getSupabaseCredentials(): { url: string; serviceKey: string } | null {

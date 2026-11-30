@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { NextRequest, NextResponse } from 'next/server';
 import { extractR2MediaKey } from '@/lib/assetUrl';
 import { enforceCloudflareCsamRouteProbe } from '@/lib/csam/routeProbeGate';

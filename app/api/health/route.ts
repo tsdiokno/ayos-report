@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { NextResponse } from 'next/server';
 import { DB_SCHEMA_VERSION } from '@/lib/types';
 import { isSupabaseConfigured } from '@/lib/db/supabaseStore';
@@ -20,7 +18,7 @@ export async function GET() {
   const dummyOffloaded = !IS_DUMMY_MODE_ENABLED && isProductionModeRuntime();
   const hostedProd =
     isHostedVercelRuntime() &&
-    (process.env.VERCEL_ENV === 'production' || process.env.CF_PAGES === '1');
+    (process.env.VERCEL_ENV === 'production' || process.env.CF_WORKERS === '1');
 
   const ok = hostedProd ? supabaseReady && turnstileReady && dummyOffloaded : true;
 
@@ -29,7 +27,7 @@ export async function GET() {
       ok,
       database: supabaseReady ? 'supabase' : isHostedVercelRuntime() ? 'unconfigured' : 'local',
       storage: isR2Configured() ? 'r2' : 'inline',
-      runtime: process.env.CF_PAGES === '1' ? 'cloudflare' : 'node',
+      runtime: process.env.CF_WORKERS === '1' ? 'cloudflare' : 'node',
       turnstile: turnstileReady ? 'enabled' : 'disabled',
       dummyData: IS_DUMMY_MODE_ENABLED ? 'enabled' : 'offloaded',
       schemaVersion: DB_SCHEMA_VERSION,

@@ -1,6 +1,9 @@
 node_modules/
 .next/
 .next-dev/
+.open-next/
+.wrangler/
+.dev.vars
 coverage/
 .DS_Store
 *.log

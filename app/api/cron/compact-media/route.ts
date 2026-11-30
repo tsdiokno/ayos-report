@@ -1,5 +1,3 @@
-export const runtime = 'edge';
-
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ARCHIVE_COMPACT_AGE_DAYS,

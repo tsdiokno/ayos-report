@@ -19,11 +19,16 @@
     "offload:dummy": "node scripts/offload-dummy-data.mjs",
     "dupes": "jscpd app components hooks lib workers scripts --min-lines 10 --min-tokens 70 --ignore \"**/__tests__/**,**/*.test.*,**/*.d.ts\" --reporters console",
     "deadcode": "knip --no-progress",
-    "cycles": "madge --circular --extensions ts,tsx --ts-config tsconfig.json app components hooks lib"
+    "cycles": "madge --circular --extensions ts,tsx --ts-config tsconfig.json app components hooks lib",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
     "@huggingface/transformers": "^4.3.2",
+    "@opennextjs/cloudflare": "^1.20.19",
     "@supabase/supabase-js": "^2.119.2",
     "autoprefixer": "^10.7.1",
     "aws4fetch": "^1.0.20",
@@ -54,6 +59,7 @@
     "madge": "^8.0.0",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.169.0"
   }
 }
