@@ -9,6 +9,37 @@ This guide deploys **AyosReport** on the viral-hardened, zero-egress architectur
 
 ---
 
+## Step 0: Generate Required Secrets (`DEVICE_AUTH_SECRET` & `CRON_SECRET`)
+
+Both are server-only random strings. Generate each one separately, never reuse values, and never prefix them with `NEXT_PUBLIC_`.
+
+### `DEVICE_AUTH_SECRET` (HMAC key for device session cookies)
+1. Generate a 64-character hex string (32+ characters required):
+   - **macOS / Linux / Git Bash:** `openssl rand -hex 32`
+   - **Windows PowerShell:** `-join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) })`
+   - **Node (any OS):** `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+2. Copy the output into:
+   - Local: `.env.local` as `DEVICE_AUTH_SECRET="<value>"`
+   - Cloudflare Pages: **Settings → Environment Variables** (Production and Preview) as `DEVICE_AUTH_SECRET`
+3. Optional: if you leave it blank, the app derives a key from `TURNSTILE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY`. Setting it explicitly is recommended so rotating those keys does not invalidate device sessions.
+
+### `CRON_SECRET` (Bearer token for `/api/cron/*`)
+1. Generate a random 32+ character value using the same commands as above (for example, `openssl rand -hex 32`).
+2. Store it in three places, using the **same value** each time:
+   - Local: `.env.local` as `CRON_SECRET="<value>"`
+   - Cloudflare Pages: **Settings → Environment Variables** (Production and Preview) as `CRON_SECRET`
+   - GitHub: **Repository → Settings → Secrets and variables → Actions → New repository secret** named `CRON_SECRET` (used by `.github/workflows/cron-maintenance.yml`)
+3. Verify after deploy (replace `<your-domain>`):
+   ```bash
+   curl -i -H "Authorization: Bearer <value>" https://<your-domain>/api/cron/sync-feed
+   ```
+   A `200` response means the secret matches. Without the header, expect `401`.
+
+> Keep both values out of Git, chat logs, and screenshots. If either leaks, generate a new value and update all locations above.
+
+---
+
+
 ## Step 1: Set Up Supabase Free (Database & Runtime Quotas)
 
 1. Go to [supabase.com](https://supabase.com) and create a project in **Southeast Asia (Singapore / `ap-southeast-1`)**.
