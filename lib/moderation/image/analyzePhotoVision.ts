@@ -12,8 +12,8 @@ import {
 import type { GatekeeperResult } from '@/lib/moderation/types';
 import { sanitizeText } from '@/lib/security';
 import { ISSUE_CATEGORIES, IssueCategory, VisualRoadEnvironment } from '@/lib/types';
-import { GEMINI_MODEL } from '@/lib/constants';
-import { describeUpstreamError, withUpstreamRetry } from '@/lib/upstreamRetry';
+import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from '@/lib/constants';
+import { describeUpstreamError, withModelFallback } from '@/lib/upstreamRetry';
 
 const GEMINI_HTTP_TIMEOUT_MS = 18_000;
 const GEMINI_RACE_TIMEOUT_MS = 12_000;
@@ -123,8 +123,12 @@ If valid_civic_issue, also set:
 3. visualEnvironment: "narrow_alley_eskinita" | "residential_side_street" | "major_highway_arterial" | "transit_station_facility" | "unknown".
 4. visualContextEvidence: brief 3-8 word factual cue or "".`;
 
-    const apiPromise = withUpstreamRetry('Gemini', () => ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const apiPromise = withModelFallback(
+      'Gemini',
+      GEMINI_MODEL,
+      GEMINI_FALLBACK_MODEL,
+      (model) => ai.models.generateContent({
+      model,
       contents: {
         parts: [
           { inlineData: { mimeType: params.mimeType, data: params.base64 } },
@@ -137,6 +141,7 @@ If valid_civic_issue, also set:
         systemInstruction,
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
+        maxOutputTokens: 250,
         responseSchema: {
           type: Type.OBJECT,
           properties: {
@@ -160,7 +165,11 @@ If valid_civic_issue, also set:
           required: ['safetyAndSpamStatus', 'category', 'description'],
         },
       },
-    }), { attempts: 3 });
+    }),
+    {
+      primary: { attempts: 3, baseDelayMs: 1000, jitter: true },
+      fallback: { attempts: 2, baseDelayMs: 1000, jitter: true },
+    });
 
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutId = setTimeout(() => resolve(null), GEMINI_RACE_TIMEOUT_MS);

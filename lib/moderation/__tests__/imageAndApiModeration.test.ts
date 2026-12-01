@@ -31,6 +31,7 @@ import {
   clearAnalyzePhotoCacheForTests,
   runSingleCallVisionAnalysis,
 } from '../image/analyzePhotoVision';
+import { withModelFallback } from '@/lib/upstreamRetry';
 import { POST as createReportPost } from '@/app/api/reports/route';
 import { POST as fixReportPost } from '@/app/api/reports/[id]/fix/route';
 import { POST as verifyReportPost } from '@/app/api/reports/[id]/verify/route';
@@ -296,5 +297,43 @@ describe('API route synchronous 422 gatekeeper', () => {
       expect(outcome.rejection.code).toBe('SPAM_OR_OFF_TOPIC');
       expect(outcome.rejection.message).toContain('indoor desk setup');
     }
+  });
+});
+
+describe('withModelFallback (Gemini 503 handling)', () => {
+  const overloaded = () => Object.assign(new Error('503 UNAVAILABLE'), { status: 503 });
+
+  it('retries the fallback model only after the primary model exhausts 503 retries', async () => {
+    const calls: string[] = [];
+    const result = await withModelFallback(
+      'Gemini',
+      'primary-model',
+      'fallback-model',
+      async (model) => {
+        calls.push(model);
+        if (model === 'primary-model') throw overloaded();
+        return 'ok-from-fallback';
+      },
+      { primary: { attempts: 2, baseDelayMs: 1 }, fallback: { attempts: 1, baseDelayMs: 1 } }
+    );
+    expect(result).toBe('ok-from-fallback');
+    expect(calls).toEqual(['primary-model', 'primary-model', 'fallback-model']);
+  });
+
+  it('does not use the fallback for non-503 failures', async () => {
+    const calls: string[] = [];
+    await expect(
+      withModelFallback(
+        'Gemini',
+        'primary-model',
+        'fallback-model',
+        async (model) => {
+          calls.push(model);
+          throw Object.assign(new Error('400 bad request'), { status: 400 });
+        },
+        { primary: { attempts: 3, baseDelayMs: 1 } }
+      )
+    ).rejects.toMatchObject({ status: 400 });
+    expect(calls).toEqual(['primary-model']);
   });
 });

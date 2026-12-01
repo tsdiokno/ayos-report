@@ -43,10 +43,17 @@ export function isTransientUpstreamError(err: unknown): boolean {
  * Throws an `UpstreamApiError` carrying the last HTTP status and the attempt count.
  * Abort errors are rethrown untouched so caller-side cancellation keeps working.
  */
+export interface UpstreamRetryOptions {
+  attempts?: number;
+  baseDelayMs?: number;
+  /** Adds up to `baseDelayMs` of random jitter to each backoff delay (avoids synchronized retries). */
+  jitter?: boolean;
+}
+
 export async function withUpstreamRetry<T>(
   provider: string,
   operation: () => Promise<T>,
-  options: { attempts?: number; baseDelayMs?: number } = {}
+  options: UpstreamRetryOptions = {}
 ): Promise<T> {
   const maxAttempts = Math.max(1, options.attempts ?? DEFAULT_ATTEMPTS);
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
@@ -64,8 +71,31 @@ export async function withUpstreamRetry<T>(
           message: err instanceof Error ? err.message : String(err),
         });
       }
-      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * 2 ** (attempt - 1)));
+      const backoffMs = baseDelayMs * 2 ** (attempt - 1);
+      const delayMs = options.jitter ? backoffMs + Math.random() * baseDelayMs : backoffMs;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+  }
+}
+
+/**
+ * Runs `run` against `primaryModel` with retries. If that exhausts with HTTP 503 (model overloaded)
+ * and a distinct `fallbackModel` is configured, runs `run` once more against the fallback model.
+ * Any other failure is rethrown unchanged so existing error handling still applies.
+ */
+export async function withModelFallback<T>(
+  provider: string,
+  primaryModel: string,
+  fallbackModel: string | undefined,
+  run: (model: string) => Promise<T>,
+  options: { primary?: UpstreamRetryOptions; fallback?: UpstreamRetryOptions } = {}
+): Promise<T> {
+  try {
+    return await withUpstreamRetry(provider, () => run(primaryModel), options.primary);
+  } catch (err) {
+    const isOverloaded = err instanceof UpstreamApiError && err.status === 503;
+    if (!isOverloaded || !fallbackModel || fallbackModel === primaryModel) throw err;
+    return withUpstreamRetry(provider, () => run(fallbackModel), options.fallback);
   }
 }
 

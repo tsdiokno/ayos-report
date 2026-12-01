@@ -80,4 +80,7 @@ export const DELETE_FILTER_PRESET_COOLDOWN_SECONDS = 5;
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-4-hydrogen';
+// Used once when the primary model keeps returning HTTP 503. Override with GEMINI_FALLBACK_MODEL.
+export const GEMINI_FALLBACK_MODEL =
+  (process.env.GEMINI_FALLBACK_MODEL || '').trim() || 'gemini-3.8-flash';
 
