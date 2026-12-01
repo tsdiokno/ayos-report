@@ -77,6 +77,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   };
   const baseAssignedAgency = AGENCIES[form.assignedAgency] || AGENCIES.LGU_BARANGAY;
   const resolvedAgency = resolveRegionalAgencyInfo(baseAssignedAgency, agencyLocationContext);
+  // The hook sets submitError and fieldErrors[field] to the same message for field-tagged
+  // failures. When that message already renders inline, skip the bottom banner to avoid a duplicate alert.
+  const isSubmitErrorShownInline =
+    Boolean(form.submitError) &&
+    Object.values(form.fieldErrors).some((message) => message === form.submitError);
   const showAgencyAdjustmentControls =
     hasStagedPhoto && !form.isManualOverride && Boolean(form.agencyAdjustment);
 
@@ -475,7 +480,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           />
           )}
 
-          {form.submitError && (
+          {form.submitError && !isSubmitErrorShownInline && (
             <AlertBanner
               message={form.validationFailure?.message || form.submitError}
               stageLabel={form.validationFailure?.stageLabel}
