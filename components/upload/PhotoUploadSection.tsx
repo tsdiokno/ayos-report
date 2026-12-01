@@ -22,6 +22,7 @@ interface PhotoUploadSectionProps {
   isCompressing: boolean;
   isModeratingPhoto: boolean;
   isAnalyzingPhoto?: boolean;
+  aiAnalysisSkipped?: boolean;
   isExtractingLocation: boolean;
   requiresExplicitPhPin: boolean;
   hasUserPinnedInPh: boolean;
@@ -39,6 +40,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   isCompressing,
   isModeratingPhoto,
   isAnalyzingPhoto = false,
+  aiAnalysisSkipped = false,
   isExtractingLocation,
   requiresExplicitPhPin,
   hasUserPinnedInPh,
@@ -181,8 +183,30 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
         </div>
       )}
 
+      {imageDataUrl && !isCompressing && !isModeratingPhoto && !isAnalyzingPhoto && aiAnalysisSkipped && (
+        <div
+          role="status"
+          className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start gap-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="font-bold">AI infrastructure check could not run</div>
+            <p className="text-[11px] leading-snug opacity-90">
+              The photo could not be confirmed as an infrastructure photo right now. Make sure it
+              shows the street issue clearly, then review the description and category before
+              posting.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Metadata verification flag for outside-PH or missing EXIF photos */}
-      {imageDataUrl && !isExtractingLocation && requiresExplicitPhPin && (
+      {imageDataUrl &&
+        !isCompressing &&
+        !isModeratingPhoto &&
+        !isAnalyzingPhoto &&
+        !isExtractingLocation &&
+        requiresExplicitPhPin && (
         <div
           className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 transition-colors ${
             hasUserPinnedInPh && isMapPinInPh
