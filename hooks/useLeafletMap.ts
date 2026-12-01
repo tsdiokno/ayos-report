@@ -46,7 +46,13 @@ export async function addConfiguredTileLayer(
 
   if (CARTO_VECTOR_STYLE_URL) {
     try {
-      const { maplibreGL } = await import('@maplibre/maplibre-gl-leaflet');
+      const [maplibregl, { maplibreGL }] = await Promise.all([
+        import('maplibre-gl'),
+        import('@maplibre/maplibre-gl-leaflet'),
+      ]);
+      if (!maplibregl.getWorkerUrl()) {
+        maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
+      }
       return maplibreGL({ style: CARTO_VECTOR_STYLE_URL }).addTo(map);
     } catch (err) {
       console.warn('Carto vector basemap failed to initialize, falling back to OSM raster tiles:', err);
