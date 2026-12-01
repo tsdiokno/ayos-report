@@ -149,6 +149,102 @@ export function buildNewReportPayload(params: {
   };
 }
 
+export type ValidationGateStage =
+  | 'stage1_quality'
+  | 'stage1_clip'
+  | 'stage2_security'
+  | 'stage3_ai'
+  | 'pre_submit_location'
+  | 'pre_submit_text'
+  | 'pre_submit_alias'
+  | 'pre_submit_turnstile'
+  | 'pre_submit_capacity'
+  | 'server_submit';
+
+const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
+  stage1_quality: 'Stage 1 · Photo Quality Check',
+  stage1_clip: 'Stage 1 · On-Device Content Check',
+  stage2_security: 'Stage 2 · Storage & Security Scan',
+  stage3_ai: 'Stage 3 · AI Infrastructure Check',
+  pre_submit_location: 'Pre-Submit · Location Gate',
+  pre_submit_text: 'Pre-Submit · Description Check',
+  pre_submit_alias: 'Pre-Submit · Alias Check',
+  pre_submit_turnstile: 'Pre-Submit · Human Verification',
+  pre_submit_capacity: 'Pre-Submit · System Capacity Gate',
+  server_submit: 'Server · Submission Check',
+};
+
+export function formatValidationGateError(params: {
+  stage: ValidationGateStage;
+  code?: import('./moderation/types').ModerationErrorCode;
+  rawMessage?: string;
+  field?: ModerationField;
+}): { stage: ValidationGateStage; stageLabel: string; message: string } {
+  const { stage, code, rawMessage = '', field } = params;
+  const lower = rawMessage.toLowerCase();
+
+  let stageLabel = VALIDATION_STAGE_LABELS[stage];
+  if (stage === 'server_submit') {
+    if (field === 'photo') stageLabel = 'Server · Photo Verification';
+    else if (field === 'description') stageLabel = 'Server · Description Check';
+    else if (field === 'username') stageLabel = 'Server · Alias Check';
+  }
+
+  let message = rawMessage.trim();
+
+  if (stage === 'stage1_quality') {
+    if (lower.includes('dark') || lower.includes('covered')) {
+      message =
+        'Photo is too dark or covered. Please take a brighter, clearer photo of the issue.';
+    } else if (lower.includes('blank') || lower.includes('solid')) {
+      message =
+        'Photo looks blank or solid-colored. Please upload a real photo of the infrastructure issue.';
+    } else if (!message) {
+      message =
+        'Could not read or compress this image. Please try another photo (JPG, PNG, or WebP).';
+    }
+  } else if (stage === 'stage1_clip') {
+    if (code === 'NSFW_OR_EXPLICIT') {
+      message =
+        'Explicit or unsafe content detected. Please upload a clear photo of the infrastructure issue.';
+    } else if (code === 'OFF_TOPIC_SELFIE_OR_MEME') {
+      message =
+        lower.includes('selfie') || lower.includes('portrait')
+          ? 'Selfie or portrait detected — not an infrastructure photo. Please upload an infra photo or submit a clearer one.'
+          : 'Screenshot, meme, or flyer detected — not an infrastructure photo. Please upload an on-site photo of the issue.';
+    }
+  } else if (stage === 'stage3_ai') {
+    if (code === 'SPAM_OR_OFF_TOPIC') {
+      message =
+        lower.includes('flyer') || lower.includes('promo') || lower.includes('qr')
+          ? 'Promotional ad, flyer, or QR spam detected — not an infrastructure photo. Please upload an on-site photo of the issue.'
+          : 'Not an infrastructure photo. Please upload an infra photo or submit a clearer one.';
+    } else if (code === 'OFF_TOPIC_SELFIE_OR_MEME') {
+      message =
+        lower.includes('selfie') || lower.includes('portrait')
+          ? 'Selfie or portrait detected — not an infrastructure photo. Please upload an infra photo or submit a clearer one.'
+          : 'Meme or text screenshot detected — not an infrastructure photo. Please upload an on-site photo of the issue.';
+    } else if (code === 'BLANK_OR_DUMMY_IMAGE') {
+      message =
+        'Photo is blank, blurry, or unreadable. Please submit a clearer photo of the infrastructure issue.';
+    } else if (code === 'NSFW_OR_EXPLICIT') {
+      message =
+        'Explicit or unsafe content detected. Please upload a clear photo of the street or infrastructure issue.';
+    } else if (!message) {
+      message =
+        'Not an infrastructure photo. Please upload an infra photo or submit a clearer one.';
+    }
+  } else if (stage === 'stage2_security' && !message) {
+    message = 'Photo security scan or storage upload failed. Please try again.';
+  }
+
+  return {
+    stage,
+    stageLabel,
+    message: message || 'Validation failed. Please check your input and try again.',
+  };
+}
+
 export function validateUploadPreSubmit(params: {
   imageDataUrl: string;
   isMapPinInPh: boolean;
@@ -160,7 +256,15 @@ export function validateUploadPreSubmit(params: {
   isTurnstileMissingInProd: boolean;
   isClientTurnstileEnabled: boolean;
   turnstileToken: string | null;
-}): { ok: true } | { ok: false; field?: ModerationField; message: string } {
+}):
+  | { ok: true }
+  | {
+      ok: false;
+      field?: ModerationField;
+      message: string;
+      stage: ValidationGateStage;
+      stageLabel: string;
+    } {
   const {
     imageDataUrl,
     isMapPinInPh,
@@ -178,22 +282,28 @@ export function validateUploadPreSubmit(params: {
     return {
       ok: false,
       field: 'photo',
-      message: 'Please upload or take a photo of the issue.',
+      stage: 'pre_submit_location',
+      stageLabel: 'Pre-Submit · Photo Required',
+      message: 'No photo attached. Please upload or take a photo of the infrastructure issue.',
     };
   }
   if (!isMapPinInPh || !isWithinPhilippines(mapCoordinates.lat, mapCoordinates.lng)) {
     return {
       ok: false,
-      message: 'Pinned location must be within the Philippines.',
+      stage: 'pre_submit_location',
+      stageLabel: VALIDATION_STAGE_LABELS.pre_submit_location,
+      message: 'Pinned location is outside the Philippines. Move the map pin inside the Philippines.',
     };
   }
   if (requiresExplicitPhPin && !hasUserPinnedInPh) {
     return {
       ok: false,
+      stage: 'pre_submit_location',
+      stageLabel: VALIDATION_STAGE_LABELS.pre_submit_location,
       message:
         metadataStatus === 'outside_ph'
-          ? 'This photo’s metadata is outside the Philippines. Pin its Philippine location on the map below to confirm it is legitimate.'
-          : 'This photo has no location metadata. Tap or drag the map pin inside the Philippines to verify its location.',
+          ? 'Photo metadata is outside the Philippines. Tap or drag the map pin inside the Philippines to confirm.'
+          : 'Photo has no GPS metadata. Tap or drag the map pin inside the Philippines to verify its location.',
     };
   }
 
@@ -202,6 +312,8 @@ export function validateUploadPreSubmit(params: {
     return {
       ok: false,
       field: 'description',
+      stage: 'pre_submit_text',
+      stageLabel: VALIDATION_STAGE_LABELS.pre_submit_text,
       message: descMod.message,
     };
   }
@@ -209,6 +321,8 @@ export function validateUploadPreSubmit(params: {
   if (isTurnstileMissingInProd) {
     return {
       ok: false,
+      stage: 'pre_submit_turnstile',
+      stageLabel: VALIDATION_STAGE_LABELS.pre_submit_turnstile,
       message:
         'Human verification is not configured on this deployment. Submissions are temporarily disabled.',
     };
@@ -216,6 +330,8 @@ export function validateUploadPreSubmit(params: {
   if (isClientTurnstileEnabled && !turnstileToken) {
     return {
       ok: false,
+      stage: 'pre_submit_turnstile',
+      stageLabel: VALIDATION_STAGE_LABELS.pre_submit_turnstile,
       message: 'Please complete the human verification check before posting.',
     };
   }

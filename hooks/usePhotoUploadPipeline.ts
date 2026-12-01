@@ -6,9 +6,18 @@ import { IMAGE_UPLOAD_MAX_PX, IMAGE_UPLOAD_QUALITY } from '@/lib/constants';
 import { checkCanvasBlankOrDummy } from '@/lib/moderation/image/canvasBlankCheck';
 import { classifyImageWithLazyClip } from '@/lib/moderation/image/clipClassifier';
 
+import type { ModerationErrorCode } from '@/lib/moderation/types';
+
+export type PhotoPipelineStage = 'stage1_quality' | 'stage1_clip';
+
+export interface PhotoRejectionMeta {
+  stage: PhotoPipelineStage;
+  code?: ModerationErrorCode;
+}
+
 interface ProcessPhotoCallbacks {
   onBeforeProcess?: () => void;
-  onRejected: (message: string) => void;
+  onRejected: (message: string, meta?: PhotoRejectionMeta) => void;
   onCompressed: (
     compressed: CompressionResult,
     selectionId: number,
@@ -51,7 +60,10 @@ export function usePhotoUploadPipeline() {
       if (!isCurrent()) return;
 
       if (!blankCheck.ok) {
-        callbacks.onRejected(blankCheck.message);
+        callbacks.onRejected(blankCheck.message, {
+          stage: 'stage1_quality',
+          code: blankCheck.code,
+        });
         return;
       }
 
@@ -69,7 +81,10 @@ export function usePhotoUploadPipeline() {
       if (!clipResult.ok) {
         setClientClipChecked(false);
         setIsModeratingPhoto(false);
-        callbacks.onRejected(clipResult.message);
+        callbacks.onRejected(clipResult.message, {
+          stage: 'stage1_clip',
+          code: clipResult.code,
+        });
         return;
       }
 

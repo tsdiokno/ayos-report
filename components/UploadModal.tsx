@@ -140,12 +140,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             imageSizeKb={form.imageSizeKb}
             isCompressing={form.isCompressing}
             isModeratingPhoto={form.isModeratingPhoto}
+            isAnalyzingPhoto={form.isAnalyzingPhoto}
             isExtractingLocation={form.isExtractingLocation}
             requiresExplicitPhPin={form.requiresExplicitPhPin}
             hasUserPinnedInPh={form.hasUserPinnedInPh}
             isMapPinInPh={form.isMapPinInPh}
             detectedLocationMeta={form.detectedLocationMeta}
             photoError={form.fieldErrors.photo}
+            photoErrorStage={
+              form.fieldErrors.photo ? form.validationFailure?.stageLabel : undefined
+            }
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />
@@ -443,7 +447,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 if (form.fieldErrors.username) {
                   form.setFieldErrors((prev) => ({ ...prev, username: undefined }));
                 }
-                if (form.submitError) form.setSubmitError('');
+                if (form.submitError || form.validationFailure) form.clearValidationErrors();
               }}
               placeholder={ALIAS_PLACEHOLDER}
               focusBorderClass="focus:border-yellow-400"
@@ -457,11 +461,19 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             resetCounter={form.turnstileResetCounter}
             onTokenChange={(token) => {
               form.setTurnstileToken(token);
-              if (token && form.submitError) form.setSubmitError('');
+              if (token && (form.submitError || form.validationFailure)) {
+                form.clearValidationErrors();
+              }
             }}
           />
 
-          {form.submitError && <AlertBanner message={form.submitError} icon="triangle" />}
+          {form.submitError && (
+            <AlertBanner
+              message={form.validationFailure?.message || form.submitError}
+              stageLabel={form.validationFailure?.stageLabel}
+              icon="triangle"
+            />
+          )}
 
           <div className="pt-2">
             <Button

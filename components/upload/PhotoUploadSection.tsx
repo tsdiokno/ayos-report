@@ -21,12 +21,14 @@ interface PhotoUploadSectionProps {
   imageSizeKb?: number;
   isCompressing: boolean;
   isModeratingPhoto: boolean;
+  isAnalyzingPhoto?: boolean;
   isExtractingLocation: boolean;
   requiresExplicitPhPin: boolean;
   hasUserPinnedInPh: boolean;
   isMapPinInPh: boolean;
   detectedLocationMeta: PhotoLocationMetadata | null;
   photoError?: string;
+  photoErrorStage?: string;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
@@ -36,12 +38,14 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   imageSizeKb = 0,
   isCompressing,
   isModeratingPhoto,
+  isAnalyzingPhoto = false,
   isExtractingLocation,
   requiresExplicitPhPin,
   hasUserPinnedInPh,
   isMapPinInPh,
   detectedLocationMeta,
   photoError,
+  photoErrorStage,
   onFileChange,
   onPresetSelect,
 }) => {
@@ -52,13 +56,20 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           Photo <span className="text-stone-500 font-semibold">(1 max, WebP)</span>
         </label>
         <div className="flex items-center gap-2">
-          {imageSizeKb > 0 && !isModeratingPhoto && (
+          {imageSizeKb > 0 && !isModeratingPhoto && !isAnalyzingPhoto && (
             <span className="text-[11px] font-mono text-stone-500 tabular-nums">
               {imageSizeKb} KB WebP
             </span>
           )}
           {isModeratingPhoto && (
-            <span className="text-[11px] font-medium text-stone-500">Verifying photo...</span>
+            <span className="text-[11px] font-medium text-stone-500">
+              Stage 1–2 · Verifying photo...
+            </span>
+          )}
+          {!isModeratingPhoto && isAnalyzingPhoto && (
+            <span className="text-[11px] font-medium text-stone-500">
+              Stage 3 · AI verifying infrastructure...
+            </span>
           )}
         </div>
       </div>
@@ -157,7 +168,17 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
       </div>
 
       {photoError && (
-        <p className="text-[11px] font-semibold text-danger leading-snug">{photoError}</p>
+        <div
+          role="alert"
+          className="p-2.5 rounded-xl border border-danger-200 bg-danger-50 text-danger-800 space-y-0.5"
+        >
+          {photoErrorStage && (
+            <div className="text-[10px] font-black uppercase tracking-wider text-danger">
+              Stopped at: {photoErrorStage}
+            </div>
+          )}
+          <p className="text-[11px] font-semibold leading-snug">{photoError}</p>
+        </div>
       )}
 
       {/* Metadata verification flag for outside-PH or missing EXIF photos */}

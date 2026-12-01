@@ -36,10 +36,12 @@ import { resolveEffectiveAlias, validateSubmitterAlias } from '@/lib/aliasGate';
 import {
   buildNewReportPayload,
   computeImageFingerprint,
+  formatValidationGateError,
   getInitialLocationMeta,
   requestPhotoAnalysis,
   toPresetGeocodedAddress,
   validateUploadPreSubmit,
+  type ValidationGateStage,
 } from '@/lib/uploadFormHelpers';
 import {
   deleteUnsubmittedDraftPhoto,
@@ -125,6 +127,11 @@ export function useUploadReportForm({
   const [reporterName, setReporterName] = useState('');
   const [dismissedSimilar, setDismissedSimilar] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [validationFailure, setValidationFailure] = useState<{
+    stage: ValidationGateStage;
+    stageLabel: string;
+    message: string;
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -226,6 +233,29 @@ export function useUploadReportForm({
       });
     }
   }, []);
+
+  const clearValidationErrors = useCallback(() => {
+    setSubmitError('');
+    setValidationFailure(null);
+  }, []);
+
+  const reportValidationFailure = useCallback(
+    (params: {
+      stage: ValidationGateStage;
+      code?: ModerationErrorCode;
+      rawMessage?: string;
+      field?: ModerationField;
+    }) => {
+      const formatted = formatValidationGateError(params);
+      setValidationFailure(formatted);
+      setSubmitError(formatted.message);
+      if (params.field) {
+        setFieldErrors((prev) => ({ ...prev, [params.field!]: formatted.message }));
+      }
+      return formatted;
+    },
+    []
+  );
 
   // Ref snapshot of latest coords & location for async photo-analysis completion
   const locationContextRef = useRef({
@@ -393,6 +423,7 @@ export function useUploadReportForm({
     setIsSevere(false);
     setDismissedSimilar(false);
     setSubmitError('');
+    setValidationFailure(null);
     setFieldErrors({});
     setTerminalBlockMessage('');
     setTurnstileToken(null);
@@ -422,7 +453,7 @@ export function useUploadReportForm({
     const capped = val.slice(0, REPORT_DESCRIPTION_MAX_LENGTH);
     descriptionEditedRef.current = true;
     setDescription(capped);
-    if (submitError) setSubmitError('');
+    if (submitError || validationFailure) clearValidationErrors();
     if (fieldErrors.description) {
       setFieldErrors((prev) => ({ ...prev, description: undefined }));
     }
@@ -586,14 +617,16 @@ export function useUploadReportForm({
           if (result.terminal) {
             draftR2Ref.current = null;
             photoClearanceTokenRef.current = null;
+            setValidationFailure(null);
             setTerminalBlockMessage(result.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
           } else {
             cleanupDraftPhoto();
-            const rejectionMsg =
-              result.error ||
-              'This photo did not pass anti-spam verification. Please upload a clear street issue photo.';
-            setFieldErrors((prev) => ({ ...prev, photo: rejectionMsg }));
-            setSubmitError(rejectionMsg);
+            reportValidationFailure({
+              stage: 'stage3_ai',
+              code: result.code,
+              rawMessage: result.error,
+              field: 'photo',
+            });
           }
           return;
         }
@@ -664,7 +697,7 @@ export function useUploadReportForm({
         }
       }
     },
-    [applyDeterministicAgency, category, cleanupDraftPhoto]
+    [applyDeterministicAgency, category, cleanupDraftPhoto, reportValidationFailure]
   );
 
   const applyPhotoLocationMeta = (meta: PhotoLocationMetadata, activeCategory?: IssueCategory) => {
@@ -767,7 +800,7 @@ export function useUploadReportForm({
     setIsMapPinInPh(pinInPh);
     if (isUserAction) {
       setHasUserPinnedInPh(pinInPh);
-      if (pinInPh && submitError) setSubmitError('');
+      if (pinInPh && (submitError || validationFailure)) clearValidationErrors();
     }
     const nextRoadClass = loc.roadClass || 'unknown';
     setRoadClass(nextRoadClass);
@@ -855,7 +888,7 @@ export function useUploadReportForm({
     setRoadType(undefined);
     setDismissedSimilar(false);
     setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
-    setSubmitError('');
+    clearValidationErrors();
     setImageDataUrl(presetUrl);
     setPrimaryBlob(null);
     setModerationImageDataUrl('');
@@ -909,9 +942,9 @@ export function useUploadReportForm({
         setAiAnalysisSkipped(false);
         setDismissedSimilar(false);
         setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
-        setSubmitError('');
+        clearValidationErrors();
       },
-      onRejected: (message) => {
+      onRejected: (message, meta) => {
         cleanupDraftPhoto();
         setIsAnalyzingPhoto(false);
         setImageDataUrl('');
@@ -919,8 +952,12 @@ export function useUploadReportForm({
         setModerationImageDataUrl('');
         setImageSizeKb(0);
         setImageBytes(0);
-        setFieldErrors((prev) => ({ ...prev, photo: message }));
-        setSubmitError(message);
+        reportValidationFailure({
+          stage: meta?.stage || 'stage1_quality',
+          code: meta?.code,
+          rawMessage: message,
+          field: 'photo',
+        });
       },
       onCompressed: async (result, _selectionId, isCurrent) => {
         const stage2 = await uploadDraftPhotoAndProbe451({
@@ -950,10 +987,14 @@ export function useUploadReportForm({
           setImageSizeKb(0);
           setImageBytes(0);
           if (stage2.terminal) {
+            setValidationFailure(null);
             setTerminalBlockMessage(stage2.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
           } else {
-            setFieldErrors((prev) => ({ ...prev, photo: stage2.error }));
-            setSubmitError(stage2.error);
+            reportValidationFailure({
+              stage: 'stage2_security',
+              rawMessage: stage2.error,
+              field: 'photo',
+            });
           }
           return;
         }
@@ -983,12 +1024,24 @@ export function useUploadReportForm({
       },
       onError: (err) => {
         console.error('Image compression or metadata error:', err);
+        cleanupDraftPhoto();
+        setIsAnalyzingPhoto(false);
+        setImageDataUrl('');
+        setPrimaryBlob(null);
+        setModerationImageDataUrl('');
+        setImageSizeKb(0);
+        setImageBytes(0);
+        reportValidationFailure({
+          stage: 'stage1_quality',
+          rawMessage: 'Could not read or compress this image. Please try another photo.',
+          field: 'photo',
+        });
       },
     });
   };
 
   const executeReportSubmission = async (aliasOverride?: string) => {
-    setSubmitError('');
+    clearValidationErrors();
     setFieldErrors({});
 
     const chosenUsername = resolveEffectiveAlias({
@@ -1003,9 +1056,11 @@ export function useUploadReportForm({
       requireNonEmptyPrompt: false,
     });
     if (!aliasCheck.ok) {
-      const msg = aliasCheck.message || ALIAS_INVALID_MESSAGE;
-      setFieldErrors({ username: msg });
-      setSubmitError(msg);
+      reportValidationFailure({
+        stage: 'pre_submit_alias',
+        rawMessage: aliasCheck.message || ALIAS_INVALID_MESSAGE,
+        field: 'username',
+      });
       return;
     }
 
@@ -1013,10 +1068,12 @@ export function useUploadReportForm({
     try {
       const latestStatus = await systemStatus.refreshSystemStatus();
       if (!latestStatus.canSubmit) {
-        setSubmitError(
-          latestStatus.reason ||
-            'Submissions are currently paused while high traffic cools down. Public map browsing remains online.'
-        );
+        reportValidationFailure({
+          stage: 'pre_submit_capacity',
+          rawMessage:
+            latestStatus.reason ||
+            'Submissions are currently paused while high traffic cools down. Public map browsing remains online.',
+        });
         return;
       }
 
@@ -1035,7 +1092,11 @@ export function useUploadReportForm({
           ],
         });
         if (!uploadResult.ok) {
-          setSubmitError(uploadResult.error);
+          reportValidationFailure({
+            stage: 'stage2_security',
+            rawMessage: uploadResult.error,
+            field: 'photo',
+          });
           return;
         }
         finalPrimaryUrl = uploadResult.urls[0] || imageDataUrl;
@@ -1085,6 +1146,7 @@ export function useUploadReportForm({
           setModerationImageDataUrl('');
           setImageSizeKb(0);
           setImageBytes(0);
+          setValidationFailure(null);
           setTerminalBlockMessage(result.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
           return;
         }
@@ -1097,11 +1159,13 @@ export function useUploadReportForm({
           setImageBytes(0);
         }
         const msg = result.error || 'Could not post report. Please try again.';
-        if (result.field) {
-          setFieldErrors({ [result.field]: msg });
-          if (result.field === 'description') setIsEditingDescription(true);
-        }
-        setSubmitError(msg);
+        if (result.field === 'description') setIsEditingDescription(true);
+        reportValidationFailure({
+          stage: 'server_submit',
+          code: result.code,
+          rawMessage: msg,
+          field: result.field,
+        });
         setTurnstileResetCounter((c) => c + 1);
         return;
       }
@@ -1122,13 +1186,15 @@ export function useUploadReportForm({
     e.preventDefault();
     if (terminalBlockMessage) return;
     setFieldErrors({});
-    setSubmitError('');
+    clearValidationErrors();
 
     if (!systemStatus.canSubmit) {
-      setSubmitError(
-        systemStatus.reason ||
-          'Submissions are currently paused while traffic cools down. Public map browsing remains online.'
-      );
+      reportValidationFailure({
+        stage: 'pre_submit_capacity',
+        rawMessage:
+          systemStatus.reason ||
+          'Submissions are currently paused while traffic cools down. Public map browsing remains online.',
+      });
       return;
     }
 
@@ -1149,6 +1215,11 @@ export function useUploadReportForm({
         setFieldErrors({ [preCheck.field]: preCheck.message });
         if (preCheck.field === 'description') setIsEditingDescription(true);
       }
+      setValidationFailure({
+        stage: preCheck.stage,
+        stageLabel: preCheck.stageLabel,
+        message: preCheck.message,
+      });
       setSubmitError(preCheck.message);
       return;
     }
@@ -1164,8 +1235,11 @@ export function useUploadReportForm({
         setAliasPromptMode({ type: 'post_report' });
         return;
       }
-      setFieldErrors({ username: aliasValidation.message });
-      setSubmitError(aliasValidation.message);
+      reportValidationFailure({
+        stage: 'pre_submit_alias',
+        rawMessage: aliasValidation.message,
+        field: 'username',
+      });
       return;
     }
 
@@ -1248,6 +1322,8 @@ export function useUploadReportForm({
     setDismissedSimilar,
     submitError,
     setSubmitError,
+    validationFailure,
+    clearValidationErrors,
     fieldErrors,
     setFieldErrors,
     terminalBlockMessage,
