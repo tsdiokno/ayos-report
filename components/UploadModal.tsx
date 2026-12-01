@@ -150,7 +150,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             onPresetSelect={form.handlePresetSelect}
           />
 
-          {hasStagedPhoto && (
+          {Boolean(form.imageDataUrl) && (
           <LocationMapPicker
             initialCoordinates={form.mapCoordinates}
             initialAddress={form.presetLocationAddress}
