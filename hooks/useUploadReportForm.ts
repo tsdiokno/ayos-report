@@ -206,7 +206,7 @@ export function useUploadReportForm({
   const draftR2Ref = useRef<DraftR2UploadMeta | null>(null);
   const photoClearanceTokenRef = useRef<string | null>(null);
   // True only after the photo cleared the AI verification pipeline (photoClearanceToken issued).
-  const [isPhotoVerified, setIsPhotoVerified] = useState(false);
+  const [isPhotoVerified, setIsPhotoVerified] = useState(IS_DUMMY_MODE_ENABLED);
   const photoAnalysisCacheRef = useRef<
     Map<
       string,
@@ -394,7 +394,7 @@ export function useUploadReportForm({
       draftR2Ref.current = null;
       photoClearanceTokenRef.current = null;
     }
-    setIsPhotoVerified(false);
+    setIsPhotoVerified(IS_DUMMY_MODE_ENABLED);
     descriptionEditedRef.current = false;
     categoryEditedRef.current = false;
 
@@ -676,7 +676,9 @@ export function useUploadReportForm({
             }
           );
         } else {
-          setIsPhotoVerified(false);
+          // Stage 3 AI failed open (e.g., GEMINI_API_KEY missing/rate-limited);
+          // allow manual description entry and let server submit enforce final checks.
+          setIsPhotoVerified(true);
           setAiAnalysisSkipped(true);
           if (!descriptionEditedRef.current) {
             setIsEditingDescription(true);
@@ -685,7 +687,7 @@ export function useUploadReportForm({
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         if (seq === aiRequestSeqRef.current) {
-          setIsPhotoVerified(false);
+          setIsPhotoVerified(true);
           setAiAnalysisSkipped(true);
           if (!descriptionEditedRef.current) {
             setIsEditingDescription(true);
@@ -894,6 +896,7 @@ export function useUploadReportForm({
     setModerationImageDataUrl('');
     setImageSizeKb(sizeKb);
     setImageBytes(sizeKb * 1024);
+    setIsPhotoVerified(true);
 
     const presetTriage = PRESET_PHOTO_TRIAGE[presetUrl];
     const nextCat: IssueCategory = presetTriage?.category || 'roads_potholes';

@@ -27,6 +27,10 @@ import {
 } from '../image/canvasBlankCheck';
 import { evaluateClipScores } from '../image/clipClassifier';
 import { moderateServerImage } from '../image/serverImageModeration';
+import {
+  clearAnalyzePhotoCacheForTests,
+  runSingleCallVisionAnalysis,
+} from '../image/analyzePhotoVision';
 import { POST as createReportPost } from '@/app/api/reports/route';
 import { POST as fixReportPost } from '@/app/api/reports/[id]/fix/route';
 import { POST as verifyReportPost } from '@/app/api/reports/[id]/verify/route';
@@ -269,5 +273,28 @@ describe('API route synchronous 422 gatekeeper', () => {
     );
     expect(verifyRes.status).toBe(422);
     expect((await verifyRes.json()).code).toBe('IMPERSONATION');
+  });
+
+  it('rejects non-infrastructure photos in Stage 3 vision analysis even when Gemini omits category/description', async () => {
+    clearAnalyzePhotoCacheForTests();
+    process.env.GEMINI_API_KEY = 'gem-test';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        safetyAndSpamStatus: 'off_topic_indoor_or_personal',
+        spamConfidence: 0.94,
+        rejectionReason: 'Photo shows an indoor desk setup rather than a street issue.',
+      }),
+    });
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('off-topic-desk-webp').toString('base64'),
+    });
+    expect(outcome.status).toBe('rejected');
+    if (outcome.status === 'rejected') {
+      expect(outcome.rejection.field).toBe('photo');
+      expect(outcome.rejection.code).toBe('SPAM_OR_OFF_TOPIC');
+      expect(outcome.rejection.message).toContain('indoor desk setup');
+    }
   });
 });

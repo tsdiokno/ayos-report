@@ -169,23 +169,43 @@ export const AnalyzePhotoSafetySpamStatuses = [
 
 export type AnalyzePhotoSafetySpamStatus = (typeof AnalyzePhotoSafetySpamStatuses)[number];
 
-export const AnalyzePhotoResponseSchema = z.object({
-  category: z.enum(ISSUE_CATEGORIES),
-  description: z.string().trim().min(4).max(160),
-  safetyAndSpamStatus: z.enum(AnalyzePhotoSafetySpamStatuses).optional(),
-  spamConfidence: z.number().min(0).max(1).optional(),
-  rejectionReason: z.string().trim().max(180).optional(),
-  visualEnvironment: z
-    .enum([
-      'narrow_alley_eskinita',
-      'residential_side_street',
-      'major_highway_arterial',
-      'transit_station_facility',
-      'unknown',
-    ])
-    .optional(),
-  visualContextEvidence: z.string().trim().max(120).optional(),
-});
+export const AnalyzePhotoResponseSchema = z
+  .object({
+    category: z.enum(ISSUE_CATEGORIES).optional(),
+    description: z.string().trim().max(160).optional(),
+    safetyAndSpamStatus: z.enum(AnalyzePhotoSafetySpamStatuses).optional(),
+    spamConfidence: z.number().min(0).max(1).optional(),
+    rejectionReason: z.string().trim().max(180).optional(),
+    visualEnvironment: z
+      .enum([
+        'narrow_alley_eskinita',
+        'residential_side_street',
+        'major_highway_arterial',
+        'transit_station_facility',
+        'unknown',
+      ])
+      .optional(),
+    visualContextEvidence: z.string().trim().max(120).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const status = data.safetyAndSpamStatus || 'valid_civic_issue';
+    if (status === 'valid_civic_issue') {
+      if (!data.category) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['category'],
+          message: 'Category is required for valid civic issue.',
+        });
+      }
+      if (!data.description || data.description.length < 4) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['description'],
+          message: 'Description must be at least 4 characters.',
+        });
+      }
+    }
+  });
 
 export const ReverseGeocodeQuerySchema = z.object({
   lat: z.coerce.number().finite().min(-90).max(90),

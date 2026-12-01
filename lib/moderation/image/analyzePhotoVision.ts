@@ -203,6 +203,10 @@ If valid_civic_issue, also set:
       };
     }
 
+    if (!validated.data.category || !validated.data.description) {
+      return { status: 'skipped' };
+    }
+
     const cleanDescription = sanitizeText(validated.data.description, 140).replace(/\.+$/, '');
     if (!cleanDescription) return { status: 'skipped' };
 
