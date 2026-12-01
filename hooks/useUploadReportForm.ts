@@ -28,6 +28,7 @@ import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import {
   ALIAS_INVALID_MESSAGE,
+  AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
   DEFAULT_PH_COORDS,
   REPORT_DESCRIPTION_MAX_LENGTH,
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
@@ -542,6 +543,29 @@ export function useUploadReportForm({
     [detectedLocationMeta]
   );
 
+  // Photo check is unavailable (Gemini outage, missing key, network error). Block the form:
+  // drop the staged photo so no fields or Post button appear, and show the reason on the photo.
+  const failPhotoCheckUnavailable = useCallback(() => {
+    setIsPhotoVerified(false);
+    setAiAnalysisSkipped(false);
+    setImageDataUrl('');
+    setPrimaryBlob(null);
+    setModerationImageDataUrl('');
+    setImageSizeKb(0);
+    setImageBytes(0);
+    setAiSuggestedDescription('');
+    setAiSuggestedCategory(null);
+    setDescription('');
+    setVisualEnvironment('unknown');
+    setVisualContextEvidence('');
+    cleanupDraftPhoto();
+    reportValidationFailure({
+      stage: 'stage3_ai',
+      rawMessage: AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
+      field: 'photo',
+    });
+  }, [cleanupDraftPhoto, reportValidationFailure]);
+
   const analyzePhotoOnce = useCallback(
     async (frameDataUrl: string, draftMeta?: DraftR2UploadMeta | null) => {
       if (!frameDataUrl.startsWith('data:image/') && !draftMeta?.r2Key) {
@@ -677,22 +701,13 @@ export function useUploadReportForm({
             }
           );
         } else {
-          // Stage 3 AI failed open (e.g., GEMINI_API_KEY missing/rate-limited);
-          // allow manual description entry and let server submit enforce final checks.
-          setIsPhotoVerified(true);
-          setAiAnalysisSkipped(true);
-          if (!descriptionEditedRef.current) {
-            setIsEditingDescription(true);
-          }
+          // Photo check returned no usable result: block the form instead of failing open.
+          failPhotoCheckUnavailable();
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         if (seq === aiRequestSeqRef.current) {
-          setIsPhotoVerified(true);
-          setAiAnalysisSkipped(true);
-          if (!descriptionEditedRef.current) {
-            setIsEditingDescription(true);
-          }
+          failPhotoCheckUnavailable();
         }
       } finally {
         if (seq === aiRequestSeqRef.current) {
@@ -700,7 +715,13 @@ export function useUploadReportForm({
         }
       }
     },
-    [applyDeterministicAgency, category, cleanupDraftPhoto, reportValidationFailure]
+    [
+      applyDeterministicAgency,
+      category,
+      cleanupDraftPhoto,
+      failPhotoCheckUnavailable,
+      reportValidationFailure,
+    ]
   );
 
   const applyPhotoLocationMeta = (meta: PhotoLocationMetadata, activeCategory?: IssueCategory) => {

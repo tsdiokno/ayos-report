@@ -129,7 +129,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             <AlertBanner
               message={
                 form.systemStatus.reason ||
-                'Read-only mode active: new submissions are temporarily paused while traffic cools down. Public map browsing remains online.'
+                'New reports are paused for now because of high traffic. You can still browse the map.'
               }
               icon="triangle"
             />

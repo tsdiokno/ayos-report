@@ -72,6 +72,8 @@ export const ALIAS_NON_ANON_INVALID_MESSAGE =
   'Please enter a valid name or alias (at least 2 characters, not "Anonymous").';
 export const TERMINAL_BLOCK_FALLBACK_MESSAGE =
   'This submission cannot be accepted due to safety policy restrictions.';
+export const AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE =
+  "We couldn't check your photo right now. Please try again in a few minutes.";
 // Seconds the destructive delete-view confirmation stays disabled before it can be confirmed.
 export const DELETE_FILTER_PRESET_COOLDOWN_SECONDS = 5;
 

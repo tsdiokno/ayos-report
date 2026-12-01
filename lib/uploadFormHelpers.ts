@@ -165,7 +165,7 @@ const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage1_quality: 'Stage 1 · Photo Quality Check',
   stage1_clip: 'Stage 1 · On-Device Content Check',
   stage2_security: 'Stage 2 · Storage & Security Scan',
-  stage3_ai: 'Stage 3 · AI Infrastructure Check',
+  stage3_ai: 'Photo Check',
   pre_submit_location: 'Pre-Submit · Location Gate',
   pre_submit_text: 'Pre-Submit · Description Check',
   pre_submit_alias: 'Pre-Submit · Alias Check',

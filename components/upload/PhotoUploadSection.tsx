@@ -65,12 +65,12 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           )}
           {isModeratingPhoto && (
             <span className="text-[11px] font-medium text-stone-500">
-              Stage 1–2 · Verifying photo...
+              Checking photo...
             </span>
           )}
           {!isModeratingPhoto && isAnalyzingPhoto && (
             <span className="text-[11px] font-medium text-stone-500">
-              Stage 3 · AI verifying infrastructure...
+              Checking photo with AI...
             </span>
           )}
         </div>
