@@ -214,7 +214,7 @@ export function formatValidationGateError(params: {
           : 'Screenshot, meme, or flyer detected — not an infrastructure photo. Please upload an on-site photo of the issue.';
     }
   } else if (stage === 'stage3_ai') {
-    if (code === 'SPAM_OR_OFF_TOPIC') {
+    if (code === 'SPAM_OR_OFF_TOPIC' && !message) {
       message =
         lower.includes('flyer') || lower.includes('promo') || lower.includes('qr')
           ? 'Promotional ad, flyer, or QR spam detected — not an infrastructure photo. Please upload an on-site photo of the issue.'

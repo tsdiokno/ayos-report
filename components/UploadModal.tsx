@@ -154,7 +154,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             onPresetSelect={form.handlePresetSelect}
           />
 
-          {Boolean(form.imageDataUrl) && (
+          {hasStagedPhoto && Boolean(form.imageDataUrl) && (
           <LocationMapPicker
             initialCoordinates={form.mapCoordinates}
             initialAddress={form.presetLocationAddress}
@@ -403,6 +403,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           </div>
           )}
 
+          {hasStagedPhoto && (
           <div
             onClick={() => form.setIsSevere(!form.isSevere)}
             className="flex items-center justify-between p-3 bg-stone-100 rounded-xl cursor-pointer hover:bg-stone-200/45 transition-colors shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
@@ -436,8 +437,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               />
             </Button>
           </div>
+          )}
 
-          {(form.isUsernameLocked ||
+          {hasStagedPhoto && (form.isUsernameLocked ||
             Boolean(sanitizeUsername(form.reporterName)) ||
             Boolean(form.fieldErrors.username)) && (
             <DeviceNameField
@@ -456,6 +458,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             />
           )}
 
+          {hasStagedPhoto && (
           <TurnstileWidget
             action="create_report"
             resetCounter={form.turnstileResetCounter}
@@ -466,6 +469,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               }
             }}
           />
+          )}
 
           {form.submitError && (
             <AlertBanner

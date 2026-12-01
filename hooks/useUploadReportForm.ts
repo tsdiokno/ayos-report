@@ -226,6 +226,7 @@ export function useUploadReportForm({
     draftR2Ref.current = null;
     photoClearanceTokenRef.current = null;
     setIsPhotoVerified(false);
+    setTurnstileToken(null);
     if (activeDraft) {
       void deleteUnsubmittedDraftPhoto({
         r2Key: activeDraft.r2Key,
@@ -1188,6 +1189,7 @@ export function useUploadReportForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (terminalBlockMessage) return;
+    if (!isPhotoVerified) return;
     setFieldErrors({});
     clearValidationErrors();
 
