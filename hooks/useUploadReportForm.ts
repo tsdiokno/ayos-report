@@ -12,11 +12,14 @@ import {
 import { deduceAccountableAgency, reconcileJurisdictionWithPhoto } from '@/lib/agencies';
 import { findSimilarReports, SimilarityResult } from '@/lib/similarity';
 import {
+  buildDeviceFallbackLocationMeta,
   detectLocationFromPhoto,
+  getDeviceCurrentPosition,
+  getGeolocationPermissionState,
   PhotoLocationMetadata,
   GeocodedAddress,
 } from '@/lib/photoMetadata';
-import { PRESET_PHOTO_TRIAGE } from '@/lib/photoLocationData';
+import { PRESET_PHOTO_TRIAGE, type PhotoCaptureSource } from '@/lib/photoLocationData';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
 import { sanitizeUsername } from '@/lib/security';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
@@ -145,6 +148,10 @@ export function useUploadReportForm({
   const [detectedLocationMeta, setDetectedLocationMeta] =
     useState<PhotoLocationMetadata>(initialPresetMeta);
   const [isExtractingLocation, setIsExtractingLocation] = useState(false);
+  // Camera-fallback permission prompt: opened only for verified "Take Photo" shots without EXIF GPS.
+  const [isLocationPermissionOpen, setIsLocationPermissionOpen] = useState(false);
+  // Pipeline isCurrent() guard for the photo awaiting the permission decision.
+  const pendingDeviceFallbackIsCurrentRef = useRef<(() => boolean) | null>(null);
   const [hasUserPinnedInPh, setHasUserPinnedInPh] = useState(IS_DUMMY_MODE_ENABLED);
   const [isMapPinInPh, setIsMapPinInPh] = useState(true);
 
@@ -347,6 +354,8 @@ export function useUploadReportForm({
     );
 
     primaryPipeline.invalidatePendingPhoto();
+    setIsLocationPermissionOpen(false);
+    pendingDeviceFallbackIsCurrentRef.current = null;
     aiAbortControllerRef.current?.abort();
     aiRequestSeqRef.current += 1;
     if (!submittedReport || submittedAsExisting) {
@@ -658,46 +667,96 @@ export function useUploadReportForm({
     [applyDeterministicAgency, category, cleanupDraftPhoto]
   );
 
+  const applyPhotoLocationMeta = (meta: PhotoLocationMetadata, activeCategory?: IssueCategory) => {
+    setDetectedLocationMeta(meta);
+    const needsExplicitPin =
+      meta.metadataStatus === 'outside_ph' || meta.metadataStatus === 'missing_metadata';
+    setHasUserPinnedInPh(!needsExplicitPin);
+
+    const resolvedCoords = meta.coordinates || mapCoordinates;
+    if (meta.coordinates) {
+      setMapCoordinates(meta.coordinates);
+      setPhotoOriginalCoords(meta.coordinates);
+      setIsMapPinInPh(isWithinPhilippines(meta.coordinates.lat, meta.coordinates.lng));
+    }
+    setSelectedRegionId(meta.regionId);
+    setSelectedCityName(meta.city);
+    setSelectedProvince(meta.province);
+    setSelectedBarangay(meta.barangay);
+    setStreet(meta.street);
+    setLandmark(meta.landmark || '');
+    setDismissedSimilar(false);
+
+    applyDeterministicAgency(activeCategory || category, {
+      lat: resolvedCoords.lat,
+      lng: resolvedCoords.lng,
+      street: meta.street,
+      city: meta.city,
+      province: meta.province,
+      regionId: meta.regionId,
+    });
+  };
+
   const extractAndApplyPhotoLocation = async (
     file?: File,
     presetUrl?: string,
     activeCategory?: IssueCategory
-  ) => {
+  ): Promise<PhotoLocationMetadata | null> => {
     setIsExtractingLocation(true);
     try {
       const meta = await detectLocationFromPhoto(file, presetUrl);
-      setDetectedLocationMeta(meta);
-      const needsExplicitPin =
-        meta.metadataStatus === 'outside_ph' || meta.metadataStatus === 'missing_metadata';
-      setHasUserPinnedInPh(!needsExplicitPin);
-
-      const resolvedCoords = meta.coordinates || mapCoordinates;
-      if (meta.coordinates) {
-        setMapCoordinates(meta.coordinates);
-        setPhotoOriginalCoords(meta.coordinates);
-        setIsMapPinInPh(isWithinPhilippines(meta.coordinates.lat, meta.coordinates.lng));
-      }
-      setSelectedRegionId(meta.regionId);
-      setSelectedCityName(meta.city);
-      setSelectedProvince(meta.province);
-      setSelectedBarangay(meta.barangay);
-      setStreet(meta.street);
-      setLandmark(meta.landmark || '');
-      setDismissedSimilar(false);
-
-      applyDeterministicAgency(activeCategory || category, {
-        lat: resolvedCoords.lat,
-        lng: resolvedCoords.lng,
-        street: meta.street,
-        city: meta.city,
-        province: meta.province,
-        regionId: meta.regionId,
-      });
+      applyPhotoLocationMeta(meta, activeCategory);
+      return meta;
     } catch (err) {
       console.warn('Location extraction error:', err);
+      return null;
     } finally {
       setIsExtractingLocation(false);
     }
+  };
+
+  /** Reads the device GPS fix and applies it as the photo location, if it is inside the Philippines. */
+  const applyDeviceLocationFallback = async (isCurrent: () => boolean) => {
+    setIsExtractingLocation(true);
+    try {
+      const coords = await getDeviceCurrentPosition();
+      if (!isCurrent() || !coords) return;
+      const meta = buildDeviceFallbackLocationMeta(coords);
+      if (!meta) return;
+      applyPhotoLocationMeta(meta);
+    } finally {
+      setIsExtractingLocation(false);
+    }
+  };
+
+  /**
+   * Camera fallback after verification: uses the device location when permission is already
+   * granted, otherwise asks the user first (the permission modal). Denied/unsupported keeps the manual pin.
+   */
+  const requestDeviceLocationFallback = async (isCurrent: () => boolean) => {
+    const permission = await getGeolocationPermissionState();
+    if (!isCurrent()) return;
+    if (permission === 'granted') {
+      await applyDeviceLocationFallback(isCurrent);
+      return;
+    }
+    if (permission === 'prompt' || permission === 'unknown') {
+      pendingDeviceFallbackIsCurrentRef.current = isCurrent;
+      setIsLocationPermissionOpen(true);
+    }
+  };
+
+  const handleLocationPermissionAllow = async () => {
+    setIsLocationPermissionOpen(false);
+    const isCurrent = pendingDeviceFallbackIsCurrentRef.current;
+    pendingDeviceFallbackIsCurrentRef.current = null;
+    if (!isCurrent) return;
+    await applyDeviceLocationFallback(isCurrent);
+  };
+
+  const handleLocationPermissionDismiss = () => {
+    setIsLocationPermissionOpen(false);
+    pendingDeviceFallbackIsCurrentRef.current = null;
   };
 
   const handleMapLocationChange = (
@@ -818,13 +877,18 @@ export function useUploadReportForm({
     await extractAndApplyPhotoLocation(undefined, presetUrl, nextCat);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    captureSource: PhotoCaptureSource = 'upload'
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
     await primaryPipeline.processSelectedPhoto(file, {
       onBeforeProcess: () => {
+        setIsLocationPermissionOpen(false);
+        pendingDeviceFallbackIsCurrentRef.current = null;
         aiAbortControllerRef.current?.abort();
         aiRequestSeqRef.current += 1;
         cleanupDraftPhoto();
@@ -905,10 +969,17 @@ export function useUploadReportForm({
         setImageBytes(result.compressedSizeBytes);
 
         const analysisFrame = result.moderationDataUrl || result.dataUrl;
-        void Promise.all([
-          extractAndApplyPhotoLocation(file, undefined),
-          isCurrent() ? analyzePhotoOnce(analysisFrame, activeDraft) : Promise.resolve(),
-        ]);
+        void (async () => {
+          const [meta] = await Promise.all([
+            extractAndApplyPhotoLocation(file, undefined),
+            isCurrent() ? analyzePhotoOnce(analysisFrame, activeDraft) : Promise.resolve(),
+          ]);
+          // Fallback gate: live camera shot, no EXIF GPS, and the photo passed verification.
+          if (captureSource !== 'camera' || !isCurrent()) return;
+          if (meta?.metadataStatus !== 'missing_metadata') return;
+          if (!photoClearanceTokenRef.current) return;
+          await requestDeviceLocationFallback(isCurrent);
+        })();
       },
       onError: (err) => {
         console.error('Image compression or metadata error:', err);
@@ -1230,5 +1301,8 @@ export function useUploadReportForm({
     handleSubmit,
     handleAliasPromptConfirm,
     handleUpvoteExisting,
+    isLocationPermissionOpen,
+    handleLocationPermissionAllow,
+    handleLocationPermissionDismiss,
   };
 }

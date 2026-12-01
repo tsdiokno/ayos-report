@@ -13,6 +13,7 @@ import { TurnstileWidget, isTurnstileMissingInProd } from './TurnstileWidget';
 import { PhotoUploadSection } from './upload/PhotoUploadSection';
 import { DuplicateMatchBanner } from './upload/DuplicateMatchBanner';
 import { UploadSuccessView } from './upload/UploadSuccessView';
+import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
 import { ALIAS_PLACEHOLDER, REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
@@ -491,6 +492,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           </div>
         </form>
       )}
+
+      <LocationPermissionModal
+        isOpen={form.isLocationPermissionOpen}
+        onAllow={form.handleLocationPermissionAllow}
+        onDismiss={form.handleLocationPermissionDismiss}
+      />
     </ModalShell>
   );
 };

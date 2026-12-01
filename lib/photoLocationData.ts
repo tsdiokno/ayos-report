@@ -2,6 +2,9 @@ import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 
 export type PhotoMetadataStatus = 'valid_ph' | 'outside_ph' | 'missing_metadata';
 
+/** Where the photo came from: a live capture ("Take Photo") or a gallery/file pick. */
+export type PhotoCaptureSource = 'camera' | 'upload';
+
 export interface PhotoLocationMetadata {
   success: boolean;
   source:

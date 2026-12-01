@@ -143,6 +143,77 @@ export async function extractExifGps(file: File): Promise<{ lat: number; lng: nu
   });
 }
 
+/** Nearest Philippine city anchor to a coordinate pair (local lookup, no network). */
+export function findClosestCityAnchor(lat: number, lng: number) {
+  let closest = CITY_COORDINATE_ANCHORS[0];
+  let minDistance = Infinity;
+
+  for (const anchor of CITY_COORDINATE_ANCHORS) {
+    const d = getDistanceKm(lat, lng, anchor.lat, anchor.lng);
+    if (d < minDistance) {
+      minDistance = d;
+      closest = anchor;
+    }
+  }
+  return closest;
+}
+
+/**
+ * Builds location metadata from the device's live GPS fix (on-the-spot camera fallback).
+ * Returns null outside the Philippines so the user must still pin manually.
+ */
+export function buildDeviceFallbackLocationMeta(coords: {
+  lat: number;
+  lng: number;
+}): PhotoLocationMetadata | null {
+  if (!isWithinPhilippines(coords.lat, coords.lng)) return null;
+  const closest = findClosestCityAnchor(coords.lat, coords.lng);
+  return {
+    success: true,
+    source: 'device_fallback',
+    metadataStatus: 'valid_ph',
+    street: closest.defaultStreet,
+    barangay: closest.defaultBarangay,
+    city: closest.city,
+    regionId: closest.regionId,
+    province: closest.province,
+    coordinates: { lat: coords.lat, lng: coords.lng },
+    detailsText: `Captured from device location: ${closest.city} (${formatCoordPair(
+      coords.lat,
+      coords.lng
+    )})`,
+  };
+}
+
+/** Current permission state for the Geolocation API; 'unknown' when the Permissions API is missing. */
+export async function getGeolocationPermissionState(): Promise<
+  PermissionState | 'unsupported' | 'unknown'
+> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return 'unsupported';
+  try {
+    if (!navigator.permissions?.query) return 'unknown';
+    const status = await navigator.permissions.query({ name: 'geolocation' });
+    return status.state;
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** One-shot device GPS fix. Resolves null on denial, timeout, or missing support. */
+export function getDeviceCurrentPosition(): Promise<{ lat: number; lng: number } | null> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) =>
+        resolve({ lat: position.coords.latitude, lng: position.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }
+    );
+  });
+}
+
 /**
  * Resolves location metadata from an uploaded file or preset URL.
  * Automatically tries EXIF GPS, then preset metadata, then sensible Philippine default.
@@ -180,16 +251,7 @@ export async function detectLocationFromPhoto(
           };
         }
 
-        let closest = CITY_COORDINATE_ANCHORS[0];
-        let minDistance = Infinity;
-
-        for (const anchor of CITY_COORDINATE_ANCHORS) {
-          const d = getDistanceKm(gps.lat, gps.lng, anchor.lat, anchor.lng);
-          if (d < minDistance) {
-            minDistance = d;
-            closest = anchor;
-          }
-        }
+        const closest = findClosestCityAnchor(gps.lat, gps.lng);
 
         return {
           success: true,
@@ -278,16 +340,7 @@ export async function reverseGeocodeLocalPH(
     };
   }
 
-  let closest = CITY_COORDINATE_ANCHORS[0];
-  let minDistance = Infinity;
-
-  for (const anchor of CITY_COORDINATE_ANCHORS) {
-    const d = getDistanceKm(lat, lng, anchor.lat, anchor.lng);
-    if (d < minDistance) {
-      minDistance = d;
-      closest = anchor;
-    }
-  }
+  const closest = findClosestCityAnchor(lat, lng);
 
   const cityMatch = getCityByName(closest.city);
   return {

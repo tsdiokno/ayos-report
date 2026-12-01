@@ -5,6 +5,7 @@ import { AlertTriangle, Camera, Image as ImageIcon, RefreshCw } from 'lucide-rea
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
 import { formatCoordPair } from '@/lib/phBounds';
 import { PhotoLocationMetadata } from '@/lib/photoMetadata';
+import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
@@ -26,7 +27,7 @@ interface PhotoUploadSectionProps {
   isMapPinInPh: boolean;
   detectedLocationMeta: PhotoLocationMetadata | null;
   photoError?: string;
-  onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
 
@@ -106,7 +107,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
               type="file"
               accept="image/*"
               capture="environment"
-              onChange={onFileChange}
+              onChange={(e) => onFileChange(e, 'camera')}
               className="hidden"
             />
           </label>
@@ -123,7 +124,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
             <input
               type="file"
               accept="image/*"
-              onChange={onFileChange}
+              onChange={(e) => onFileChange(e, 'upload')}
               className="hidden"
             />
           </label>
