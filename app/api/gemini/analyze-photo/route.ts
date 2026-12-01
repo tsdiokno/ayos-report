@@ -22,6 +22,7 @@ import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
 import { checkRateLimit, getClientIp, hashClientIp, readJsonBodyWithLimit } from '@/lib/serverSecurity';
 import { getEffectiveRateLimitMax, recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { getCachedThrottleStage, getSystemStatus } from '@/lib/systemConfig';
+import { describeUpstreamError } from '@/lib/upstreamRetry';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,7 +56,12 @@ export async function POST(req: NextRequest) {
     if (!limit.allowed) {
       recordAbuseRejectionSignal();
       return NextResponse.json(
-        { ok: false, skipped: true, error: 'Photo analysis rate limit reached.' },
+        {
+          ok: false,
+          skipped: true,
+          error: 'Photo analysis rate limit reached.',
+          diagnostic: 'analyze-photo HTTP 429 (rate limited)',
+        },
         { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } }
       );
     }
@@ -175,7 +181,11 @@ export async function POST(req: NextRequest) {
     try {
       const status = await getSystemStatus();
       if (!status.canSubmit || status.throttleStage === 'elevated') {
-        return NextResponse.json({ ok: false, skipped: true });
+        return NextResponse.json({
+          ok: false,
+          skipped: true,
+          diagnostic: 'analyze-photo skipped: system throttled',
+        });
       }
     } catch {
       // Fail open if status check errors
@@ -187,7 +197,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (vision.status === 'skipped') {
-      return NextResponse.json({ ok: false, skipped: true });
+      return NextResponse.json({ ok: false, skipped: true, diagnostic: vision.diagnostic });
     }
 
     if (vision.status === 'rejected') {
@@ -215,6 +225,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.warn('Photo analysis failed open:', err);
-    return NextResponse.json({ ok: false, skipped: true });
+    return NextResponse.json({
+      ok: false,
+      skipped: true,
+      diagnostic: `analyze-photo route error: ${describeUpstreamError(err)}`,
+    });
   }
 }

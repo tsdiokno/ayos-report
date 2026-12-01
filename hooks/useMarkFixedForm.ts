@@ -21,6 +21,7 @@ import {
   uploadCompressedPhotosToStorage,
   uploadDraftPhotoAndProbe451,
 } from '@/lib/r2ClientUpload';
+import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -45,6 +46,7 @@ export interface VoteFixedResult {
   isLikelyFixed: boolean;
   newScore: number;
   error?: string;
+  technicalDetail?: string;
   field?: ModerationField;
   code?: ModerationErrorCode;
   terminal?: boolean;
@@ -72,6 +74,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
+  const [errorTechnicalDetail, setErrorTechnicalDetail] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
   const [isAliasPromptOpen, setIsAliasPromptOpen] = useState(false);
@@ -126,6 +129,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setTurnstileToken(null);
     setTurnstileResetCounter((c) => c + 1);
     setErrorMessage('');
+    setErrorTechnicalDetail('');
     setFieldErrors({});
     setTerminalBlockMessage('');
     setIsAliasPromptOpen(false);
@@ -157,6 +161,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       onBeforeProcess: () => {
         cleanupDraftPhoto();
         setErrorMessage('');
+        setErrorTechnicalDetail('');
         setFieldErrors((prev) => ({ ...prev, photo: undefined }));
         setIsInferringGeo(true);
       },
@@ -205,6 +210,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
             } else {
               setFieldErrors((prev) => ({ ...prev, photo: stage2.error }));
               setErrorMessage(stage2.error);
+              setErrorTechnicalDetail(stage2.technicalDetail || '');
             }
             return;
           }
@@ -234,6 +240,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       onError: (err) => {
         console.error('Image processing failed:', err);
         setErrorMessage('Could not process the photo. Please try again.');
+        setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
         setIsInferringGeo(false);
       },
     });
@@ -317,6 +324,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         });
         if (!uploaded.ok) {
           setErrorMessage(uploaded.error);
+          setErrorTechnicalDetail(uploaded.technicalDetail || '');
           return;
         }
         finalPhotoUrl = uploaded.urls[0] || photoDataUrl;
@@ -360,6 +368,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         const msg = res.error || 'Could not submit fix confirmation. Please try again.';
         if (res.field) setFieldErrors({ [res.field]: msg });
         setErrorMessage(msg);
+        setErrorTechnicalDetail(res.technicalDetail || '');
         setTurnstileResetCounter((c) => c + 1);
         return;
       }
@@ -456,6 +465,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     turnstileResetCounter,
     errorMessage,
     setErrorMessage,
+    errorTechnicalDetail,
     fieldErrors,
     setFieldErrors,
     terminalBlockMessage,

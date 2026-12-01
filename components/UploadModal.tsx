@@ -151,6 +151,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             photoErrorStage={
               form.fieldErrors.photo ? form.validationFailure?.stageLabel : undefined
             }
+            photoErrorDetail={
+              form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
+            }
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />
@@ -476,6 +479,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             <AlertBanner
               message={form.validationFailure?.message || form.submitError}
               stageLabel={form.validationFailure?.stageLabel}
+              technicalDetail={form.validationFailure?.technicalDetail}
               icon="triangle"
             />
           )}

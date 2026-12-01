@@ -11,7 +11,7 @@ import { TurnstileWidget, isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { ModalShell } from './ModalShell';
-import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
+import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
 import { ALIAS_PLACEHOLDER } from '@/lib/constants';
 import {
   useMarkFixedForm,
@@ -178,6 +178,9 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                   {form.fieldErrors.photo}
                 </p>
               )}
+              {form.fieldErrors.photo && form.errorTechnicalDetail && (
+                <TechnicalDetailLine detail={form.errorTechnicalDetail} />
+              )}
 
               <input
                 ref={cameraInputRef}
@@ -301,7 +304,12 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               }}
             />
 
-            {form.errorMessage && <AlertBanner message={form.errorMessage} />}
+            {form.errorMessage && (
+              <AlertBanner
+                message={form.errorMessage}
+                technicalDetail={form.errorTechnicalDetail || undefined}
+              />
+            )}
 
             <div className="pt-1 flex items-center gap-2.5">
               <Button

@@ -7,6 +7,7 @@ import { formatCoordPair } from '@/lib/phBounds';
 import { PhotoLocationMetadata } from '@/lib/photoMetadata';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
+import { TechnicalDetailLine } from '../ModalPrimitives';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
   ? [
@@ -30,6 +31,7 @@ interface PhotoUploadSectionProps {
   detectedLocationMeta: PhotoLocationMetadata | null;
   photoError?: string;
   photoErrorStage?: string;
+  photoErrorDetail?: string;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
@@ -48,6 +50,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   detectedLocationMeta,
   photoError,
   photoErrorStage,
+  photoErrorDetail,
   onFileChange,
   onPresetSelect,
 }) => {
@@ -180,6 +183,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
             </div>
           )}
           <p className="text-[11px] font-semibold leading-snug">{photoError}</p>
+          {photoErrorDetail && <TechnicalDetailLine detail={photoErrorDetail} />}
         </div>
       )}
 

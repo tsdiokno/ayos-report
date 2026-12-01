@@ -50,6 +50,7 @@ import {
   uploadCompressedPhotosToStorage,
   uploadDraftPhotoAndProbe451,
 } from '@/lib/r2ClientUpload';
+import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -132,6 +133,7 @@ export function useUploadReportForm({
     stage: ValidationGateStage;
     stageLabel: string;
     message: string;
+    technicalDetail?: string;
   } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
@@ -247,6 +249,7 @@ export function useUploadReportForm({
       code?: ModerationErrorCode;
       rawMessage?: string;
       field?: ModerationField;
+      technicalDetail?: string;
     }) => {
       const formatted = formatValidationGateError(params);
       setValidationFailure(formatted);
@@ -545,7 +548,7 @@ export function useUploadReportForm({
 
   // Photo check is unavailable (Gemini outage, missing key, network error). Block the form:
   // drop the staged photo so no fields or Post button appear, and show the reason on the photo.
-  const failPhotoCheckUnavailable = useCallback(() => {
+  const failPhotoCheckUnavailable = useCallback((technicalDetail?: string) => {
     setIsPhotoVerified(false);
     setAiAnalysisSkipped(false);
     setImageDataUrl('');
@@ -563,6 +566,7 @@ export function useUploadReportForm({
       stage: 'stage3_ai',
       rawMessage: AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
       field: 'photo',
+      technicalDetail: technicalDetail || 'analyze-photo returned no usable result',
     });
   }, [cleanupDraftPhoto, reportValidationFailure]);
 
@@ -702,12 +706,12 @@ export function useUploadReportForm({
           );
         } else {
           // Photo check returned no usable result: block the form instead of failing open.
-          failPhotoCheckUnavailable();
+          failPhotoCheckUnavailable(result.diagnostic);
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         if (seq === aiRequestSeqRef.current) {
-          failPhotoCheckUnavailable();
+          failPhotoCheckUnavailable(describeUpstreamError(err));
         }
       } finally {
         if (seq === aiRequestSeqRef.current) {
@@ -1019,6 +1023,7 @@ export function useUploadReportForm({
               stage: 'stage2_security',
               rawMessage: stage2.error,
               field: 'photo',
+              technicalDetail: stage2.technicalDetail,
             });
           }
           return;
@@ -1060,6 +1065,7 @@ export function useUploadReportForm({
           stage: 'stage1_quality',
           rawMessage: 'Could not read or compress this image. Please try another photo.',
           field: 'photo',
+          technicalDetail: `client pipeline error: ${describeUpstreamError(err)}`,
         });
       },
     });
@@ -1121,6 +1127,7 @@ export function useUploadReportForm({
             stage: 'stage2_security',
             rawMessage: uploadResult.error,
             field: 'photo',
+            technicalDetail: uploadResult.technicalDetail,
           });
           return;
         }

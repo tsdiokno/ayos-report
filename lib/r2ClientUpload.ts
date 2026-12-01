@@ -1,6 +1,7 @@
 import type { CompressionResult } from './imageCompressor';
 import { getSignedDeviceHeaders } from './deviceAuth';
 import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from './constants';
+import { describeUpstreamError, withUpstreamRetry } from './upstreamRetry';
 import { markSystemQuotaReached } from '@/hooks/useSystemStatus';
 import { removeProofFromLocalCache, removeReportFromLocalCache } from './storage/localCache';
 
@@ -29,6 +30,7 @@ export type DirectUploadResult =
   | {
       ok: false;
       error: string;
+      technicalDetail?: string;
       readOnly?: boolean;
     };
 
@@ -47,21 +49,34 @@ export type Stage2ProbeResult =
   | {
       ok: false;
       error: string;
+      technicalDetail?: string;
       terminal?: boolean;
       readOnly?: boolean;
     };
 
+/** PUT to a presigned R2 URL. Retries transient failures (5xx, 429, network) before giving up. */
 async function putBlobToPresignedUrl(
   uploadUrl: string,
   blob: Blob,
   contentType: string
-): Promise<boolean> {
-  const putRes = await fetch(uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType || 'image/webp' },
-    body: blob,
-  });
-  return putRes.ok;
+): Promise<{ ok: true } | { ok: false; diagnostic: string }> {
+  try {
+    await withUpstreamRetry('R2 upload', async () => {
+      const putRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': contentType || 'image/webp' },
+        body: blob,
+      });
+      if (!putRes.ok) {
+        throw Object.assign(new Error(`R2 PUT rejected with HTTP ${putRes.status}`), {
+          status: putRes.status,
+        });
+      }
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, diagnostic: describeUpstreamError(err) };
+  }
 }
 
 /**
@@ -143,10 +158,11 @@ export async function uploadDraftPhotoAndProbe451(params: {
       params.blob,
       target.contentType
     );
-    if (!uploaded) {
+    if (!uploaded.ok) {
       return {
         ok: false,
         error: 'Photo upload to storage failed. Please try again.',
+        technicalDetail: uploaded.diagnostic,
       };
     }
 
@@ -320,11 +336,12 @@ export async function uploadCompressedPhotosToStorage(params: {
         continue;
       }
 
-      const ok = await putBlobToPresignedUrl(target.uploadUrl, photo.blob, target.contentType);
-      if (!ok) {
+      const uploaded = await putBlobToPresignedUrl(target.uploadUrl, photo.blob, target.contentType);
+      if (!uploaded.ok) {
         return {
           ok: false,
           error: 'Photo upload to storage failed. Please try again.',
+          technicalDetail: uploaded.diagnostic,
         };
       }
 

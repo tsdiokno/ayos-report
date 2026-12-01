@@ -6,6 +6,7 @@ import { verifyPhotoClearanceToken } from '@/lib/csam/tokens';
 import { getR2Object } from '@/lib/r2Storage';
 import { validateSafeUploadedImage } from '@/lib/security';
 import { GEMINI_MODEL } from '@/lib/constants';
+import { withUpstreamRetry } from '@/lib/upstreamRetry';
 import { GatekeeperResult } from '../types';
 
 const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
@@ -119,7 +120,7 @@ Classify the image into ONE category with confidence (0 to 1):
 - "nsfw_explicit": nudity, sexually explicit imagery, pornography, or graphic gore.
 - "blank_or_unusable": solid black, blank, covered lens, or unreadable dummy image.`;
 
-    const apiPromise = ai.models.generateContent({
+    const apiPromise = withUpstreamRetry('Gemini', () => ai.models.generateContent({
       model: GEMINI_MODEL,
       contents: {
         parts: [
@@ -151,7 +152,7 @@ Classify the image into ONE category with confidence (0 to 1):
           required: ['category', 'confidence'],
         },
       },
-    });
+    }), { attempts: 2 });
 
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutId = setTimeout(() => resolve(null), GEMINI_RACE_TIMEOUT_MS);

@@ -55,6 +55,8 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
 interface AlertBannerProps {
   message: string;
   stageLabel?: string;
+  /** Fine-print diagnostic for bug reports (e.g. "Gemini HTTP 503 after 3 attempts"). */
+  technicalDetail?: string;
   icon?: 'circle' | 'triangle';
   compact?: boolean;
 }
@@ -62,6 +64,7 @@ interface AlertBannerProps {
 export const AlertBanner: React.FC<AlertBannerProps> = ({
   message,
   stageLabel,
+  technicalDetail,
   icon = 'circle',
   compact = false,
 }) => {
@@ -81,10 +84,23 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
           </div>
         )}
         <p className="font-bold leading-snug">{message}</p>
+        {technicalDetail && <TechnicalDetailLine detail={technicalDetail} />}
       </div>
     </div>
   );
 };
+
+/** Fine-print technical detail for bug reports. Rendered under user-facing error copy. */
+export const TechnicalDetailLine: React.FC<{ detail: string; className?: string }> = ({
+  detail,
+  className = '',
+}) => (
+  <p
+    className={`text-[10px] font-mono font-normal leading-snug opacity-75 break-words ${className}`.trim()}
+  >
+    Technical detail: {detail}
+  </p>
+);
 
 interface TerminalBlockCardProps {
   message: string;

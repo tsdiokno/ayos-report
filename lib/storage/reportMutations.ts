@@ -27,6 +27,8 @@ interface ModerationRejectionDetails {
   code?: ModerationErrorCode;
   terminal?: boolean;
   readOnly?: boolean;
+  /** Bug-report fine print: HTTP status plus the server-side diagnostic, when provided. */
+  technicalDetail?: string;
 }
 
 async function rollbackAndParseRejection(
@@ -45,17 +47,20 @@ async function rollbackAndParseRejection(
     code?: ModerationErrorCode;
     terminal?: boolean;
     readOnly?: boolean;
+    diagnostic?: string;
   };
   const msg = data.reason || data.message || data.error || fallbackMessage;
   if (res.status === 429 && data.readOnly) {
     markSystemQuotaReached(msg);
   }
+  const httpLabel = `HTTP ${res.status}`;
   return {
     error: msg,
     field: data.field,
     code: data.code,
     terminal: data.terminal,
     readOnly: data.readOnly,
+    technicalDetail: data.diagnostic ? `${httpLabel} · ${data.diagnostic}` : httpLabel,
   };
 }
 

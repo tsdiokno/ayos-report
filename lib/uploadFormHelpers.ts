@@ -17,6 +17,7 @@ import { PhotoLocationMetadata, PRESET_PHOTO_METADATA, type GeocodedAddress } fr
 import { isWithinPhilippines } from './phBounds';
 import { moderateText } from './moderation/text';
 import type { ModerationField } from './moderation/types';
+import { describeUpstreamError } from './upstreamRetry';
 
 export const NEUTRAL_INITIAL_META: PhotoLocationMetadata = {
   success: false,
@@ -179,8 +180,14 @@ export function formatValidationGateError(params: {
   code?: import('./moderation/types').ModerationErrorCode;
   rawMessage?: string;
   field?: ModerationField;
-}): { stage: ValidationGateStage; stageLabel: string; message: string } {
-  const { stage, code, rawMessage = '', field } = params;
+  technicalDetail?: string;
+}): {
+  stage: ValidationGateStage;
+  stageLabel: string;
+  message: string;
+  technicalDetail?: string;
+} {
+  const { stage, code, rawMessage = '', field, technicalDetail } = params;
   const lower = rawMessage.toLowerCase();
 
   let stageLabel = VALIDATION_STAGE_LABELS[stage];
@@ -242,6 +249,7 @@ export function formatValidationGateError(params: {
     stage,
     stageLabel,
     message: message || 'Validation failed. Please check your input and try again.',
+    technicalDetail: technicalDetail || undefined,
   };
 }
 
@@ -366,6 +374,8 @@ export interface PhotoAnalysisResult {
   terminal?: boolean;
   code?: import('./moderation/types').ModerationErrorCode;
   error?: string;
+  /** Technical, bug-report-friendly reason when the AI check could not complete. */
+  diagnostic?: string;
 }
 
 export async function requestPhotoAnalysis(
@@ -400,6 +410,7 @@ export async function requestPhotoAnalysis(
       code?: import('./moderation/types').ModerationErrorCode;
       message?: string;
       error?: string;
+      diagnostic?: string;
     };
 
     if (res.status === 451) {
@@ -429,7 +440,11 @@ export async function requestPhotoAnalysis(
     }
 
     if (!res.ok) {
-      return { ok: false, skipped: true };
+      return {
+        ok: false,
+        skipped: true,
+        diagnostic: `analyze-photo HTTP ${res.status}`,
+      };
     }
 
     if (data.ok && data.category && data.description) {
@@ -442,11 +457,19 @@ export async function requestPhotoAnalysis(
         photoClearanceToken: data.photoClearanceToken,
       };
     }
-    return { ok: false, skipped: true };
+    return {
+      ok: false,
+      skipped: true,
+      diagnostic: data.diagnostic || 'analyze-photo returned no usable result',
+    };
   } catch (err) {
     if ((err as { name?: string })?.name === 'AbortError') {
       throw err;
     }
-    return { ok: false, skipped: true };
+    return {
+      ok: false,
+      skipped: true,
+      diagnostic: `analyze-photo network error: ${describeUpstreamError(err)}`,
+    };
   }
 }

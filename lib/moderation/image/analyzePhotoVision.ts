@@ -13,6 +13,7 @@ import type { GatekeeperResult } from '@/lib/moderation/types';
 import { sanitizeText } from '@/lib/security';
 import { ISSUE_CATEGORIES, IssueCategory, VisualRoadEnvironment } from '@/lib/types';
 import { GEMINI_MODEL } from '@/lib/constants';
+import { describeUpstreamError, withUpstreamRetry } from '@/lib/upstreamRetry';
 
 const GEMINI_HTTP_TIMEOUT_MS = 18_000;
 const GEMINI_RACE_TIMEOUT_MS = 12_000;
@@ -30,7 +31,7 @@ export type VisionAnalysisOutcome =
       status: 'rejected';
       rejection: Extract<GatekeeperResult, { ok: false }>;
     }
-  | { status: 'skipped' };
+  | { status: 'skipped'; diagnostic: string };
 
 function stripJsonCodeFence(raw: string): string {
   const trimmed = raw.trim();
@@ -96,7 +97,7 @@ export async function runSingleCallVisionAnalysis(params: {
   base64: string;
 }): Promise<VisionAnalysisOutcome> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return { status: 'skipped' };
+  if (!apiKey) return { status: 'skipped', diagnostic: 'Gemini API key not configured' };
 
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -122,7 +123,7 @@ If valid_civic_issue, also set:
 3. visualEnvironment: "narrow_alley_eskinita" | "residential_side_street" | "major_highway_arterial" | "transit_station_facility" | "unknown".
 4. visualContextEvidence: brief 3-8 word factual cue or "".`;
 
-    const apiPromise = ai.models.generateContent({
+    const apiPromise = withUpstreamRetry('Gemini', () => ai.models.generateContent({
       model: GEMINI_MODEL,
       contents: {
         parts: [
@@ -159,20 +160,29 @@ If valid_civic_issue, also set:
           required: ['safetyAndSpamStatus', 'category', 'description'],
         },
       },
-    });
+    }), { attempts: 3 });
 
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutId = setTimeout(() => resolve(null), GEMINI_RACE_TIMEOUT_MS);
     });
 
+    const upstream: { error?: unknown } = {};
     const response = await Promise.race([
       apiPromise.catch((err) => {
-        console.warn('Photo analysis upstream fallback triggered:', err);
+        upstream.error = err;
+        console.warn('Photo analysis upstream fallback triggered:', describeUpstreamError(err));
         return null;
       }),
       timeoutPromise,
     ]);
-    if (!response) return { status: 'skipped' };
+    if (!response) {
+      return {
+        status: 'skipped',
+        diagnostic: upstream.error
+          ? describeUpstreamError(upstream.error)
+          : `Gemini vision timed out after ${GEMINI_RACE_TIMEOUT_MS}ms`,
+      };
+    }
 
     const blockReason = String(response.promptFeedback?.blockReason || '').toUpperCase();
     const finishReason = String(response.candidates?.[0]?.finishReason || '').toUpperCase();
@@ -189,10 +199,14 @@ If valid_civic_issue, also set:
     }
 
     const cleanedText = stripJsonCodeFence(response.text || '');
-    if (!cleanedText) return { status: 'skipped' };
+    if (!cleanedText) {
+      return { status: 'skipped', diagnostic: 'Gemini returned an empty response' };
+    }
 
     const validated = AnalyzePhotoResponseSchema.safeParse(JSON.parse(cleanedText));
-    if (!validated.success) return { status: 'skipped' };
+    if (!validated.success) {
+      return { status: 'skipped', diagnostic: 'Gemini response failed schema validation' };
+    }
 
     const spamStatus = validated.data.safetyAndSpamStatus || 'valid_civic_issue';
     const spamConfidence = validated.data.spamConfidence ?? 0.9;
@@ -204,11 +218,13 @@ If valid_civic_issue, also set:
     }
 
     if (!validated.data.category || !validated.data.description) {
-      return { status: 'skipped' };
+      return { status: 'skipped', diagnostic: 'Gemini response missing category or description' };
     }
 
     const cleanDescription = sanitizeText(validated.data.description, 140).replace(/\.+$/, '');
-    if (!cleanDescription) return { status: 'skipped' };
+    if (!cleanDescription) {
+      return { status: 'skipped', diagnostic: 'Gemini description empty after sanitizing' };
+    }
 
     const visualEnvironment: VisualRoadEnvironment =
       validated.data.visualEnvironment || 'unknown';
@@ -226,7 +242,10 @@ If valid_civic_issue, also set:
     };
   } catch (err) {
     console.warn('Photo analysis failed open:', err);
-    return { status: 'skipped' };
+    return {
+      status: 'skipped',
+      diagnostic: `analyze-photo error: ${describeUpstreamError(err)}`,
+    };
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
