@@ -84,3 +84,9 @@ export const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-4
 export const GEMINI_FALLBACK_MODEL =
   (process.env.GEMINI_FALLBACK_MODEL || '').trim() || 'gemini-3.8-flash';
 
+// Default Workers AI vision model for IMAGE_VISION_PROVIDER="workers-ai".
+// WORKERS_AI_VISION_MODEL overrides it; the override is read at call time (not module load)
+// so a variable change takes effect without a rebuild.
+export const WORKERS_AI_VISION_MODEL_DEFAULT = '@cf/meta/llama-3.2-11b-vision-instruct';
+
+

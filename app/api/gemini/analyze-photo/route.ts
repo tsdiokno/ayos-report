@@ -12,9 +12,9 @@ import {
 } from '@/lib/csam/tokens';
 import {
   getCachedAnalyzePhotoResult,
-  runSingleCallVisionAnalysis,
   setCachedAnalyzePhotoResult,
 } from '@/lib/moderation/image/analyzePhotoVision';
+import { resolveVisionProvider } from '@/lib/moderation/image/visionProvider';
 import { isLocalCsamHashMatch } from '@/lib/moderation/image/serverImageModeration';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
 import { buildModeration422Response } from '@/lib/moderation/serverResponse';
@@ -166,7 +166,11 @@ export async function POST(req: NextRequest) {
     }
 
     const imageHash = createHash('sha256').update(parsedImage.base64).digest('hex').toLowerCase();
-    const cached = getCachedAnalyzePhotoResult(imageHash);
+    // Provider-scoped cache key so switching IMAGE_VISION_PROVIDER never serves
+    // a verdict produced by a different provider during A/B comparison.
+    const visionProvider = resolveVisionProvider();
+    const analysisCacheKey = `${imageHash}:${visionProvider.id}`;
+    const cached = getCachedAnalyzePhotoResult(analysisCacheKey);
     if (cached) {
       const photoClearanceToken = createPhotoClearanceToken({ imageSha256: imageHash, r2Key });
       return NextResponse.json({
@@ -178,6 +182,7 @@ export async function POST(req: NextRequest) {
           ? { visualContextEvidence: cached.visualContextEvidence }
           : {}),
         photoClearanceToken,
+        provider: visionProvider.id,
         cached: true,
       });
     }
@@ -195,9 +200,10 @@ export async function POST(req: NextRequest) {
       // Fail open if status check errors
     }
 
-    const vision = await runSingleCallVisionAnalysis({
+    const vision = await visionProvider.analyze({
       mimeType: parsedImage.mimeType,
       base64: parsedImage.base64,
+      bytes: parsedImage.bytes,
     });
 
     if (vision.status === 'skipped') {
@@ -209,7 +215,7 @@ export async function POST(req: NextRequest) {
       return buildModeration422Response(vision.rejection);
     }
 
-    setCachedAnalyzePhotoResult(imageHash, {
+    setCachedAnalyzePhotoResult(analysisCacheKey, {
       category: vision.category,
       description: vision.description,
       visualEnvironment: vision.visualEnvironment,
@@ -226,6 +232,7 @@ export async function POST(req: NextRequest) {
         ? { visualContextEvidence: vision.visualContextEvidence }
         : {}),
       photoClearanceToken,
+      provider: visionProvider.id,
     });
   } catch (err) {
     console.warn('Photo analysis failed open:', err);

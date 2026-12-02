@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ShieldCheck, AlertTriangle } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
 
 const TURNSTILE_SCRIPT_SRC =
@@ -173,14 +173,11 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
   if (!SITE_KEY) {
     if (!IS_DUMMY_MODE_ENABLED) {
       return (
-        <div className="border border-danger-200 rounded-xl bg-danger-50 p-3 flex items-start gap-2 text-xs text-danger-800">
-          <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <div className="font-bold">Human Verification Unavailable</div>
-            <p className="text-[11px] leading-snug opacity-90">
-              Verification is not configured on this deployment. Submissions are temporarily disabled.
-            </p>
-          </div>
+        <div className="border border-stone-200 rounded-xl bg-stone-100 p-3 text-xs text-stone-800 space-y-0.5">
+          <div className="font-bold">Human Verification Unavailable</div>
+          <p className="text-[11px] leading-snug opacity-90">
+            Verification is not configured on this deployment. Submissions are temporarily disabled.
+          </p>
         </div>
       );
     }
@@ -195,7 +192,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
       </div>
       <div ref={containerRef} className="min-h-[65px] flex items-center justify-center" />
       {loadError && (
-        <p className="text-[11px] text-danger font-medium text-center">{loadError}</p>
+        <p className="text-[11px] text-stone-600 font-medium text-center">{loadError}</p>
       )}
     </div>
   );

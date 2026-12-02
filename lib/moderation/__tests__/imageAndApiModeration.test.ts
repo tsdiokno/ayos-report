@@ -27,6 +27,7 @@ import {
 } from '../image/canvasBlankCheck';
 import { evaluateClipScores } from '../image/clipClassifier';
 import { moderateServerImage } from '../image/serverImageModeration';
+import { getConfiguredVisionProviderId } from '../image/visionProvider';
 import {
   clearAnalyzePhotoCacheForTests,
   runSingleCallVisionAnalysis,
@@ -168,7 +169,10 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
 
     process.env.GEMINI_API_KEY = 'gem-test';
     generateContentMock.mockResolvedValueOnce({
-      text: JSON.stringify({ category: 'selfie_portrait', confidence: 0.92 }),
+      text: JSON.stringify({
+        safetyAndSpamStatus: 'selfie_or_portrait',
+        spamConfidence: 0.92,
+      }),
     });
     const selfieRes = await moderateServerImage({
       moderationImageDataUrl: sampleDataUrl,
@@ -229,7 +233,10 @@ describe('API route synchronous 422 gatekeeper', () => {
 
     process.env.GEMINI_API_KEY = 'gem-test';
     generateContentMock.mockResolvedValueOnce({
-      text: JSON.stringify({ category: 'meme_or_text_screenshot', confidence: 0.91 }),
+      text: JSON.stringify({
+        safetyAndSpamStatus: 'meme_or_screenshot',
+        spamConfidence: 0.91,
+      }),
     });
     const photoFlagged = await createReportPost(
       makeJsonPostRequest(
@@ -337,3 +344,91 @@ describe('withModelFallback (Gemini 503 handling)', () => {
     expect(calls).toEqual(['primary-model']);
   });
 });
+
+describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
+  const originalFetch = global.fetch;
+  const frameDataUrl = `data:image/jpeg;base64,${Buffer.from('provider-frame').toString('base64')}`;
+
+  installEnvGuard(
+    [
+      'GEMINI_API_KEY',
+      'OPENAI_API_KEY',
+      'IMAGE_VISION_PROVIDER',
+      'OPENROUTER_API_KEY',
+      'OPENROUTER_MODEL',
+    ],
+    () => {
+      global.fetch = originalFetch;
+      vi.restoreAllMocks();
+    }
+  );
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+  });
+
+  it('defaults to gemini when IMAGE_VISION_PROVIDER is unset or unknown', () => {
+    expect(getConfiguredVisionProviderId()).toBe('gemini');
+    process.env.IMAGE_VISION_PROVIDER = 'not-a-provider';
+    expect(getConfiguredVisionProviderId()).toBe('gemini');
+  });
+
+  it('routes the relevance check to OpenRouter when selected', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                safetyAndSpamStatus: 'spam_ad_or_promo',
+                spamConfidence: 0.95,
+              }),
+            },
+          },
+        ],
+      }),
+    });
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const result = await moderateServerImage({
+      moderationImageDataUrl: frameDataUrl,
+      clientClipChecked: false,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('SPAM_OR_OFF_TOPIC');
+    expect(generateContentMock).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, { body: string }];
+    expect(url).toContain('openrouter.ai');
+    expect(init.body).toContain('test/vision-model');
+  });
+
+  it('fails open when the selected provider is rate limited', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 429 }) as unknown as typeof fetch;
+
+    expect(
+      await moderateServerImage({ moderationImageDataUrl: frameDataUrl, clientClipChecked: false })
+    ).toEqual({ ok: true });
+  });
+
+  it('fails open when the Workers AI binding is unavailable', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'workers-ai';
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    expect(
+      await moderateServerImage({ moderationImageDataUrl: frameDataUrl, clientClipChecked: false })
+    ).toEqual({ ok: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+

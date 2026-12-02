@@ -9,6 +9,9 @@
     "binding": "ASSETS",
     "directory": ".open-next/assets"
   },
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
     "CF_WORKERS": "1"
   }

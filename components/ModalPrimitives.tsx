@@ -57,7 +57,6 @@ interface AlertBannerProps {
   stageLabel?: string;
   /** Fine-print diagnostic for bug reports (e.g. "Gemini HTTP 503 after 3 attempts"). */
   technicalDetail?: string;
-  icon?: 'circle' | 'triangle';
   compact?: boolean;
 }
 
@@ -65,27 +64,22 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({
   message,
   stageLabel,
   technicalDetail,
-  icon = 'circle',
   compact = false,
 }) => {
-  const Icon = icon === 'triangle' ? AlertTriangle : AlertCircle;
   return (
     <div
       role="alert"
       className={`${
         compact ? 'p-2.5' : 'p-3'
-      } bg-danger-50 border border-danger-200 rounded-xl flex items-start gap-2.5 text-xs text-danger-800`}
+      } bg-stone-100 border border-stone-200 rounded-xl text-xs text-stone-800 space-y-0.5`}
     >
-      <Icon className="w-4 h-4 shrink-0 text-danger mt-0.5" />
-      <div className="min-w-0 flex-1 space-y-0.5">
-        {stageLabel && (
-          <div className="text-[10px] font-black uppercase tracking-wider text-danger">
-            Stopped at: {stageLabel}
-          </div>
-        )}
-        <p className="font-bold leading-snug">{message}</p>
-        {technicalDetail && <TechnicalDetailLine detail={technicalDetail} />}
-      </div>
+      {stageLabel && (
+        <div className="text-[10px] font-black uppercase tracking-wider text-stone-500">
+          {stageLabel}
+        </div>
+      )}
+      <p className="font-bold leading-snug">{message}</p>
+      {technicalDetail && <TechnicalDetailLine detail={technicalDetail} />}
     </div>
   );
 };

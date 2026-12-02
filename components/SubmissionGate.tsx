@@ -26,7 +26,7 @@ const STEP_LABEL_CLASS =
  */
 export const SubmissionGate: React.FC<SubmissionGateProps> = ({ gate, children, intro }) => {
   if (gate.isBlocked) {
-    return <AlertBanner message={gate.blockedMessage || 'Submissions are temporarily disabled.'} icon="triangle" />;
+    return <AlertBanner message={gate.blockedMessage || 'Submissions are temporarily disabled.'} />;
   }
 
   const showAliasStep = !gate.isUsernameLocked;
@@ -92,7 +92,7 @@ export const SubmissionGate: React.FC<SubmissionGateProps> = ({ gate, children, 
           )}
           {gate.verifyError && (
             <div className="space-y-1.5">
-              <AlertBanner message={gate.verifyError} icon="triangle" compact />
+              <AlertBanner message={gate.verifyError} compact />
               <Button variant="link" size="inline" onClick={gate.reverify} className="text-[11px] underline">
                 Retry verification
               </Button>

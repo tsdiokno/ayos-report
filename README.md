@@ -37,7 +37,7 @@
 - **Icons**: Lucide React
 - **Maps**: Leaflet & OpenStreetMap
 - **State & Database**: Normalized, schema-versioned (`v2`) data layer with idempotent migrations (`lib/db/`), Next.js API persistence (`/api/reports`), and `useSyncExternalStore` + `localStorage` offline cache (with PostgreSQL/Supabase DDL in `supabase/migrations/`)
-- **AI**: Google GenAI SDK (server-side Gemini integration)
+- **AI**: Server-side photo vision (relevance + category + description) via one manually selected provider — Gemini (default), OpenRouter, or Cloudflare Workers AI — selected with `IMAGE_VISION_PROVIDER`. Image safety moderation is a separate, non-switchable axis that uses OpenAI `/v1/moderations`. See `DEPLOY.md` Step 3.1.
 
 ---
 

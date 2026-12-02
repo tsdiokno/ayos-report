@@ -139,7 +139,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 form.systemStatus.reason ||
                 'New reports are paused for now because of high traffic. You can still browse the map.'
               }
-              icon="triangle"
             />
           )}
 
@@ -457,7 +456,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               message={form.validationFailure?.message || form.submitError}
               stageLabel={form.validationFailure?.stageLabel}
               technicalDetail={form.validationFailure?.technicalDetail}
-              icon="triangle"
             />
           )}
 

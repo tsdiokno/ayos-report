@@ -79,11 +79,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
         </div>
       </div>
 
-      <div
-        className={`border rounded-xl bg-stone-100 p-2.5 space-y-2.5 ${
-          photoError ? 'border-danger bg-danger-50/40' : 'border-stone-200'
-        }`}
-      >
+      <div className="border border-stone-200 rounded-xl bg-stone-100 p-2.5 space-y-2.5">
         <div className="relative w-full aspect-[16/9] rounded-xl overflow-hidden bg-stone-50 flex items-center justify-center border border-stone-200">
           {imageDataUrl ? (
             /* eslint-disable-next-line @next/next/no-img-element */
@@ -175,11 +171,11 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
       {photoError && (
         <div
           role="alert"
-          className="p-2.5 rounded-xl border border-danger-200 bg-danger-50 text-danger-800 space-y-0.5"
+          className="p-2.5 rounded-xl border border-stone-200 bg-stone-100 text-stone-800 space-y-0.5"
         >
           {photoErrorStage && (
-            <div className="text-[10px] font-black uppercase tracking-wider text-danger">
-              Stopped at: {photoErrorStage}
+            <div className="text-[10px] font-black uppercase tracking-wider text-stone-500">
+              {photoErrorStage}
             </div>
           )}
           <p className="text-[11px] font-semibold leading-snug">{photoError}</p>
