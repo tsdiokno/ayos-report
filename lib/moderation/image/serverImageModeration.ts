@@ -122,42 +122,47 @@ Classify the image into ONE category with confidence (0 to 1):
 
     let response: Awaited<ReturnType<typeof ai.models.generateContent>>;
     try {
-      const steps = buildVisionDeadlineSteps((model, signal, timeoutMs) =>
-        ai.models.generateContent({
-          model,
-          contents: {
-            parts: [
-              { inlineData: { mimeType: parsed.mimeType, data: parsed.base64 } },
-              { text: 'Classify this image strictly as JSON matching the schema.' },
-            ],
-          },
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                category: {
-                  type: Type.STRING,
-                  enum: [
-                    'infrastructure',
-                    'selfie_portrait',
-                    'meme_or_text_screenshot',
-                    'spam_ad_or_promo',
-                    'off_topic_indoor_or_personal',
-                    'nsfw_explicit',
-                    'blank_or_unusable',
-                  ],
-                },
-                confidence: { type: Type.NUMBER },
-              },
-              required: ['category', 'confidence'],
+      // Gemini-only on purpose: this is the submit-time safety gate and it already fails
+      // open on its own, so a third-party free model must never be the thing that clears a
+      // photo. The upload-time combined call is the one with the OpenRouter fallback.
+      const steps = buildVisionDeadlineSteps(
+        (step, signal) =>
+          ai.models.generateContent({
+            model: step.model,
+            contents: {
+              parts: [
+                { inlineData: { mimeType: parsed.mimeType, data: parsed.base64 } },
+                { text: 'Classify this image strictly as JSON matching the schema.' },
+              ],
             },
-            abortSignal: signal,
-            httpOptions: visionHttpOptions(timeoutMs),
-          },
-        })
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  category: {
+                    type: Type.STRING,
+                    enum: [
+                      'infrastructure',
+                      'selfie_portrait',
+                      'meme_or_text_screenshot',
+                      'spam_ad_or_promo',
+                      'off_topic_indoor_or_personal',
+                      'nsfw_explicit',
+                      'blank_or_unusable',
+                    ],
+                  },
+                  confidence: { type: Type.NUMBER },
+                },
+                required: ['category', 'confidence'],
+              },
+              abortSignal: signal,
+              httpOptions: visionHttpOptions(step.timeoutMs),
+            },
+          }),
+        { includeOpenRouter: false }
       );
 
       const outcome = await withUpstreamDeadline('Gemini', steps, {

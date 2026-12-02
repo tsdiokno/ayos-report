@@ -96,7 +96,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
 2. Copy:
    - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`
    - `TURNSTILE_SECRET_KEY`
-3. *(Optional)* Add `OPENAI_API_KEY` for fail-open `/v1/moderations` (`omni-moderation-latest`) fallback and `CIVICREPORTER_CSAM_HASH_BLOCKLIST` for local SHA-256 digest blocking.
+3. *(Optional)* Add `OPENAI_API_KEY` for fail-open `/v1/moderations` (`omni-moderation-latest`) fallback, `OPENROUTER_API_KEY` for the free-model photo-analysis fallback (same combined spam + description call, used only after every Gemini attempt fails), and `CIVICREPORTER_CSAM_HASH_BLOCKLIST` for local SHA-256 digest blocking.
 4. *(Optional Auto-Activated)* **Cloudflare CSAM 451 Scanner & Legal Preservation Pipeline**:
    - Once you attach a proxied custom domain to R2 (e.g., `https://assets.yourdomain.ph`) and enable **Security → CSAM Scanning Tool** in Cloudflare, set:
      - `CLOUDFLARE_CSAM_PROBE_BASE_URL` = `"https://assets.yourdomain.ph"` *(or set `CLOUDFLARE_CSAM_SCAN_ENABLED="true"` alongside `R2_PUBLIC_BASE_URL`)*
@@ -121,7 +121,7 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
    - `pnpm exec wrangler secret put TURNSTILE_SECRET_KEY`
    - `pnpm exec wrangler secret put CRON_SECRET`
    - `pnpm exec wrangler secret put R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
-   - Optional: `OPENAI_API_KEY`, `CSAM_*` variables (Step 3)
+   - Optional: `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `CSAM_*` variables (Step 3)
 4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`.
 5. Build and deploy: `pnpm run deploy` (runs `opennextjs-cloudflare build` then `opennextjs-cloudflare deploy`).
 6. Preview the Workers runtime locally before deploying: `pnpm run preview`.
@@ -131,7 +131,7 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
 ### Option B: Automated GitHub Actions (`.github/workflows/ci-deploy.yml`)
 Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`). The `CLOUDFLARE_API_TOKEN` needs **Workers Scripts: Edit** permission. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, and runs `opennextjs-cloudflare build && opennextjs-cloudflare deploy`. Pull requests to `main` run only the quality gate (no migrations or deploy).
 
-> The workflow syncs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, and `OPENAI_API_KEY` as optional secrets (skipped when empty). It then checks `/api/health` and fails unless `ok` is `true`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
+> The workflow syncs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY` as optional secrets (skipped when empty). It then checks `/api/health` and fails unless `ok` is `true`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
 
 ### Pages Retirement
 If an earlier `ayos-report` Cloudflare Pages project exists, delete it after the Worker is live so there is one deployment to manage. Delete any `*.pages.dev` Turnstile hostnames and R2 CORS origins once you have confirmed the Worker URL.

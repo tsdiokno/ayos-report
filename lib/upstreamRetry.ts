@@ -103,6 +103,13 @@ export async function withModelFallback<T>(
 export interface UpstreamDeadlineStep<T> {
   /** Human-readable label (usually the model id) used in diagnostics. */
   label: string;
+  /**
+   * Provider name reported in the final diagnostic when this step is the last one tried.
+   * Defaults to the `provider` passed to `withUpstreamDeadline`, so a ladder that mixes
+   * providers (for example Gemini then OpenRouter) still reports the one that actually
+   * failed.
+   */
+  provider?: string;
   /** Upper bound for this attempt in milliseconds. */
   timeoutMs: number;
   run: (signal: AbortSignal) => Promise<T>;
@@ -163,6 +170,7 @@ export async function withUpstreamDeadline<T>(
   let attempts = 0;
   let lastError: unknown;
   let lastStatus: number | undefined;
+  let lastProvider = provider;
 
   for (let index = 0; index < steps.length; index++) {
     if (callerSignal?.aborted) throw makeCallerAbortError();
@@ -170,6 +178,7 @@ export async function withUpstreamDeadline<T>(
     if (remaining < minAttemptMs) break;
 
     const step = steps[index];
+    lastProvider = step.provider ?? provider;
     const sliceMs = Math.min(step.timeoutMs, remaining);
     const controller = new AbortController();
     const onCallerAbort = () => controller.abort();
@@ -222,7 +231,7 @@ export async function withUpstreamDeadline<T>(
     const retryable = attemptTimedOut || isAbortError(lastError) || isRetryable(lastError);
     if (!retryable) {
       throw new UpstreamApiError({
-        provider,
+        provider: lastProvider,
         status: lastStatus,
         attempts,
         message: lastError instanceof Error ? lastError.message : String(lastError),
@@ -242,7 +251,7 @@ export async function withUpstreamDeadline<T>(
   }
 
   throw new UpstreamApiError({
-    provider,
+    provider: lastProvider,
     status: lastStatus,
     attempts: Math.max(1, attempts),
     message:

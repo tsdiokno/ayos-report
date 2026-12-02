@@ -196,7 +196,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const imageHash = createHash('sha256').update(parsedImage.base64).digest('hex').toLowerCase();
+    // Bind the clearance token to the raw image bytes: that is exactly what the submit-time
+    // gate recomputes in `moderateServerImage`. Hashing the base64 string here would make the
+    // token's `imageSha256` branch unreachable and force a second AI check on every submit
+    // whenever R2 is not configured (the `r2Key` branch is the only one that would match).
+    const imageHash = createHash('sha256').update(parsedImage.bytes).digest('hex').toLowerCase();
     const cached = getCachedAnalyzePhotoResult(imageHash);
     if (cached) {
       const photoClearanceToken = createPhotoClearanceToken({ imageSha256: imageHash, r2Key });

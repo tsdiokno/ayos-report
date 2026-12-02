@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   installEnvGuard,
   installReadOnlyServerStore,
+  makeEmptyDbState,
   makeJsonPostRequest,
 } from '@/lib/__tests__/helpers/testFactories';
 
@@ -35,6 +36,8 @@ import { withModelFallback } from '@/lib/upstreamRetry';
 import { POST as createReportPost } from '@/app/api/reports/route';
 import { POST as fixReportPost } from '@/app/api/reports/[id]/fix/route';
 import { POST as verifyReportPost } from '@/app/api/reports/[id]/verify/route';
+import { POST as analyzePhotoPost } from '@/app/api/gemini/analyze-photo/route';
+import { createPhotoClearanceToken } from '@/lib/csam/tokens';
 
 function makeSolidRgba(r: number, g: number, b: number, count = 32 * 32): Uint8ClampedArray {
   const arr = new Uint8ClampedArray(count * 4);
@@ -337,3 +340,93 @@ describe('withModelFallback (Gemini 503 handling)', () => {
     expect(calls).toEqual(['primary-model']);
   });
 });
+
+describe('one combined AI vision call per photo', () => {
+  const originalFetch = global.fetch;
+  const store = installReadOnlyServerStore();
+  installEnvGuard(
+    ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'CIVICREPORTER_CSAM_HASH_BLOCKLIST'],
+    () => {
+      global.fetch = originalFetch;
+    }
+  );
+
+  const VALID_VISION_JSON = JSON.stringify({
+    safetyAndSpamStatus: 'valid_civic_issue',
+    spamConfidence: 0.95,
+    rejectionReason: '',
+    category: 'roads_potholes',
+    description: 'Deep pothole in the outer asphalt lane',
+    visualEnvironment: 'major_highway_arterial',
+    visualContextEvidence: 'Broken asphalt beside the curb',
+  });
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    clearAnalyzePhotoCacheForTests();
+    store.setDbState(makeEmptyDbState());
+  });
+
+  it('reuses the upload-time clearance token so the submit gate makes no second AI call', async () => {
+    process.env.GEMINI_API_KEY = 'gem-test';
+    const frame = Buffer.from('single-call-frame-bytes');
+    const dataUrl = `data:image/webp;base64,${frame.toString('base64')}`;
+
+    generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+    const analyzeRes = await analyzePhotoPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/gemini/analyze-photo',
+        { imageDataUrl: dataUrl },
+        { 'x-forwarded-for': '127.0.0.21' }
+      )
+    );
+    expect(analyzeRes.status).toBe(200);
+    const analyzeJson = await analyzeRes.json();
+    expect(analyzeJson.ok).toBe(true);
+    expect(analyzeJson.photoClearanceToken).toBeTruthy();
+    // Stage 3: exactly one combined call (spam status + category + description).
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    process.env.OPENAI_API_KEY = 'sk-test-never-called';
+
+    const gate = await moderateServerImage({
+      moderationImageDataUrl: dataUrl,
+      clientClipChecked: false,
+      photoClearanceToken: analyzeJson.photoClearanceToken,
+    });
+
+    // Submit-time gate short-circuits: no OpenAI moderation, no second vision call.
+    expect(gate).toEqual({ ok: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a byte-bound clearance token without any AI call', async () => {
+    const payload = Buffer.from('byte-bound-frame');
+    const dataUrl = `data:image/jpeg;base64,${payload.toString('base64')}`;
+    process.env.OPENAI_API_KEY = 'sk-test-never-called';
+    process.env.GEMINI_API_KEY = 'gem-test-never-called';
+
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    // The token must be bound to the raw bytes, which is what the gate recomputes.
+    const token = createPhotoClearanceToken({
+      imageSha256: createHash('sha256').update(payload).digest('hex'),
+    });
+
+    const result = await moderateServerImage({
+      moderationImageDataUrl: dataUrl,
+      clientClipChecked: false,
+      photoClearanceToken: token,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generateContentMock).not.toHaveBeenCalled();
+  });
+});
+

@@ -170,6 +170,18 @@ export const AnalyzePhotoSafetySpamStatuses = [
 
 export type AnalyzePhotoSafetySpamStatus = (typeof AnalyzePhotoSafetySpamStatuses)[number];
 
+// Shared by the zod schema, the Gemini responseSchema, and the OpenRouter JSON Schema so the
+// three cannot drift apart.
+export const AnalyzePhotoVisualEnvironments = [
+  'narrow_alley_eskinita',
+  'residential_side_street',
+  'major_highway_arterial',
+  'transit_station_facility',
+  'unknown',
+] as const;
+
+export type AnalyzePhotoVisualEnvironment = (typeof AnalyzePhotoVisualEnvironments)[number];
+
 export const AnalyzePhotoResponseSchema = z
   .object({
     category: z.enum(ISSUE_CATEGORIES).optional(),
@@ -177,15 +189,7 @@ export const AnalyzePhotoResponseSchema = z
     safetyAndSpamStatus: z.enum(AnalyzePhotoSafetySpamStatuses).optional(),
     spamConfidence: z.number().min(0).max(1).optional(),
     rejectionReason: z.string().trim().max(180).optional(),
-    visualEnvironment: z
-      .enum([
-        'narrow_alley_eskinita',
-        'residential_side_street',
-        'major_highway_arterial',
-        'transit_station_facility',
-        'unknown',
-      ])
-      .optional(),
+    visualEnvironment: z.enum(AnalyzePhotoVisualEnvironments).optional(),
     visualContextEvidence: z.string().trim().max(120).optional(),
   })
   .superRefine((data, ctx) => {

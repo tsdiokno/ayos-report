@@ -10,12 +10,17 @@ vi.mock('@google/genai', async (importOriginal) => {
   return { ...actual, GoogleGenAI: MockGoogleGenAI };
 });
 
-import { GEMINI_VISION_FALLBACK_MODEL, GEMINI_VISION_MODEL } from '@/lib/constants';
+import {
+  GEMINI_VISION_FALLBACK_MODEL,
+  GEMINI_VISION_MODEL,
+  OPENROUTER_VISION_MODEL,
+} from '@/lib/constants';
 import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import {
   clearAnalyzePhotoCacheForTests,
   runSingleCallVisionAnalysis,
 } from '../image/analyzePhotoVision';
+import { resetOpenRouterVisionStateForTests } from '../image/openRouterVision';
 
 const VALID_VISION_JSON = JSON.stringify({
   safetyAndSpamStatus: 'valid_civic_issue',
@@ -192,3 +197,170 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     expect(generateContentMock).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('OpenRouter free-model fallback for the combined photo analysis', () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    process.env.GEMINI_API_KEY = 'gem-test';
+    clearAnalyzePhotoCacheForTests();
+    resetOpenRouterVisionStateForTests();
+  });
+
+  afterEach(() => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
+    global.fetch = originalFetch;
+  });
+
+  const openRouterSuccess = () =>
+    vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          choices: [{ finish_reason: 'stop', message: { content: VALID_VISION_JSON } }],
+        }),
+    });
+
+  it('stays out of the ladder when OPENROUTER_API_KEY is unset', async () => {
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    generateContentMock.mockRejectedValue(statusError(503));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-openrouter-off').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('skipped');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generateContentMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers the same combined prompt once every Gemini attempt has failed', async () => {
+    process.env.OPENROUTER_API_KEY = 'or-test';
+    const fetchSpy = openRouterSuccess();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    generateContentMock.mockRejectedValue(statusError(503));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-openrouter-on').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('valid');
+    if (outcome.status === 'valid') {
+      expect(outcome.category).toBe('roads_potholes');
+      expect(outcome.description).toContain('pothole');
+    }
+    expect(generateContentMock).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer or-test');
+
+    const body = JSON.parse(String(init.body));
+    expect(body.model).toBe(OPENROUTER_VISION_MODEL);
+    // A single request carries the image AND the combined spam + description schema.
+    expect(body.messages[1].content[1].image_url.url).toMatch(/^data:image\/webp;base64,/);
+    const schema = body.response_format.json_schema.schema;
+    expect(schema.properties.safetyAndSpamStatus).toBeDefined();
+    expect(schema.properties.category).toBeDefined();
+    expect(schema.properties.description).toBeDefined();
+    expect(schema.properties.visualEnvironment).toBeDefined();
+  });
+
+  it('runs the combined analysis with OpenRouter alone when no Gemini key is configured', async () => {
+    delete process.env.GEMINI_API_KEY;
+    process.env.OPENROUTER_API_KEY = 'or-test';
+    const fetchSpy = openRouterSuccess();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-openrouter-only').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('valid');
+    expect(generateContentMock).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports OpenRouter in the diagnostic when the free tier is rate limited', async () => {
+    process.env.OPENROUTER_API_KEY = 'or-test';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({ error: { code: 429, message: 'Rate limit exceeded' } }),
+    }) as unknown as typeof fetch;
+    generateContentMock.mockRejectedValue(statusError(503));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-openrouter-429').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('skipped');
+    if (outcome.status === 'skipped') {
+      expect(outcome.diagnostic).toContain('OpenRouter');
+      expect(outcome.diagnostic).toContain('429');
+    }
+  });
+
+  it('maps a provider content filter to the explicit-content rejection', async () => {
+    process.env.OPENROUTER_API_KEY = 'or-test';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({ choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }),
+    }) as unknown as typeof fetch;
+    generateContentMock.mockRejectedValue(statusError(503));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-openrouter-filtered').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('rejected');
+    if (outcome.status === 'rejected') {
+      expect(outcome.rejection.code).toBe('NSFW_OR_EXPLICIT');
+    }
+  });
+
+  it('retries once without response_format when the endpoint rejects structured outputs', async () => {
+    process.env.OPENROUTER_API_KEY = 'or-test';
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({ error: { message: 'response_format json_schema is not supported' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: VALID_VISION_JSON } }],
+          }),
+      });
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    generateContentMock.mockRejectedValue(statusError(503));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-openrouter-no-schema').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('valid');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(String(fetchSpy.mock.calls[1][1].body));
+    expect(secondBody.response_format).toBeUndefined();
+  });
+});
+

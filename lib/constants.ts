@@ -118,11 +118,26 @@ export const GEMINI_VISION_MODEL =
 export const GEMINI_VISION_FALLBACK_MODEL =
   (process.env.GEMINI_VISION_FALLBACK_MODEL || '').trim() || GEMINI_VISION_MODEL;
 
+// OpenRouter free-model fallback for the SAME combined photo-analysis call (safety/spam
+// status + category + description + visual environment). It is opt-in: the extra ladder
+// step only exists when OPENROUTER_API_KEY is set. Free endpoints are rate limited (50
+// requests/day, or 1000/day once the account has purchased >= 10 credits), so this is a
+// last-resort step after every Gemini attempt has failed.
+export const OPENROUTER_VISION_MODEL =
+  (process.env.OPENROUTER_VISION_MODEL || '').trim() || 'nvidia/nemotron-3.5-super-vl:free';
+export const OPENROUTER_CHAT_COMPLETIONS_URL = 'https://openrouter.ai/api/v1/chat/completions';
+export const OPENROUTER_VISION_MAX_TOKENS = 250;
+
 // One wall-clock budget for the whole vision ladder (server side). Every attempt is
 // aborted when its slice expires, so the Worker never keeps paying for a hung request.
 export const VISION_TOTAL_BUDGET_MS = 12_000;
 // Per-attempt slices: two tries on the primary vision model, then the fallback model.
-export const VISION_STEP_TIMEOUTS_MS = [4_500, 3_500, 3_500] as const;
+export const VISION_STEP_TIMEOUTS_MS = [4_000, 3_000, 2_500] as const;
+// Nominal slice for the optional OpenRouter step. The runner clips every attempt to the
+// time actually left in the budget, so a fast-503 Gemini outage leaves this step close to
+// its full slice, while a slow-timeout outage leaves little or nothing and the step is
+// skipped instead of overrunning the budget.
+export const VISION_OPENROUTER_TIMEOUT_MS = 5_000;
 export const VISION_ATTEMPT_BACKOFF_MS = 350;
 // Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
