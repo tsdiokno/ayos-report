@@ -18,6 +18,7 @@ import { isWithinPhilippines } from './phBounds';
 import { moderateText } from './moderation/text';
 import type { ModerationField } from './moderation/types';
 import { describeUpstreamError } from './upstreamRetry';
+import { getVerifySessionHeaders } from './verifySession';
 
 export const NEUTRAL_INITIAL_META: PhotoLocationMetadata = {
   success: false,
@@ -263,7 +264,8 @@ export function validateUploadPreSubmit(params: {
   description: string;
   isTurnstileMissingInProd: boolean;
   isClientTurnstileEnabled: boolean;
-  turnstileToken: string | null;
+  /** Verify session token (or a fresh Turnstile token) proving human verification. */
+  verificationProof: string | null;
 }):
   | { ok: true }
   | {
@@ -283,7 +285,7 @@ export function validateUploadPreSubmit(params: {
     description,
     isTurnstileMissingInProd,
     isClientTurnstileEnabled,
-    turnstileToken,
+    verificationProof,
   } = params;
 
   if (!IS_DUMMY_MODE_ENABLED && !imageDataUrl) {
@@ -335,7 +337,7 @@ export function validateUploadPreSubmit(params: {
         'Human verification is not configured on this deployment. Submissions are temporarily disabled.',
     };
   }
-  if (isClientTurnstileEnabled && !turnstileToken) {
+  if (isClientTurnstileEnabled && !verificationProof) {
     return {
       ok: false,
       stage: 'pre_submit_turnstile',
@@ -393,7 +395,7 @@ export async function requestPhotoAnalysis(
   try {
     const res = await fetch('/api/gemini/analyze-photo', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getVerifySessionHeaders() },
       signal,
       body: JSON.stringify(payload),
     });

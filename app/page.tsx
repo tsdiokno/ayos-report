@@ -110,7 +110,6 @@ export default function HomePage() {
 
   const handleAddReport = async (
     newReport: UrbanReport,
-    turnstileToken?: string,
     candidateUsername?: string,
     moderationImageDataUrl?: string,
     clientClipChecked?: boolean,
@@ -123,7 +122,6 @@ export default function HomePage() {
   ) => {
     const result = await addReport(
       newReport,
-      turnstileToken,
       candidateUsername,
       moderationImageDataUrl,
       clientClipChecked,

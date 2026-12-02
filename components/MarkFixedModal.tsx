@@ -4,20 +4,20 @@ import React, { useRef } from 'react';
 import { CheckCircle2, Upload, Camera } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
 import { formatCoordPair } from '@/lib/phBounds';
-import { DeviceNameField } from './DeviceNameField';
 import { LocationMapPicker } from './LocationMapPicker';
 import { UsernamePromptDialog } from './UsernamePromptDialog';
-import { TurnstileWidget, isTurnstileMissingInProd } from './TurnstileWidget';
+import { SubmissionGate } from './SubmissionGate';
+import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
-import { ALIAS_PLACEHOLDER } from '@/lib/constants';
 import {
   useMarkFixedForm,
   VoteFixedPayload,
   VoteFixedResult,
 } from '@/hooks/useMarkFixedForm';
+import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
 
 interface MarkFixedModalProps {
@@ -36,6 +36,10 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const form = useMarkFixedForm({ report, onClose, onVoteFixed });
+  const gate = useSubmissionGate({
+    action: 'submit_fix',
+    onAliasConfirmed: (confirmedAlias) => form.setContributorAlias(confirmedAlias),
+  });
 
   return (
     <ModalShell
@@ -100,6 +104,8 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 }
               />
             )}
+
+            <SubmissionGate gate={gate}>
             {/* Step 1: Snap the Fix (Optional) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -269,40 +275,12 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               )}
             </div>
 
-            <DeviceNameField
-              value={form.contributorAlias}
-              onChange={(val) => {
-                form.setContributorAlias(val);
-                if (form.fieldErrors.username) {
-                  form.setFieldErrors((prev) => ({ ...prev, username: undefined }));
-                }
-                if (form.errorMessage) form.setErrorMessage('');
-              }}
-              placeholder={ALIAS_PLACEHOLDER}
-              focusBorderClass="focus:border-positive"
-              error={form.fieldErrors.username}
-              label={
-                <>
-                  3. Your Alias {!form.isUsernameLocked && <span className="text-danger">*</span>}
-                </>
-              }
-            />
-
             {form.showLikelihoodCard && (
               <FixLikelihoodBanner
                 isInferringGeo={form.isInferringGeo}
                 assessment={form.assessment}
               />
             )}
-
-            <TurnstileWidget
-              action="submit_fix"
-              resetCounter={form.turnstileResetCounter}
-              onTokenChange={(token) => {
-                form.setTurnstileToken(token);
-                if (token && form.errorMessage) form.setErrorMessage('');
-              }}
-            />
 
             {form.errorMessage && (
               <AlertBanner
@@ -343,6 +321,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 </span>
               </Button>
             </div>
+            </SubmissionGate>
           </form>
         )}
       </div>

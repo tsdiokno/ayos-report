@@ -26,6 +26,7 @@ import {
   resolveIdentityForRequest,
   serializePublicDeviceIdentity,
 } from '@/lib/api/writeGuard';
+import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { reverseGeocodeOnServer } from '@/lib/serverGeocoding';
 import { deleteR2Object } from '@/lib/r2Storage';
 import { enforceSubmissionQuotaAndIp, recordIpSubmission } from '@/lib/systemConfig';
@@ -69,9 +70,16 @@ export async function POST(req: NextRequest) {
       req,
       maxBytes: API_BODY_LIMITS.REPORT_BYTES,
       ip,
-      verifyTurnstile: true,
+      verifyTurnstile: 'optional',
     });
     if (!parsed.ok) return parsed.response;
+
+    const verifyBlock = enforceVerifiedSubmission({
+      req,
+      body: parsed.data,
+      turnstileVerified: parsed.turnstileVerified,
+    });
+    if (verifyBlock) return verifyBlock;
 
     const schemaCheck = CreateReportRequestSchema.safeParse(parsed.data);
     if (!schemaCheck.success) {

@@ -69,6 +69,7 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
 - **Brand:** `lib/brand.ts` (`APP_NAME`, `APP_TAGLINE`) is the only source of user-facing brand text.
 - **Secrets:** Server-only keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, `CRON_SECRET`, `R2_*`, `CSAM_*`) must never use the `NEXT_PUBLIC_` prefix.
 - **Security & CSP:** New external origins need matching directives in the CSP in `next.config.ts`. Write routes keep the checks in `lib/api/writeGuard.ts` (rate limits, Turnstile), `lib/serverDeviceAuth.ts`, and `lib/phBounds.ts`.
+- **Human verification is an entry gate, not a submit-time check:** every submission surface (`UploadModal`, `MarkFixedModal`, `BeenHereModal`) renders its body only after `components/SubmissionGate.tsx` reports `ready`. The gate collects the alias first, then a Turnstile token, and exchanges it once at `POST /api/device/session` for a device-bound 30-minute `verify_session` HMAC (`lib/api/verifySession.ts`, primitives in `lib/api/hmacTokens.ts`). Upload, analysis, and write routes require that session via `lib/api/verifySessionGate.ts` (`enforceVerifySession`, `enforceVerifiedSubmission`, `parseVerifiedPostingBody`). Un-confirming a been-here vote (`verified: false`) stays ungated. With Turnstile unconfigured (local dev), the gate and the server checks self-bypass.
 - **Moderation (`$0`, fail-open):**
   - Rejections return HTTP `422` `{ ok: false, field, code, message, terminal? }`.
   - Text (`lib/moderation/text/`): six PH languages plus shorthand. Allows civic complaints about broken infrastructure; blocks slurs, threats, doxxing, and impersonation.
@@ -95,8 +96,9 @@ The analyzers replace manual exploration. You MUST run the matching analyzer bef
 ## 8. Canonical Shared Seams
 Reuse these. Do not fork them.
 - **Write guard:** `lib/api/writeGuard.ts`, shared by `app/api/reports/**`, `device/session`, `uploads/**`, `gemini/**`, `geo/**`, `internal/csam-*`, `cron/**`, `health`, and `system-status`.
+- **Verify session gate:** `lib/api/verifySessionGate.ts` (`enforceVerifySession`, `enforceVerifiedSubmission`, `parseVerifiedPostingBody`), with tokens from `lib/api/verifySession.ts`. Shared by the three report write routes, `uploads/presign`, `uploads/csam-probe`, and `gemini/analyze-photo`. Do not re-inline these checks in a route.
 - **CSAM route probe gate:** `lib/csam/routeProbeGate.ts`, shared by `app/api/reports/route.ts` and `app/api/reports/[id]/fix/route.ts`. Returns the terminal `451` response or `null`. Do not re-inline the probe in a route.
-- **UI primitives:** `components/Button.tsx`, `ModalShell.tsx`, `ModalPrimitives.tsx`, `FixedStatusPill.tsx`, `EmptyStateCard.tsx`, `DeviceNameField.tsx`.
-- **Shared hooks:** `hooks/useLeafletMap.ts`, `hooks/usePhotoUploadPipeline.ts`.
+- **UI primitives:** `components/Button.tsx`, `ModalShell.tsx`, `ModalPrimitives.tsx`, `FixedStatusPill.tsx`, `EmptyStateCard.tsx`, `DeviceNameField.tsx`, `SubmissionGate.tsx`.
+- **Shared hooks:** `hooks/useLeafletMap.ts`, `hooks/usePhotoUploadPipeline.ts`, `hooks/useSubmissionGate.ts`.
 - **Persistence & storage:** `lib/db/serverStore.ts` dispatches to the local `.civicreporter-db/` store or `lib/db/supabaseStore.ts`. `lib/storage.ts` is the client cache and sync barrel.
 - **Test fixtures:** `lib/__tests__/helpers/testFactories.ts`.

@@ -24,6 +24,7 @@ import {
   resolveIdentityForRequest,
   serializePublicDeviceIdentity,
 } from '@/lib/api/writeGuard';
+import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { enforceSubmissionQuotaAndIp, invalidateSystemStatusCache } from '@/lib/systemConfig';
 import { recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
@@ -52,9 +53,16 @@ export async function POST(
       req,
       maxBytes: API_BODY_LIMITS.FIX_BYTES,
       ip,
-      verifyTurnstile: true,
+      verifyTurnstile: 'optional',
     });
     if (!parsed.ok) return parsed.response;
+
+    const verifyBlock = enforceVerifiedSubmission({
+      req,
+      body: parsed.data,
+      turnstileVerified: parsed.turnstileVerified,
+    });
+    if (verifyBlock) return verifyBlock;
 
     const body = parsed.data;
     const schemaCheck = FixReportRequestSchema.safeParse(body);

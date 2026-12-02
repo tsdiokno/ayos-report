@@ -1,5 +1,6 @@
 import type { CompressionResult } from './imageCompressor';
 import { getSignedDeviceHeaders } from './deviceAuth';
+import { getVerifySessionHeaders } from './verifySession';
 import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from './constants';
 import { describeUpstreamError, withUpstreamRetry } from './upstreamRetry';
 import { markSystemQuotaReached } from '@/hooks/useSystemStatus';
@@ -100,6 +101,7 @@ export async function uploadDraftPhotoAndProbe451(params: {
       headers: {
         'Content-Type': 'application/json',
         ...signedHeaders,
+        ...getVerifySessionHeaders(),
       },
       credentials: 'same-origin',
       body: JSON.stringify({
@@ -172,6 +174,7 @@ export async function uploadDraftPhotoAndProbe451(params: {
       headers: {
         'Content-Type': 'application/json',
         ...probeHeaders,
+        ...getVerifySessionHeaders(),
       },
       credentials: 'same-origin',
       body: JSON.stringify({
@@ -270,6 +273,7 @@ export async function uploadCompressedPhotosToStorage(params: {
       headers: {
         'Content-Type': 'application/json',
         ...signedHeaders,
+        ...getVerifySessionHeaders(),
       },
       credentials: 'same-origin',
       body: JSON.stringify({

@@ -17,6 +17,7 @@ import {
   resolveIdentityForRequest,
   serializePublicDeviceIdentity,
 } from '@/lib/api/writeGuard';
+import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 import { recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 
@@ -44,8 +45,19 @@ export async function POST(
       req,
       maxBytes: API_BODY_LIMITS.VERIFY_BYTES,
       ip,
+      verifyTurnstile: 'optional',
     });
     if (!parsed.ok) return parsed.response;
+
+    // Un-confirming ("No, I haven't") only removes a confirmation, so it stays ungated.
+    if (parsed.data.verified !== false) {
+      const verifyBlock = enforceVerifiedSubmission({
+        req,
+        body: parsed.data,
+        turnstileVerified: parsed.turnstileVerified,
+      });
+      if (verifyBlock) return verifyBlock;
+    }
 
     const schemaCheck = VerifyReportRequestSchema.safeParse(parsed.data);
     if (!schemaCheck.success) {

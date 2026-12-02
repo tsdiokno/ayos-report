@@ -1,87 +1,19 @@
 /**
  * Server-only HMAC-SHA256 signing & constant-time verification for draft cleanup,
  * Stage 2 Cloudflare 451 probe clearance, Stage 3 AI clearance, and developer/webhook auth.
+ * Signing primitives live in `lib/api/hmacTokens.ts`; wire format is unchanged.
  */
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
+import {
+  constantTimeEqualString,
+  signPayload,
+  verifyPayload,
+} from '@/lib/api/hmacTokens';
 
 const DRAFT_TOKEN_TTL_MS = 30 * 60_000;
 const PROBE_TOKEN_TTL_MS = 30 * 60_000;
 const PHOTO_TOKEN_TTL_MS = 30 * 60_000;
-
-const globalForCsamTokens = globalThis as unknown as {
-  __civicReporterCsamTokenSecret?: string;
-};
-
-function getCsamTokenSigningSecret(): string {
-  const envSecret = (
-    process.env.DEVICE_AUTH_SECRET ||
-    process.env.TURNSTILE_SECRET_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.CSAM_ADMIN_SECRET ||
-    ''
-  ).trim();
-
-  if (envSecret) {
-    return crypto.createHash('sha256').update(`csam-pipeline:${envSecret}`).digest('hex');
-  }
-
-  if (!globalForCsamTokens.__civicReporterCsamTokenSecret) {
-    globalForCsamTokens.__civicReporterCsamTokenSecret = crypto.randomBytes(32).toString('hex');
-  }
-  return globalForCsamTokens.__civicReporterCsamTokenSecret;
-}
-
-function toBase64Url(buf: Buffer): string {
-  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromBase64Url(input: string): Buffer {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
-  const padLen = (4 - (padded.length % 4)) % 4;
-  return Buffer.from(padded + '='.repeat(padLen), 'base64');
-}
-
-function signPayload<T extends object>(scope: string, payload: T): string {
-  const encoded = toBase64Url(Buffer.from(JSON.stringify({ scope, ...payload }), 'utf-8'));
-  const sig = crypto
-    .createHmac('sha256', getCsamTokenSigningSecret())
-    .update(encoded)
-    .digest();
-  return `${encoded}.${toBase64Url(sig)}`;
-}
-
-function verifyPayload<T extends { scope: string; exp: number }>(
-  token: unknown,
-  expectedScope: string
-): T | null {
-  if (typeof token !== 'string' || !token.trim()) return null;
-  const parts = token.trim().split('.');
-  if (parts.length !== 2) return null;
-  const [encoded, providedSig] = parts;
-  if (!encoded || !providedSig) return null;
-
-  const expectedSig = crypto
-    .createHmac('sha256', getCsamTokenSigningSecret())
-    .update(encoded)
-    .digest();
-  const providedBuf = fromBase64Url(providedSig);
-  if (
-    providedBuf.length !== expectedSig.length ||
-    !crypto.timingSafeEqual(providedBuf, expectedSig)
-  ) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(fromBase64Url(encoded).toString('utf-8')) as T;
-    if (!parsed || parsed.scope !== expectedScope) return null;
-    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
 export function createDraftDeleteToken(params: { key: string; ipHash?: string }): string {
   return signPayload('draft_delete', {
@@ -156,13 +88,6 @@ export function verifyPhotoClearanceToken(
     return true;
   }
   return false;
-}
-
-function constantTimeEqualString(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf-8');
-  const bufB = Buffer.from(b, 'utf-8');
-  if (bufA.length !== bufB.length || bufA.length === 0) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 export function verifyConstantTimeBearer(req: NextRequest, expectedSecret: string): boolean {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { API_BODY_LIMITS, API_RATE_LIMITS, MAX_PRESIGN_IMAGE_BYTES } from '@/lib/constants';
-import { enforceWriteRateLimit, parseWriteBody } from '@/lib/api/writeGuard';
+import { enforceWriteRateLimit } from '@/lib/api/writeGuard';
+import { parseVerifiedPostingBody } from '@/lib/api/verifySessionGate';
 import { PresignUploadsRequestSchema } from '@/lib/moderation/schemas';
 import { zodErrorTo422Response } from '@/lib/moderation/serverResponse';
 import { createPresignedPutUrl, isR2Configured, mintMediaObjectKey } from '@/lib/r2Storage';
@@ -22,11 +23,10 @@ export async function POST(req: NextRequest) {
     );
     if (rateLimited) return rateLimited;
 
-    const parsed = await parseWriteBody({
+    const parsed = await parseVerifiedPostingBody({
       req,
-      maxBytes: API_BODY_LIMITS.PRESIGN_BYTES,
       ip,
-      verifyTurnstile: false,
+      maxBytes: API_BODY_LIMITS.PRESIGN_BYTES,
     });
     if (!parsed.ok) return parsed.response;
 

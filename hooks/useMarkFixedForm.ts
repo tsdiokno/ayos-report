@@ -22,6 +22,7 @@ import {
   uploadDraftPhotoAndProbe451,
 } from '@/lib/r2ClientUpload';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
+import { getVerifySessionToken } from '@/lib/verifySession';
 import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -38,7 +39,6 @@ export interface VoteFixedPayload {
   draftDeleteToken?: string;
   notes?: string;
   contributorAlias?: string;
-  turnstileToken?: string;
 }
 
 export interface VoteFixedResult {
@@ -71,8 +71,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const [notes, setNotes] = useState('');
   const [contributorAlias, setContributorAlias] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [errorTechnicalDetail, setErrorTechnicalDetail] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
@@ -126,8 +124,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setNotes('');
     setContributorAlias('');
     setIsSubmitting(false);
-    setTurnstileToken(null);
-    setTurnstileResetCounter((c) => c + 1);
     setErrorMessage('');
     setErrorTechnicalDetail('');
     setFieldErrors({});
@@ -345,7 +341,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         draftDeleteToken: hasPhoto ? activeDraft?.draftDeleteToken : undefined,
         notes: notes.trim() || undefined,
         contributorAlias: effectiveAlias,
-        turnstileToken: turnstileToken || undefined,
       });
 
       if (!res.success) {
@@ -369,7 +364,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         if (res.field) setFieldErrors({ [res.field]: msg });
         setErrorMessage(msg);
         setErrorTechnicalDetail(res.technicalDetail || '');
-        setTurnstileResetCounter((c) => c + 1);
         return;
       }
 
@@ -425,7 +419,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       return;
     }
 
-    if (isClientTurnstileEnabled && !turnstileToken) {
+    if (isClientTurnstileEnabled && !getVerifySessionToken()) {
       setErrorMessage('Please complete the human verification check before submitting.');
       return;
     }
@@ -461,8 +455,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setContributorAlias,
     isCompressing: photoPipeline.isCompressing,
     isSubmitting,
-    setTurnstileToken,
-    turnstileResetCounter,
     errorMessage,
     setErrorMessage,
     errorTechnicalDetail,

@@ -8,6 +8,7 @@ import {
   initDeviceAuth,
 } from '../deviceAuth';
 import { sanitizeUsername } from '../security';
+import { clearVerifySessionToken, getVerifySessionHeaders } from '../verifySession';
 import { formatReportTitle } from '../reportTitle';
 import { generateUniqueCanonicalId } from '../reportId';
 import type { ModerationErrorCode, ModerationField } from '../moderation/types';
@@ -48,10 +49,15 @@ async function rollbackAndParseRejection(
     terminal?: boolean;
     readOnly?: boolean;
     diagnostic?: string;
+    turnstileRequired?: boolean;
   };
   const msg = data.reason || data.message || data.error || fallbackMessage;
   if (res.status === 429 && data.readOnly) {
     markSystemQuotaReached(msg);
+  }
+  // Expired/missing verify session: drop the cached proof so the gate can re-mint one.
+  if (data.turnstileRequired) {
+    clearVerifySessionToken();
   }
   const httpLabel = `HTTP ${res.status}`;
   return {
@@ -96,6 +102,7 @@ async function postSignedMutationAndSyncAlias<
       headers: {
         'Content-Type': 'application/json',
         ...signedHeaders,
+        ...getVerifySessionHeaders(),
       },
       credentials: 'same-origin',
       body: JSON.stringify(payload),
@@ -266,7 +273,6 @@ export async function voteReportFixed(params: {
   draftDeleteToken?: string;
   notes?: string;
   contributorAlias?: string;
-  turnstileToken?: string;
 }): Promise<{
   success: boolean;
   isLikelyFixed: boolean;
@@ -289,7 +295,6 @@ export async function voteReportFixed(params: {
     draftDeleteToken,
     notes,
     contributorAlias,
-    turnstileToken,
   } = params;
   const db = getNormalizedDatabase();
   const client = getClientInteractionState();
@@ -395,7 +400,6 @@ export async function voteReportFixed(params: {
         contributorAlias: effectiveAlias,
         registeredUsername: !devSnap?.isLocked && cleanUser ? cleanUser : undefined,
         proofId: addedPhoto ? proofId : undefined,
-        turnstileToken,
       },
       previousClient: client,
       previousDb: db,
@@ -423,7 +427,6 @@ export async function voteReportFixed(params: {
 
 export async function addReport(
   newReport: UrbanReport,
-  turnstileToken?: string,
   candidateUsername?: string,
   moderationImageDataUrl?: string,
   clientClipChecked?: boolean,
@@ -515,7 +518,6 @@ export async function addReport(
         draftDeleteToken: moderationMeta?.draftDeleteToken,
         clientId: devSnap?.deviceId || client.clientId,
         registeredUsername: !devSnap?.isLocked && cleanUser ? cleanUser : undefined,
-        turnstileToken,
       },
       previousClient: client,
       previousDb: db,

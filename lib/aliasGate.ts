@@ -59,3 +59,71 @@ export function validateSubmitterAlias(params: {
 
   return { ok: true, alias: cleaned };
 }
+
+export type SubmissionGateState = 'alias' | 'turnstile' | 'ready' | 'blocked';
+
+export interface SubmissionGateResolution {
+  state: SubmissionGateState;
+  /** Alias that will be used for the write: the device-locked alias wins over a typed one. */
+  alias: string;
+  message?: string;
+}
+
+export const SUBMISSION_VERIFY_UNAVAILABLE_MESSAGE =
+  'Human verification is not configured on this deployment. Submissions are temporarily disabled.';
+
+/**
+ * Single entry gate for every submission surface (new report, fix proof, been-here confirm).
+ * Alias first, then Turnstile: nothing that spends a posting resource renders until `ready`.
+ */
+export function evaluateSubmissionGate(params: {
+  isUsernameLocked: boolean;
+  lockedUsername?: string | null;
+  alias: string;
+  isAliasConfirmed: boolean;
+  isTurnstileSatisfied: boolean;
+  isClientTurnstileEnabled: boolean;
+  isTurnstileMissingInProd: boolean;
+}): SubmissionGateResolution {
+  const {
+    isUsernameLocked,
+    lockedUsername,
+    alias,
+    isAliasConfirmed,
+    isTurnstileSatisfied,
+    isClientTurnstileEnabled,
+    isTurnstileMissingInProd,
+  } = params;
+
+  if (isTurnstileMissingInProd) {
+    return { state: 'blocked', alias: '', message: SUBMISSION_VERIFY_UNAVAILABLE_MESSAGE };
+  }
+
+  const lockedAlias = isUsernameLocked ? sanitizeUsername(lockedUsername) : '';
+  if (isUsernameLocked && lockedAlias) {
+    if (isClientTurnstileEnabled && !isTurnstileSatisfied) {
+      return { state: 'turnstile', alias: lockedAlias };
+    }
+    return { state: 'ready', alias: lockedAlias };
+  }
+
+  if (!isAliasConfirmed) {
+    return { state: 'alias', alias: '' };
+  }
+
+  const aliasCheck = validateSubmitterAlias({
+    isUsernameLocked: false,
+    rawAlias: alias,
+    requireNonEmptyPrompt: false,
+    enforceNonAnonymous: true,
+  });
+  if (!aliasCheck.ok) {
+    return { state: 'alias', alias: '', message: aliasCheck.message };
+  }
+
+  if (isClientTurnstileEnabled && !isTurnstileSatisfied) {
+    return { state: 'turnstile', alias: aliasCheck.alias };
+  }
+
+  return { state: 'ready', alias: aliasCheck.alias };
+}

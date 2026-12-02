@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientIp } from '@/lib/serverSecurity';
+import { getClientIp, hashClientIp, isTurnstileEnabled, verifyTurnstileToken } from '@/lib/serverSecurity';
 import { PersistenceConfigError } from '@/lib/db/serverStore';
+import { createVerifySessionToken } from '@/lib/api/verifySession';
 import { DeviceSessionPostSchema } from '@/lib/moderation/schemas';
 import { moderateText } from '@/lib/moderation/text';
 import {
@@ -80,6 +81,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Optional Turnstile exchange: a verified token unlocks a short-lived verify session
+    // that every posting endpoint accepts instead of burning a fresh challenge.
+    const turnstileToken =
+      typeof schemaCheck.data.turnstileToken === 'string'
+        ? schemaCheck.data.turnstileToken.trim()
+        : '';
+    if (turnstileToken) {
+      const turnstileCheck = await verifyTurnstileToken(turnstileToken, ip);
+      if (!turnstileCheck.ok) {
+        return NextResponse.json(
+          { error: turnstileCheck.error, turnstileRequired: true },
+          { status: turnstileCheck.status }
+        );
+      }
+    }
+
     const candidateUsername =
       typeof schemaCheck.data.username === 'string' ? schemaCheck.data.username : null;
 
@@ -91,9 +108,19 @@ export async function POST(req: NextRequest) {
     });
     if (!identityRes.ok) return identityRes.response;
 
+    const verifySession =
+      turnstileToken || !isTurnstileEnabled()
+        ? createVerifySessionToken({
+            deviceId: identityRes.identity.deviceId,
+            ipHash: await hashClientIp(ip),
+          })
+        : null;
+
     const res = NextResponse.json({
       ...serializePublicDeviceIdentity(identityRes.identity),
       invalidatedDevSession: Boolean(identityRes.invalidatedDevSession),
+      verifySessionToken: verifySession?.token,
+      verifySessionExpiresAt: verifySession?.expiresAt,
     });
 
     attachResolvedDeviceCookie(res, identityRes.identity);

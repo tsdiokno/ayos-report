@@ -20,6 +20,7 @@ import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
 import { buildModeration422Response } from '@/lib/moderation/serverResponse';
 import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
 import { checkRateLimit, getClientIp, hashClientIp, readJsonBodyWithLimit } from '@/lib/serverSecurity';
+import { enforceVerifySession } from '@/lib/api/verifySessionGate';
 import { getEffectiveRateLimitMax, recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { getCachedThrottleStage, getSystemStatus } from '@/lib/systemConfig';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
@@ -70,6 +71,9 @@ export async function POST(req: NextRequest) {
     if (!parsedBody.ok) {
       return NextResponse.json({ ok: false, error: parsedBody.error }, { status: parsedBody.status });
     }
+
+    const verifyBlock = enforceVerifySession({ req, body: parsedBody.data });
+    if (verifyBlock) return verifyBlock;
 
     const reqCheck = AnalyzePhotoRequestSchema.safeParse(parsedBody.data);
     if (!reqCheck.success) {

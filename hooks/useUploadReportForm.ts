@@ -51,6 +51,7 @@ import {
   uploadDraftPhotoAndProbe451,
 } from '@/lib/r2ClientUpload';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
+import { getVerifySessionToken } from '@/lib/verifySession';
 import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -67,7 +68,6 @@ interface UseUploadReportFormOptions {
   onClose: () => void;
   onSubmitReport: (
     report: UrbanReport,
-    turnstileToken?: string,
     candidateUsername?: string,
     moderationImageDataUrl?: string,
     clientClipChecked?: boolean,
@@ -137,8 +137,6 @@ export function useUploadReportForm({
   } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isConfirmingExisting, setIsConfirmingExisting] = useState(false);
   const [aliasPromptMode, setAliasPromptMode] = useState<
@@ -229,7 +227,6 @@ export function useUploadReportForm({
     draftR2Ref.current = null;
     photoClearanceTokenRef.current = null;
     setIsPhotoVerified(false);
-    setTurnstileToken(null);
     if (activeDraft) {
       void deleteUnsubmittedDraftPhoto({
         r2Key: activeDraft.r2Key,
@@ -431,8 +428,6 @@ export function useUploadReportForm({
     setValidationFailure(null);
     setFieldErrors({});
     setTerminalBlockMessage('');
-    setTurnstileToken(null);
-    setTurnstileResetCounter((c) => c + 1);
     setIsSubmitting(false);
     setAliasPromptMode(null);
     setImageDataUrl(IS_DUMMY_MODE_ENABLED ? DEFAULT_PRESET_URL : '');
@@ -1157,7 +1152,6 @@ export function useUploadReportForm({
       const activeDraft = draftR2Ref.current;
       const result = await onSubmitReport(
         newReport,
-        turnstileToken || undefined,
         chosenUsername,
         moderationImageDataUrl || undefined,
         primaryPipeline.clientClipChecked,
@@ -1198,7 +1192,6 @@ export function useUploadReportForm({
           rawMessage: msg,
           field: result.field,
         });
-        setTurnstileResetCounter((c) => c + 1);
         return;
       }
       draftR2Ref.current = null;
@@ -1241,7 +1234,7 @@ export function useUploadReportForm({
       description,
       isTurnstileMissingInProd,
       isClientTurnstileEnabled,
-      turnstileToken,
+      verificationProof: getVerifySessionToken(),
     });
     if (!preCheck.ok) {
       if (preCheck.field) {
@@ -1360,8 +1353,6 @@ export function useUploadReportForm({
     fieldErrors,
     setFieldErrors,
     terminalBlockMessage,
-    setTurnstileToken,
-    turnstileResetCounter,
     isSubmitting,
     isConfirmingExisting,
     aliasPromptMode,

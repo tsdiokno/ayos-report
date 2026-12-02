@@ -5,13 +5,13 @@ import { MapPin, CheckCircle2 } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
 import { sanitizeUsername } from '@/lib/security';
-import { DeviceNameField } from './DeviceNameField';
 import { UsernamePromptDialog } from './UsernamePromptDialog';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader } from './ModalPrimitives';
+import { SubmissionGate } from './SubmissionGate';
 import { resolveEffectiveAlias, validateSubmitterAlias } from '@/lib/aliasGate';
-import { ALIAS_PLACEHOLDER } from '@/lib/constants';
+import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
 
 interface BeenHereModalProps {
@@ -40,6 +40,10 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAliasPromptOpen, setIsAliasPromptOpen] = useState(false);
+  const gate = useSubmissionGate({
+    action: 'confirm_report',
+    onAliasConfirmed: (confirmedAlias) => setNameInput(confirmedAlias),
+  });
 
   const handleClose = () => {
     setErrorMessage('');
@@ -90,6 +94,7 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
 
   const handleYes = async () => {
     if (isConfirmed || isSubmitting) return;
+    if (!gate.isReady) return;
     if (!isUsernameLocked && !sanitizeUsername(nameInput)) {
       setIsAliasPromptOpen(true);
       return;
@@ -174,16 +179,6 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
             </p>
           </div>
 
-          {(isUsernameLocked || Boolean(sanitizeUsername(nameInput))) && (
-            <DeviceNameField
-              value={nameInput}
-              onChange={setNameInput}
-              placeholder={ALIAS_PLACEHOLDER}
-              focusBorderClass="focus:border-yellow-400"
-              label="Your Alias"
-            />
-          )}
-
           {errorMessage && <AlertBanner message={errorMessage} />}
 
           {/* Buttons depending on confirmation state */}
@@ -208,11 +203,12 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
               </Button>
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 pt-2">
-              <Button
-                variant="default"
-                size="md"
-                onClick={handleYes}
+            <SubmissionGate gate={gate} intro="Choose the alias tied to this device before confirming.">
+              <div className="flex items-center gap-2.5 pt-2">
+                <Button
+                  variant="default"
+                  size="md"
+                  onClick={handleYes}
                 disabled={isSubmitting}
                 className="flex-1"
               >
@@ -226,7 +222,8 @@ export const BeenHereModal: React.FC<BeenHereModalProps> = ({
               >
                 Cancel
               </Button>
-            </div>
+              </div>
+            </SubmissionGate>
           )}
         </div>
     </ModalShell>

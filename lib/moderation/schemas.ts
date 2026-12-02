@@ -134,6 +134,7 @@ export const DeviceSessionPostSchema = z.object({
   deviceId: SafeIdSchema.optional(),
   clientId: SafeIdSchema.optional(),
   username: z.string().trim().max(64).optional(),
+  turnstileToken: z.string().trim().max(4096).optional(),
 });
 
 export const AnalyzePhotoRequestSchema = z

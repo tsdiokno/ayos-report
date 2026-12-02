@@ -6,18 +6,18 @@ import { IssueCategory, AgencyId, UrbanReport } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { LocationMapPicker } from './LocationMapPicker';
-import { sanitizeUsername } from '@/lib/security';
-import { DeviceNameField } from './DeviceNameField';
 import { UsernamePromptDialog } from './UsernamePromptDialog';
-import { TurnstileWidget, isTurnstileMissingInProd } from './TurnstileWidget';
+import { SubmissionGate } from './SubmissionGate';
+import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { PhotoUploadSection } from './upload/PhotoUploadSection';
 import { DuplicateMatchBanner } from './upload/DuplicateMatchBanner';
 import { UploadSuccessView } from './upload/UploadSuccessView';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
-import { ALIAS_PLACEHOLDER, REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
+import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
+import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
 
 interface UploadModalProps {
@@ -25,7 +25,6 @@ interface UploadModalProps {
   onClose: () => void;
   onSubmitReport: (
     report: UrbanReport,
-    turnstileToken?: string,
     candidateUsername?: string,
     moderationImageDataUrl?: string,
     clientClipChecked?: boolean,
@@ -55,6 +54,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     onSubmitReport,
     existingReports,
     onUpvoteExistingReport,
+  });
+  const gate = useSubmissionGate({
+    action: 'create_report',
+    onAliasConfirmed: (confirmedAlias) => form.setReporterName(confirmedAlias),
   });
 
   // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
@@ -140,6 +143,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             />
           )}
 
+          <SubmissionGate gate={gate}>
           <PhotoUploadSection
             imageDataUrl={form.imageDataUrl}
             imageSizeKb={form.imageSizeKb}
@@ -448,38 +452,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           </div>
           )}
 
-          {hasStagedPhoto && (form.isUsernameLocked ||
-            Boolean(sanitizeUsername(form.reporterName)) ||
-            Boolean(form.fieldErrors.username)) && (
-            <DeviceNameField
-              value={form.reporterName}
-              onChange={(val) => {
-                form.setReporterName(val);
-                if (form.fieldErrors.username) {
-                  form.setFieldErrors((prev) => ({ ...prev, username: undefined }));
-                }
-                if (form.submitError || form.validationFailure) form.clearValidationErrors();
-              }}
-              placeholder={ALIAS_PLACEHOLDER}
-              focusBorderClass="focus:border-yellow-400"
-              label="Your Alias"
-              error={form.fieldErrors.username}
-            />
-          )}
-
-          {hasStagedPhoto && (
-          <TurnstileWidget
-            action="create_report"
-            resetCounter={form.turnstileResetCounter}
-            onTokenChange={(token) => {
-              form.setTurnstileToken(token);
-              if (token && (form.submitError || form.validationFailure)) {
-                form.clearValidationErrors();
-              }
-            }}
-          />
-          )}
-
           {form.submitError && !isSubmitErrorShownInline && (
             <AlertBanner
               message={form.validationFailure?.message || form.submitError}
@@ -516,6 +488,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               </span>
             </Button>
           </div>
+          </SubmissionGate>
         </form>
       )}
 
