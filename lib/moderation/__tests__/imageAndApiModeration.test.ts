@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   installEnvGuard,
   installReadOnlyServerStore,
+  makeEmptyDbState,
   makeJsonPostRequest,
 } from '@/lib/__tests__/helpers/testFactories';
 
@@ -27,7 +28,8 @@ import {
 } from '../image/canvasBlankCheck';
 import { evaluateClipScores } from '../image/clipClassifier';
 import { moderateServerImage } from '../image/serverImageModeration';
-import { getConfiguredVisionProviderId } from '../image/visionProvider';
+import { getConfiguredVisionProviderId, resolveVisionProvider } from '../image/visionProvider';
+import { openRouterVisionProvider } from '../image/providers/openRouterVision';
 import {
   clearAnalyzePhotoCacheForTests,
   runSingleCallVisionAnalysis,
@@ -36,6 +38,8 @@ import { withModelFallback } from '@/lib/upstreamRetry';
 import { POST as createReportPost } from '@/app/api/reports/route';
 import { POST as fixReportPost } from '@/app/api/reports/[id]/fix/route';
 import { POST as verifyReportPost } from '@/app/api/reports/[id]/verify/route';
+import { POST as analyzePhotoPost } from '@/app/api/gemini/analyze-photo/route';
+import { createPhotoClearanceToken } from '@/lib/csam/tokens';
 
 function makeSolidRgba(r: number, g: number, b: number, count = 32 * 32): Uint8ClampedArray {
   const arr = new Uint8ClampedArray(count * 4);
@@ -345,6 +349,95 @@ describe('withModelFallback (Gemini 503 handling)', () => {
   });
 });
 
+describe('one combined AI vision call per photo', () => {
+  const originalFetch = global.fetch;
+  const store = installReadOnlyServerStore();
+  installEnvGuard(
+    ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'CIVICREPORTER_CSAM_HASH_BLOCKLIST'],
+    () => {
+      global.fetch = originalFetch;
+    }
+  );
+
+  const VALID_VISION_JSON = JSON.stringify({
+    safetyAndSpamStatus: 'valid_civic_issue',
+    spamConfidence: 0.95,
+    rejectionReason: '',
+    category: 'roads_potholes',
+    description: 'Deep pothole in the outer asphalt lane',
+    visualEnvironment: 'major_highway_arterial',
+    visualContextEvidence: 'Broken asphalt beside the curb',
+  });
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    clearAnalyzePhotoCacheForTests();
+    store.setDbState(makeEmptyDbState());
+  });
+
+  it('reuses the upload-time clearance token so the submit gate makes no second AI call', async () => {
+    process.env.GEMINI_API_KEY = 'gem-test';
+    const frame = Buffer.from('single-call-frame-bytes');
+    const dataUrl = `data:image/webp;base64,${frame.toString('base64')}`;
+
+    generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+    const analyzeRes = await analyzePhotoPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/gemini/analyze-photo',
+        { imageDataUrl: dataUrl },
+        { 'x-forwarded-for': '127.0.0.21' }
+      )
+    );
+    expect(analyzeRes.status).toBe(200);
+    const analyzeJson = await analyzeRes.json();
+    expect(analyzeJson.ok).toBe(true);
+    expect(analyzeJson.photoClearanceToken).toBeTruthy();
+    // Stage 3: exactly one combined call (spam status + category + description).
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+    process.env.OPENAI_API_KEY = 'sk-test-never-called';
+
+    const gate = await moderateServerImage({
+      moderationImageDataUrl: dataUrl,
+      clientClipChecked: false,
+      photoClearanceToken: analyzeJson.photoClearanceToken,
+    });
+
+    // Submit-time gate short-circuits: no OpenAI moderation, no second vision call.
+    expect(gate).toEqual({ ok: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a byte-bound clearance token without any AI call', async () => {
+    const payload = Buffer.from('byte-bound-frame');
+    const dataUrl = `data:image/jpeg;base64,${payload.toString('base64')}`;
+    process.env.OPENAI_API_KEY = 'sk-test-never-called';
+    process.env.GEMINI_API_KEY = 'gem-test-never-called';
+
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    // The token must be bound to the raw bytes, which is what the gate recomputes.
+    const token = createPhotoClearanceToken({
+      imageSha256: createHash('sha256').update(payload).digest('hex'),
+    });
+
+    const result = await moderateServerImage({
+      moderationImageDataUrl: dataUrl,
+      clientClipChecked: false,
+      photoClearanceToken: token,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(generateContentMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
   const originalFetch = global.fetch;
   const frameDataUrl = `data:image/jpeg;base64,${Buffer.from('provider-frame').toString('base64')}`;
@@ -356,6 +449,7 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
       'IMAGE_VISION_PROVIDER',
       'OPENROUTER_API_KEY',
       'OPENROUTER_MODEL',
+      'WORKERS_AI_VISION_MODEL',
     ],
     () => {
       global.fetch = originalFetch;
@@ -368,6 +462,7 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
   });
 
   it('defaults to gemini when IMAGE_VISION_PROVIDER is unset or unknown', () => {
+    delete process.env.IMAGE_VISION_PROVIDER;
     expect(getConfiguredVisionProviderId()).toBe('gemini');
     process.env.IMAGE_VISION_PROVIDER = 'not-a-provider';
     expect(getConfiguredVisionProviderId()).toBe('gemini');
@@ -380,18 +475,20 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
 
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                safetyAndSpamStatus: 'spam_ad_or_promo',
-                spamConfidence: 0.95,
-              }),
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  safetyAndSpamStatus: 'spam_ad_or_promo',
+                  spamConfidence: 0.95,
+                }),
+              },
             },
-          },
-        ],
-      }),
+          ],
+        }),
     });
     global.fetch = fetchSpy as unknown as typeof fetch;
 
@@ -413,7 +510,11 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
     process.env.IMAGE_VISION_PROVIDER = 'openrouter';
     process.env.OPENROUTER_API_KEY = 'sk-or-test';
     process.env.OPENROUTER_MODEL = 'test/vision-model';
-    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 429 }) as unknown as typeof fetch;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => '',
+    }) as unknown as typeof fetch;
 
     expect(
       await moderateServerImage({ moderationImageDataUrl: frameDataUrl, clientClipChecked: false })
@@ -429,6 +530,111 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
       await moderateServerImage({ moderationImageDataUrl: frameDataUrl, clientClipChecked: false })
     ).toEqual({ ok: true });
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('vision provider parity (error handling & diagnostic grammar)', () => {
+  const originalFetch = global.fetch;
+  const input = {
+    mimeType: 'image/webp',
+    base64: Buffer.from('parity-frame').toString('base64'),
+    bytes: Buffer.from('parity-frame'),
+  };
+
+  installEnvGuard(
+    ['GEMINI_API_KEY', 'IMAGE_VISION_PROVIDER', 'OPENROUTER_API_KEY', 'OPENROUTER_MODEL'],
+    () => {
+      global.fetch = originalFetch;
+      vi.restoreAllMocks();
+    }
+  );
+
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it('marks a missing OpenRouter credential as a non-retryable configuration error', async () => {
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.OPENROUTER_MODEL;
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+
+    expect(await resolveVisionProvider().analyze(input)).toEqual({
+      status: 'skipped',
+      retryable: false,
+      diagnostic: 'OpenRouter: OPENROUTER_API_KEY is not configured',
+    });
+  });
+
+  it('marks a missing Workers AI binding as a non-retryable configuration error', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'workers-ai';
+
+    expect(await resolveVisionProvider().analyze(input)).toEqual({
+      status: 'skipped',
+      retryable: false,
+      diagnostic: 'Workers AI: binding "AI" is not available in this runtime',
+    });
+  });
+
+  it('uses the shared UpstreamApiError grammar for OpenRouter HTTP failures', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({ error: { message: 'rate limited' } }),
+    }) as unknown as typeof fetch;
+
+    const outcome = await resolveVisionProvider().analyze(input);
+    expect(outcome.status).toBe('skipped');
+    if (outcome.status === 'skipped') {
+      expect(outcome.diagnostic).toBe('OpenRouter HTTP 429 after 1 attempt');
+      expect(outcome.retryable).toBeUndefined();
+    }
+  });
+
+  it('maps an OpenRouter content filter to the same rejection as Gemini', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          choices: [{ finish_reason: 'content_filter', message: { content: '' } }],
+        }),
+    }) as unknown as typeof fetch;
+
+    const outcome = await resolveVisionProvider().analyze(input);
+    expect(outcome.status).toBe('rejected');
+    if (outcome.status === 'rejected') expect(outcome.rejection.code).toBe('NSFW_OR_EXPLICIT');
+  });
+
+  it('reports malformed responses identically across providers', async () => {
+    process.env.GEMINI_API_KEY = 'gem-test';
+    generateContentMock.mockResolvedValueOnce({ text: 'not-json' });
+    const gemini = await runSingleCallVisionAnalysis({
+      mimeType: input.mimeType,
+      base64: input.base64,
+    });
+
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: 'not-json' } }] }),
+    }) as unknown as typeof fetch;
+    const openRouter = await openRouterVisionProvider.analyze(input);
+
+    expect(gemini.status).toBe('skipped');
+    expect(openRouter.status).toBe('skipped');
+    if (gemini.status === 'skipped' && openRouter.status === 'skipped') {
+      expect(gemini.diagnostic).toBe(openRouter.diagnostic);
+      expect(gemini.diagnostic).toContain('no JSON object');
+    }
   });
 });
 

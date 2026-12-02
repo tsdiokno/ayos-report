@@ -144,14 +144,20 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
           <SubmissionGate gate={gate}>
           <PhotoUploadSection
-            imageDataUrl={form.imageDataUrl}
+            previewUrl={form.previewUrl}
+            phase={form.photoCheckPhase}
+            verifyStageLabel={
+              form.isCompressing
+                ? 'Compressing photo…'
+                : form.isModeratingPhoto
+                  ? 'Checking photo…'
+                  : form.isAnalyzingPhoto
+                    ? 'Checking photo with AI…'
+                    : undefined
+            }
             imageSizeKb={form.imageSizeKb}
-            isCompressing={form.isCompressing}
-            isModeratingPhoto={form.isModeratingPhoto}
-            isAnalyzingPhoto={form.isAnalyzingPhoto}
             isExtractingLocation={form.isExtractingLocation}
             requiresExplicitPhPin={hasStagedPhoto && form.requiresExplicitPhPin}
-            aiAnalysisSkipped={hasStagedPhoto && form.aiAnalysisSkipped}
             hasUserPinnedInPh={form.hasUserPinnedInPh}
             isMapPinInPh={form.isMapPinInPh}
             detectedLocationMeta={form.detectedLocationMeta}
@@ -162,6 +168,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             photoErrorDetail={
               form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
             }
+            onRetryPhoto={() => {
+              if (form.photoCheckPhase === 'upload_failed') {
+                void form.handleRetryPhotoUpload();
+              } else {
+                void form.handleRetryPhotoCheck();
+              }
+            }}
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />

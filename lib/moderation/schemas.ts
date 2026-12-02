@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ISSUE_CATEGORIES } from '@/lib/types';
+import { IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
 import { MAX_IMAGE_DATA_URL_LENGTH, SAFE_ID_REGEX } from '@/lib/security';
 
 const SafeIdSchema = z.string().trim().regex(SAFE_ID_REGEX, 'Invalid identifier.');
@@ -142,7 +143,7 @@ export const AnalyzePhotoRequestSchema = z
     imageDataUrl: z
       .string()
       .trim()
-      .max(220 * 1024, 'Analysis photo frame exceeds maximum allowed size.')
+      .max(IMAGE_ANALYSIS_MAX_DATA_URL_CHARS, 'Analysis photo frame exceeds maximum allowed size.')
       .optional(),
     r2Key: R2MediaKeySchema.optional(),
     csamProbeToken: BoundedTokenSchema.optional(),
@@ -170,6 +171,18 @@ export const AnalyzePhotoSafetySpamStatuses = [
 
 export type AnalyzePhotoSafetySpamStatus = (typeof AnalyzePhotoSafetySpamStatuses)[number];
 
+// Shared by the zod schema, the Gemini responseSchema, and the OpenRouter JSON Schema so the
+// three cannot drift apart.
+export const AnalyzePhotoVisualEnvironments = [
+  'narrow_alley_eskinita',
+  'residential_side_street',
+  'major_highway_arterial',
+  'transit_station_facility',
+  'unknown',
+] as const;
+
+export type AnalyzePhotoVisualEnvironment = (typeof AnalyzePhotoVisualEnvironments)[number];
+
 export const AnalyzePhotoResponseSchema = z
   .object({
     category: z.enum(ISSUE_CATEGORIES).optional(),
@@ -177,15 +190,7 @@ export const AnalyzePhotoResponseSchema = z
     safetyAndSpamStatus: z.enum(AnalyzePhotoSafetySpamStatuses).optional(),
     spamConfidence: z.number().min(0).max(1).optional(),
     rejectionReason: z.string().trim().max(180).optional(),
-    visualEnvironment: z
-      .enum([
-        'narrow_alley_eskinita',
-        'residential_side_street',
-        'major_highway_arterial',
-        'transit_station_facility',
-        'unknown',
-      ])
-      .optional(),
+    visualEnvironment: z.enum(AnalyzePhotoVisualEnvironments).optional(),
     visualContextEvidence: z.string().trim().max(120).optional(),
   })
   .superRefine((data, ctx) => {

@@ -33,6 +33,11 @@ function getLocalCsamHashBlocklist(): Set<string> {
   return new Set(raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
 }
 
+/** True when a local hash blocklist is configured (optional env). */
+export function hasLocalCsamHashBlocklist(): boolean {
+  return getLocalCsamHashBlocklist().size > 0;
+}
+
 function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string; bytes: Buffer } | null {
   const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
     dataUrl.trim()

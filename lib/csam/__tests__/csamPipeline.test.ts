@@ -132,6 +132,62 @@ describe('Cloudflare CSAM 451 scan, anti-spam waterfall, takedown & PH legal art
     expect(typeof analyzeJson.photoClearanceToken).toBe('string');
   });
 
+  it('keeps R2 as end storage when Cloudflare CSAM is not configured', async () => {
+    // R2 configured, CSAM probe deliberately absent: the two configs are independent.
+    process.env.R2_ACCOUNT_ID = 'test-account';
+    process.env.R2_ACCESS_KEY_ID = 'test-key';
+    process.env.R2_SECRET_ACCESS_KEY = 'test-secret';
+    process.env.R2_BUCKET_NAME = 'civicreporter-media';
+    process.env.DEVICE_AUTH_SECRET = 'test-device-secret-32-chars-minimum-len';
+    delete process.env.CLOUDFLARE_CSAM_PROBE_BASE_URL;
+    delete process.env.CLOUDFLARE_CSAM_SCAN_ENABLED;
+
+    expect(isCloudflareCsamScanEnabled()).toBe(false);
+
+    const presignRes = await presignPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/uploads/presign',
+        { folder: 'reports', files: [{ contentType: 'image/webp', bytes: 12000 }] },
+        { 'x-forwarded-for': '127.0.20.5' }
+      )
+    );
+    expect(presignRes.status).toBe(200);
+    const presignJson = await presignRes.json();
+    // R2 is the end storage: an upload target must be issued even without CSAM.
+    expect(presignJson.mode).toBe('r2');
+    expect(presignJson.csamScanEnabled).toBe(false);
+    expect(presignJson.uploads).toHaveLength(1);
+    expect(typeof presignJson.uploads[0].draftDeleteToken).toBe('string');
+
+    // Stage 3 runs on the bounded frame + r2Key without any probe clearance token.
+    process.env.GEMINI_API_KEY = 'gem-test';
+    generateContentMock.mockResolvedValueOnce({
+      text: JSON.stringify({
+        safetyAndSpamStatus: 'valid_civic_issue',
+        category: 'flooding_drainage',
+        description: 'Standing floodwater submerging the roadside curb',
+        visualEnvironment: 'residential_side_street',
+        visualContextEvidence: 'Visible flooded street surface',
+      }),
+    });
+
+    const analyzeRes = await analyzePhotoPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/gemini/analyze-photo',
+        {
+          imageDataUrl: `data:image/webp;base64,${Buffer.from('ok-webp-frame').toString('base64')}`,
+          r2Key: 'reports/1790000000001-probefree.webp',
+        },
+        { 'x-forwarded-for': '127.0.20.6' }
+      )
+    );
+    expect(analyzeRes.status).toBe(200);
+    const analyzeJson = await analyzeRes.json();
+    expect(analyzeJson.ok).toBe(true);
+    expect(typeof analyzeJson.photoClearanceToken).toBe('string');
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
   it('halts immediately on HTTP 451 with zero Gemini calls, quarantines R2 media, and builds RA 11930/10175/9775 artifacts', async () => {
     enableMockR2AndCloudflareCsamEnv();
     process.env.GEMINI_API_KEY = 'gem-never-called';

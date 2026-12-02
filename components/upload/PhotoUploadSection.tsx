@@ -1,13 +1,15 @@
 'use client';
 
 import React from 'react';
-import { AlertTriangle, Camera, Image as ImageIcon, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Camera, Image as ImageIcon } from 'lucide-react';
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
 import { formatCoordPair } from '@/lib/phBounds';
 import { PhotoLocationMetadata } from '@/lib/photoMetadata';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
 import { TechnicalDetailLine } from '../ModalPrimitives';
+import { getPhotoRetryCopy, type PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import { PhotoPreviewFrame } from './PhotoPreviewFrame';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
   ? [
@@ -18,12 +20,13 @@ const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
   : [];
 
 interface PhotoUploadSectionProps {
-  imageDataUrl: string;
+  /** Local preview URL (object URL → compressed frame). Falls back to the submitted image. */
+  previewUrl: string;
+  /** Single verification phase driving the continuous spinner overlay. */
+  phase: PhotoCheckPhase;
+  /** Optional stage hint shown under the spinner while verifying. */
+  verifyStageLabel?: string;
   imageSizeKb?: number;
-  isCompressing: boolean;
-  isModeratingPhoto: boolean;
-  isAnalyzingPhoto?: boolean;
-  aiAnalysisSkipped?: boolean;
   isExtractingLocation: boolean;
   requiresExplicitPhPin: boolean;
   hasUserPinnedInPh: boolean;
@@ -32,17 +35,17 @@ interface PhotoUploadSectionProps {
   photoError?: string;
   photoErrorStage?: string;
   photoErrorDetail?: string;
+  /** Offered after a retryable failure ("Retry upload" / "Check photo again"). */
+  onRetryPhoto?: () => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
 
 export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
-  imageDataUrl,
+  previewUrl,
+  phase,
+  verifyStageLabel,
   imageSizeKb = 0,
-  isCompressing,
-  isModeratingPhoto,
-  isAnalyzingPhoto = false,
-  aiAnalysisSkipped = false,
   isExtractingLocation,
   requiresExplicitPhPin,
   hasUserPinnedInPh,
@@ -51,9 +54,12 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   photoError,
   photoErrorStage,
   photoErrorDetail,
+  onRetryPhoto,
   onFileChange,
   onPresetSelect,
 }) => {
+  const isVerifying = phase === 'verifying';
+  const retryCopy = getPhotoRetryCopy(phase);
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -61,48 +67,21 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           Photo <span className="text-stone-500 font-semibold">(1 max, WebP)</span>
         </label>
         <div className="flex items-center gap-2">
-          {imageSizeKb > 0 && !isModeratingPhoto && !isAnalyzingPhoto && (
+          {imageSizeKb > 0 && !isVerifying && (
             <span className="text-[11px] font-mono text-stone-500 tabular-nums">
               {imageSizeKb} KB WebP
-            </span>
-          )}
-          {isModeratingPhoto && (
-            <span className="text-[11px] font-medium text-stone-500">
-              Checking photo...
-            </span>
-          )}
-          {!isModeratingPhoto && isAnalyzingPhoto && (
-            <span className="text-[11px] font-medium text-stone-500">
-              Checking photo with AI...
             </span>
           )}
         </div>
       </div>
 
       <div className="border border-stone-200 rounded-xl bg-stone-100 p-2.5 space-y-2.5">
-        <div className="relative w-full aspect-[16/9] rounded-xl overflow-hidden bg-stone-50 flex items-center justify-center border border-stone-200">
-          {imageDataUrl ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={imageDataUrl}
-              alt="Uploaded proof"
-              className="w-full h-full object-cover"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="text-stone-400 text-xs flex flex-col items-center">
-              <Camera className="w-7 h-7 mb-1 text-stone-400" />
-              <span>Upload a photo</span>
-            </div>
-          )}
-
-          {isCompressing && (
-            <div className="absolute inset-0 bg-stone-950/80 flex items-center justify-center text-xs text-stone-50 gap-2">
-              <RefreshCw className="w-4 h-4 animate-spin text-yellow-400" />
-              <span>Compressing WebP...</span>
-            </div>
-          )}
-        </div>
+        <PhotoPreviewFrame
+          previewUrl={previewUrl}
+          phase={phase}
+          stageLabel={verifyStageLabel}
+          hasError={Boolean(photoError)}
+        />
 
         {/* Upload Buttons: Environment Camera + Gallery Picker */}
         <div className="flex flex-wrap items-center gap-2.5">
@@ -146,7 +125,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
             <div className="w-full flex items-center gap-2 overflow-x-auto py-1.5 px-1">
               <span className="text-[10px] text-stone-500 shrink-0 font-medium">Sample:</span>
               {SAMPLE_PHOTO_PRESETS.map((p) => {
-                const isActive = imageDataUrl === p.url;
+                const isActive = previewUrl === p.url;
                 return (
                   <Button
                     key={p.name}
@@ -183,28 +162,33 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
         </div>
       )}
 
-      {imageDataUrl && !isCompressing && !isModeratingPhoto && !isAnalyzingPhoto && aiAnalysisSkipped && (
+      {retryCopy && (
         <div
           role="status"
-          className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start gap-2.5"
+          className="p-3 rounded-xl border border-stone-200 bg-stone-100 text-stone-800 text-xs flex items-start justify-between gap-2.5"
         >
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="font-bold">AI infrastructure check could not run</div>
-            <p className="text-[11px] leading-snug opacity-90">
-              The photo could not be confirmed as an infrastructure photo right now. Make sure it
-              shows the street issue clearly, then review the description and category before
-              posting.
-            </p>
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="font-bold">{retryCopy.title}</div>
+              <p className="text-[11px] leading-snug opacity-90">{retryCopy.body}</p>
+            </div>
           </div>
+          {onRetryPhoto && (
+            <Button
+              variant="surface"
+              size="xs"
+              onClick={onRetryPhoto}
+              className="shrink-0 whitespace-nowrap"
+            >
+              {retryCopy.action}
+            </Button>
+          )}
         </div>
       )}
 
       {/* Metadata verification flag for outside-PH or missing EXIF photos */}
-      {imageDataUrl &&
-        !isCompressing &&
-        !isModeratingPhoto &&
-        !isAnalyzingPhoto &&
+      {previewUrl &&
+        !isVerifying &&
         !isExtractingLocation &&
         requiresExplicitPhPin && (
         <div

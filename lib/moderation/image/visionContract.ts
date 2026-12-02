@@ -14,6 +14,7 @@ import {
 } from '@/lib/moderation/schemas';
 import { sanitizeText } from '@/lib/security';
 import { ISSUE_CATEGORIES, type IssueCategory, type VisualRoadEnvironment } from '@/lib/types';
+import { describeUpstreamError, UpstreamApiError } from '@/lib/upstreamRetry';
 import { mapStatusToRejection, type VisionRejection } from './rejectionMessages';
 
 /** Confidence required before a non-civic verdict is allowed to reject a photo. */
@@ -42,13 +43,61 @@ export type VisionAnalysisOutcome =
       visualContextEvidence: string;
     }
   | { status: 'rejected'; rejection: VisionRejection }
-  | { status: 'skipped'; diagnostic: string };
+  | {
+      status: 'skipped';
+      diagnostic: string;
+      /**
+       * Whether the same photo can be re-checked later. Omitted means retryable; a
+       * permanent configuration error sets false so the client does not burn its
+       * automatic re-check (and the UI does not offer a pointless retry loop).
+       */
+      retryable?: boolean;
+    };
 
 export interface VisionProvider {
   id: VisionProviderId;
   /** False when the provider's credential/binding is absent; the caller fails open. */
   isConfigured(): boolean;
   analyze(input: VisionAnalysisInput): Promise<VisionAnalysisOutcome>;
+}
+
+/**
+ * Short, bug-report-friendly failure text shared by every provider, e.g.
+ * "Gemini HTTP 503 after 3 attempts" or "OpenRouter network error after 1 attempt (timed out
+ * after 10000ms)". Providers must normalize their transport failures into
+ * `UpstreamApiError` so this grammar stays identical regardless of the selected provider.
+ */
+export function describeVisionFailure(err: unknown): string {
+  const base = describeUpstreamError(err);
+  if (err instanceof UpstreamApiError && err.status === undefined && err.message) {
+    return `${base} (${err.message})`;
+  }
+  return base;
+}
+
+/** Builds a `skipped` outcome from any thrown error with the shared grammar. */
+export function skipFromError(err: unknown): VisionAnalysisOutcome {
+  return { status: 'skipped', diagnostic: describeVisionFailure(err) };
+}
+
+/**
+ * Permanent misconfiguration (missing key, model, or binding). Marked non-retryable so the
+ * client reports it once instead of repeating the request.
+ */
+export function visionConfigError(
+  providerLabel: string,
+  detail: string
+): VisionAnalysisOutcome {
+  return {
+    status: 'skipped',
+    retryable: false,
+    diagnostic: `${providerLabel}: ${detail}`,
+  };
+}
+
+/** Uniform wording for an empty completion across providers. */
+export function visionEmptyResponse(providerLabel: string): VisionAnalysisOutcome {
+  return { status: 'skipped', diagnostic: `${providerLabel} returned an empty response` };
 }
 
 const SAFETY_SPAM_STATUS_GUIDE = `- "valid_civic_issue": real outdoor street, road, utility pole, drainage, sidewalk, garbage pile, transit facility, bridge, pollution, or public infrastructure hazard/fix scene (allow vehicles or bystanders in background).
@@ -141,6 +190,25 @@ function extractJsonObject(raw: string): string {
 }
 
 /**
+ * Normalizes provider-specific quirks before zod validation. Gemini's `responseSchema`
+ * already constrains enums, but a free model can emit `""` for an unset enum or a 0-100
+ * confidence; both would otherwise fail validation and be reported as an upstream failure
+ * instead of a usable analysis. Applied identically for every provider.
+ */
+function normalizeVisionPayload(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = { ...(value as Record<string, unknown>) };
+  for (const key of ['category', 'visualEnvironment', 'safetyAndSpamStatus']) {
+    if (record[key] === '') delete record[key];
+  }
+  const confidence = record.spamConfidence;
+  if (typeof confidence === 'number' && confidence > 1 && confidence <= 100) {
+    record.spamConfidence = confidence / 100;
+  }
+  return record;
+}
+
+/**
  * Normalizes any provider's raw text into a validated outcome, or a `skipped`
  * diagnostic when the response is unusable. Never throws.
  */
@@ -157,7 +225,16 @@ export function parseVisionResponse(raw: string): VisionAnalysisOutcome {
     return { status: 'skipped', diagnostic: 'Vision provider returned unparseable JSON' };
   }
 
-  const validated = AnalyzePhotoResponseSchema.safeParse(parsedJson);
+  return interpretVisionPayload(parsedJson);
+}
+
+/**
+ * Shared post-parse interpretation: normalization, zod validation, the confidence threshold,
+ * sanitizing, and rejection mapping. `parseVisionResponse` is the only entry point, so every
+ * provider (including Gemini's structured `responseSchema`) shares one contract.
+ */
+function interpretVisionPayload(value: unknown): VisionAnalysisOutcome {
+  const validated = AnalyzePhotoResponseSchema.safeParse(normalizeVisionPayload(value));
   if (!validated.success) {
     return { status: 'skipped', diagnostic: 'Vision response failed schema validation' };
   }

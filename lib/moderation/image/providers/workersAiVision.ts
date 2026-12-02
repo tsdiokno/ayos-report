@@ -5,13 +5,20 @@
  *
  * Selected with `IMAGE_VISION_PROVIDER="workers-ai"`. The binding only exists in
  * the Workers runtime (and `next dev` via the OpenNext dev proxy), so any other
- * context resolves to `skipped` and the caller fails open.
+ * context reports a non-retryable configuration error and the caller fails open.
+ *
+ * Failures are normalized into `UpstreamApiError` so diagnostics match the Gemini
+ * provider. Workers AI exposes no content-filter flag: a policy refusal comes back
+ * as an empty or unusable completion and is reported as `skipped` (fail-open).
  */
 import { WORKERS_AI_VISION_MODEL_DEFAULT } from '@/lib/constants';
-import { describeUpstreamError } from '@/lib/upstreamRetry';
+import { UpstreamApiError } from '@/lib/upstreamRetry';
 import {
   buildVisionMessages,
   parseVisionResponse,
+  skipFromError,
+  visionConfigError,
+  visionEmptyResponse,
   type VisionAnalysisOutcome,
   type VisionProvider,
 } from '../visionContract';
@@ -54,6 +61,21 @@ function extractResponseText(result: unknown): string {
   return typeof content === 'string' ? content : '';
 }
 
+/** Normalizes any thrown failure into the shared diagnostic grammar. */
+function toUpstreamError(err: unknown): UpstreamApiError {
+  if (err instanceof UpstreamApiError) return err;
+  const aborted = (err as { name?: string } | null)?.name === 'AbortError';
+  return new UpstreamApiError({
+    provider: 'Workers AI',
+    attempts: 1,
+    message: aborted
+      ? `timed out after ${WORKERS_AI_TIMEOUT_MS}ms`
+      : err instanceof Error
+        ? err.message
+        : String(err),
+  });
+}
+
 export const workersAiVisionProvider: VisionProvider = {
   id: 'workers-ai',
 
@@ -66,10 +88,7 @@ export const workersAiVisionProvider: VisionProvider = {
   async analyze(input): Promise<VisionAnalysisOutcome> {
     const binding = await getWorkersAiBinding();
     if (!binding) {
-      return {
-        status: 'skipped',
-        diagnostic: 'Workers AI binding "AI" is not available in this runtime',
-      };
+      return visionConfigError('Workers AI', 'binding "AI" is not available in this runtime');
     }
 
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -92,22 +111,23 @@ export const workersAiVisionProvider: VisionProvider = {
 
       const result = await Promise.race([inferencePromise, timeoutPromise]);
       if (!result) {
-        return {
-          status: 'skipped',
-          diagnostic: upstream.error
-            ? describeUpstreamError(upstream.error)
-            : `Workers AI timed out after ${WORKERS_AI_TIMEOUT_MS}ms`,
-        };
+        throw (
+          upstream.error ??
+          new UpstreamApiError({
+            provider: 'Workers AI',
+            attempts: 1,
+            message: `timed out after ${WORKERS_AI_TIMEOUT_MS}ms`,
+          })
+        );
       }
 
       const text = extractResponseText(result);
-      if (!text.trim()) {
-        return { status: 'skipped', diagnostic: 'Workers AI returned an empty response' };
-      }
+      if (!text.trim()) return visionEmptyResponse('Workers AI');
       return parseVisionResponse(text);
     } catch (err) {
-      console.warn('Workers AI vision skipped (fail-open):', err);
-      return { status: 'skipped', diagnostic: describeUpstreamError(err) };
+      const normalized = toUpstreamError(err);
+      console.warn('Workers AI vision skipped (fail-open):', normalized.message);
+      return skipFromError(normalized);
     } finally {
       if (timeoutId) clearTimeout(timeoutId);
     }

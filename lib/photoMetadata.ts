@@ -18,7 +18,26 @@ export {
 } from './photoLocationData';
 
 /**
- * Parses EXIF GPS coordinates from a JPEG file ArrayBuffer directly in pure JS
+ * Reads one EXIF GPS rational (numerator/denominator), returning null when the
+ * offset is out of range or the denominator is degenerate.
+ */
+function readExifRational(
+  dataView: DataView,
+  offset: number,
+  isLittleEndian: boolean
+): number | null {
+  if (!Number.isFinite(offset) || offset < 0 || offset + 8 > dataView.byteLength) return null;
+  const numerator = dataView.getUint32(offset, isLittleEndian);
+  const denominator = dataView.getUint32(offset + 4, isLittleEndian);
+  if (denominator === 0) return null;
+  const value = numerator / denominator;
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Parses EXIF GPS coordinates from a JPEG file ArrayBuffer directly in pure JS.
+ * JPEG only: HEIC/HEIF/PNG/WebP captures are handled by `lib/photoCaptureMeta.ts`
+ * (lazy `exifr`) which falls back to this parser when it cannot load or parse.
  */
 export async function extractExifGps(file: File): Promise<{ lat: number; lng: number } | null> {
   return new Promise((resolve) => {
@@ -100,17 +119,23 @@ export async function extractExifGps(file: File): Promise<{ lat: number; lng: nu
                   } else if (tag === 0x0003) {
                     lonRef = String.fromCharCode(dataView.getUint8(gpsTagOffset + 8));
                   } else if (tag === 0x0002) {
-                    const valOffset = tiffOffset + dataView.getUint32(gpsTagOffset + 8, isLittleEndian);
-                    const deg = dataView.getUint32(valOffset, isLittleEndian) / dataView.getUint32(valOffset + 4, isLittleEndian);
-                    const min = dataView.getUint32(valOffset + 8, isLittleEndian) / dataView.getUint32(valOffset + 12, isLittleEndian);
-                    const sec = dataView.getUint32(valOffset + 16, isLittleEndian) / dataView.getUint32(valOffset + 20, isLittleEndian);
-                    latVal = deg + min / 60 + sec / 3600;
+                    const valOffset =
+                      tiffOffset + dataView.getUint32(gpsTagOffset + 8, isLittleEndian);
+                    const deg = readExifRational(dataView, valOffset, isLittleEndian);
+                    const min = readExifRational(dataView, valOffset + 8, isLittleEndian);
+                    const sec = readExifRational(dataView, valOffset + 16, isLittleEndian);
+                    if (deg !== null && min !== null && sec !== null) {
+                      latVal = deg + min / 60 + sec / 3600;
+                    }
                   } else if (tag === 0x0004) {
-                    const valOffset = tiffOffset + dataView.getUint32(gpsTagOffset + 8, isLittleEndian);
-                    const deg = dataView.getUint32(valOffset, isLittleEndian) / dataView.getUint32(valOffset + 4, isLittleEndian);
-                    const min = dataView.getUint32(valOffset + 8, isLittleEndian) / dataView.getUint32(valOffset + 12, isLittleEndian);
-                    const sec = dataView.getUint32(valOffset + 16, isLittleEndian) / dataView.getUint32(valOffset + 20, isLittleEndian);
-                    lonVal = deg + min / 60 + sec / 3600;
+                    const valOffset =
+                      tiffOffset + dataView.getUint32(gpsTagOffset + 8, isLittleEndian);
+                    const deg = readExifRational(dataView, valOffset, isLittleEndian);
+                    const min = readExifRational(dataView, valOffset + 8, isLittleEndian);
+                    const sec = readExifRational(dataView, valOffset + 16, isLittleEndian);
+                    if (deg !== null && min !== null && sec !== null) {
+                      lonVal = deg + min / 60 + sec / 3600;
+                    }
                   }
 
                   gpsTagOffset += 12;
@@ -124,7 +149,10 @@ export async function extractExifGps(file: File): Promise<{ lat: number; lng: nu
                 }
               }
             }
-            break;
+            // Some Android/media pipelines place an XMP APP1 segment before the EXIF
+            // one: skip this segment and keep scanning instead of abandoning the file.
+            offset += app1Length;
+            continue;
           } else if ((marker & 0xff00) === 0xff00 && marker !== 0xffd8 && marker !== 0xffd9) {
             const nextLength = dataView.getUint16(offset, false);
             offset += nextLength;
@@ -230,46 +258,60 @@ export async function detectLocationFromPhoto(
   }
 
   if (file) {
-    try {
-      const gps = await extractExifGps(file);
-      if (gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lng)) {
-        const coordLabel = formatCoordPair(gps.lat, gps.lng);
-
-        if (!isWithinPhilippines(gps.lat, gps.lng)) {
-          return {
-            success: false,
-            source: 'exif_outside_ph',
-            metadataStatus: 'outside_ph',
-            street: '',
-            barangay: 'Ermita',
-            city: 'City of Manila',
-            regionId: 'NCR',
-            province: 'Metro Manila',
-            coordinates: { ...PH_DEFAULT_CENTER },
-            exifCoordinates: gps,
-            detailsText: `Image GPS metadata (${coordLabel}) is outside the Philippines. Pin the Philippine location on the map below to proceed.`,
-          };
-        }
-
-        const closest = findClosestCityAnchor(gps.lat, gps.lng);
-
-        return {
-          success: true,
-          source: 'exif_gps',
-          metadataStatus: 'valid_ph',
-          street: closest.defaultStreet,
-          barangay: closest.defaultBarangay,
-          city: closest.city,
-          regionId: closest.regionId,
-          province: closest.province,
-          coordinates: gps,
-          exifCoordinates: gps,
-          detailsText: `Extracted from photo EXIF GPS: ${closest.city} (${coordLabel})`,
-        };
-      }
-    } catch (e) {
+    const gps = await extractExifGps(file).catch((e) => {
       console.warn('Failed to parse EXIF metadata:', e);
+      return null;
+    });
+    return buildLocationMetaFromExifGps(gps);
+  }
+
+  return buildLocationMetaFromExifGps(null);
+}
+
+/**
+ * Builds location metadata from already-extracted EXIF GPS, so callers that read
+ * metadata earlier (upload pipeline stage 0) never have to re-read the file.
+ */
+export function buildLocationMetaFromExifGps(
+  gps: { lat: number; lng: number } | null,
+  containerNote?: string
+): PhotoLocationMetadata {
+  const note = containerNote ? ` ${containerNote}` : '';
+
+  if (gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lng)) {
+    const coordLabel = formatCoordPair(gps.lat, gps.lng);
+
+    if (!isWithinPhilippines(gps.lat, gps.lng)) {
+      return {
+        success: false,
+        source: 'exif_outside_ph',
+        metadataStatus: 'outside_ph',
+        street: '',
+        barangay: 'Ermita',
+        city: 'City of Manila',
+        regionId: 'NCR',
+        province: 'Metro Manila',
+        coordinates: { ...PH_DEFAULT_CENTER },
+        exifCoordinates: gps,
+        detailsText: `Image GPS metadata (${coordLabel}) is outside the Philippines. Pin the Philippine location on the map below to proceed.`,
+      };
     }
+
+    const closest = findClosestCityAnchor(gps.lat, gps.lng);
+
+    return {
+      success: true,
+      source: 'exif_gps',
+      metadataStatus: 'valid_ph',
+      street: closest.defaultStreet,
+      barangay: closest.defaultBarangay,
+      city: closest.city,
+      regionId: closest.regionId,
+      province: closest.province,
+      coordinates: gps,
+      exifCoordinates: gps,
+      detailsText: `Extracted from photo EXIF GPS: ${closest.city} (${coordLabel})${note}`,
+    };
   }
 
   return {
@@ -282,8 +324,7 @@ export async function detectLocationFromPhoto(
     regionId: 'NCR',
     province: 'Metro Manila',
     coordinates: { ...PH_DEFAULT_CENTER },
-    detailsText:
-      'No location metadata found in this photo. Please pin its location within the Philippines on the map below.',
+    detailsText: `No location metadata found in this photo.${note} Please pin its location within the Philippines on the map below.`,
   };
 }
 

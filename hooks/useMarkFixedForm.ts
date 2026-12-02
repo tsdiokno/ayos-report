@@ -4,8 +4,8 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { UrbanReport } from '@/lib/types';
 import {
   assessFixSubjectMatch,
+  buildFixGeoInferenceFromGps,
   FixPhotoGeoInference,
-  inferFixPhotoLocation,
 } from '@/lib/fixVerification';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
 import { moderateText } from '@/lib/moderation/text';
@@ -13,7 +13,14 @@ import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/type
 import { isWithinPhilippines } from '@/lib/phBounds';
 import { GeocodedAddress, getCoordinatesForReport, PhotoMetadataStatus } from '@/lib/photoMetadata';
 import { isClientTurnstileEnabled, isTurnstileMissingInProd } from '@/components/TurnstileWidget';
-import { ALIAS_INVALID_MESSAGE, TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
+import {
+  ALIAS_INVALID_MESSAGE,
+  PHOTO_UPLOAD_FAILED_MESSAGE,
+  TERMINAL_BLOCK_FALLBACK_MESSAGE,
+} from '@/lib/constants';
+import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import type { CompressionResult } from '@/lib/imageCompressor';
+import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { resolveEffectiveAlias, validateSubmitterAlias } from '@/lib/aliasGate';
 import {
   deleteUnsubmittedDraftPhoto,
@@ -68,6 +75,15 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const [moderationImageDataUrl, setModerationImageDataUrl] = useState<string | null>(null);
   const [geoInference, setGeoInference] = useState<FixPhotoGeoInference | null>(null);
   const [isInferringGeo, setIsInferringGeo] = useState(false);
+  /** Verification phase for the fix proof photo (no AI stage: ends after Stage 2). */
+  const [photoCheckPhase, setPhotoCheckPhase] = useState<PhotoCheckPhase>('idle');
+  /** CLIP result carried with the frame so submit never reads stale hook state. */
+  const clipCheckedRef = useRef(false);
+  /** Compressed proof + capture metadata kept so a failed R2 upload can be retried. */
+  const fixArtifactRef = useRef<{
+    compressed: CompressionResult;
+    captureMeta: PhotoCaptureMeta;
+  } | null>(null);
   const [notes, setNotes] = useState('');
   const [contributorAlias, setContributorAlias] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -121,6 +137,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setModerationImageDataUrl(null);
     setGeoInference(null);
     setIsInferringGeo(false);
+    setPhotoCheckPhase('idle');
+    clipCheckedRef.current = false;
+    fixArtifactRef.current = null;
     setNotes('');
     setContributorAlias('');
     setIsSubmitting(false);
@@ -148,6 +167,91 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     [report, photoDataUrl, geoInference, notes]
   );
 
+  /**
+   * Stage 2 (R2 upload + optional 451 probe) for a fix proof, followed by geo inference.
+   * R2 is the end storage, so a storage failure keeps the proof and offers a retry.
+   */
+  const runFixStage2 = async (params: {
+    compressed: CompressionResult;
+    captureMeta: PhotoCaptureMeta;
+    isCurrent: () => boolean;
+  }) => {
+    const { compressed, captureMeta, isCurrent } = params;
+    setIsInferringGeo(true);
+    try {
+      const stage2 = await uploadDraftPhotoAndProbe451({
+        folder: 'fixes',
+        blob: compressed.blob,
+        sizeBytes: compressed.compressedSizeBytes,
+      });
+
+      if (!isCurrent()) {
+        if (stage2.ok && stage2.draft) {
+          void deleteUnsubmittedDraftPhoto({
+            r2Key: stage2.draft.r2Key,
+            draftDeleteToken: stage2.draft.draftDeleteToken,
+          });
+        }
+        return;
+      }
+
+      if (!stage2.ok) {
+        draftR2Ref.current = null;
+        if (stage2.terminal) {
+          fixArtifactRef.current = null;
+          setPhotoCheckPhase('rejected');
+          setPhotoDataUrl(null);
+          setPhotoBlob(null);
+          setPhotoBytes(0);
+          setModerationImageDataUrl(null);
+          setGeoInference(null);
+          setFlaggedFixMetaStatus(null);
+          setFlaggedFixCoords(undefined);
+          setTerminalBlockMessage(stage2.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
+          return;
+        }
+        setPhotoCheckPhase('upload_failed');
+        setErrorMessage(PHOTO_UPLOAD_FAILED_MESSAGE);
+        setErrorTechnicalDetail(stage2.technicalDetail || stage2.error || '');
+        return;
+      }
+
+      draftR2Ref.current = stage2.draft ?? null;
+
+      // Stage-0 EXIF GPS: no re-read of the original file after compression.
+      const inferred = await buildFixGeoInferenceFromGps(captureMeta.gps);
+      if (!isCurrent()) return;
+      setPhotoCheckPhase('ready');
+      setGeoInference(inferred);
+      setFlaggedFixMetaStatus(inferred.metadataStatus);
+      setFlaggedFixCoords(inferred.coordinates);
+      const needsPin =
+        inferred.metadataStatus === 'outside_ph' ||
+        inferred.metadataStatus === 'missing_metadata';
+      setHasUserPinnedFixInPh(!needsPin);
+      setIsFixPinInPh(true);
+    } finally {
+      if (isCurrent()) {
+        setIsInferringGeo(false);
+      }
+    }
+  };
+
+  /** Re-runs Stage 2 for the already-compressed fix proof (no re-pick, no re-compress). */
+  const handleRetryPhotoUpload = async () => {
+    const artifact = fixArtifactRef.current;
+    if (!artifact) return;
+    setErrorMessage('');
+    setErrorTechnicalDetail('');
+    setFieldErrors((prev) => ({ ...prev, photo: undefined }));
+    setPhotoCheckPhase('verifying');
+    await runFixStage2({
+      compressed: artifact.compressed,
+      captureMeta: artifact.captureMeta,
+      isCurrent: () => fixArtifactRef.current === artifact,
+    });
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -160,9 +264,13 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         setErrorTechnicalDetail('');
         setFieldErrors((prev) => ({ ...prev, photo: undefined }));
         setIsInferringGeo(true);
+        setPhotoCheckPhase('verifying');
+        clipCheckedRef.current = false;
       },
       onRejected: (message) => {
         cleanupDraftPhoto();
+        fixArtifactRef.current = null;
+        setPhotoCheckPhase('rejected');
         setPhotoDataUrl(null);
         setPhotoBlob(null);
         setPhotoBytes(0);
@@ -174,67 +282,19 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         setErrorMessage(message);
         setIsInferringGeo(false);
       },
-      onCompressed: async (compressed, _selectionId, isCurrent) => {
-        try {
-          const stage2 = await uploadDraftPhotoAndProbe451({
-            folder: 'fixes',
-            blob: compressed.blob,
-            sizeBytes: compressed.compressedSizeBytes,
-          });
-
-          if (!isCurrent()) {
-            if (stage2.ok && stage2.csamScanEnabled) {
-              void deleteUnsubmittedDraftPhoto({
-                r2Key: stage2.draft.r2Key,
-                draftDeleteToken: stage2.draft.draftDeleteToken,
-              });
-            }
-            return;
-          }
-
-          if (!stage2.ok) {
-            draftR2Ref.current = null;
-            setPhotoDataUrl(null);
-            setPhotoBlob(null);
-            setPhotoBytes(0);
-            setModerationImageDataUrl(null);
-            setGeoInference(null);
-            setFlaggedFixMetaStatus(null);
-            setFlaggedFixCoords(undefined);
-            if (stage2.terminal) {
-              setTerminalBlockMessage(stage2.error || TERMINAL_BLOCK_FALLBACK_MESSAGE);
-            } else {
-              setFieldErrors((prev) => ({ ...prev, photo: stage2.error }));
-              setErrorMessage(stage2.error);
-              setErrorTechnicalDetail(stage2.technicalDetail || '');
-            }
-            return;
-          }
-
-          draftR2Ref.current = stage2.csamScanEnabled ? stage2.draft : null;
-
-          setPhotoDataUrl(compressed.dataUrl);
-          setPhotoBlob(compressed.blob);
-          setPhotoBytes(compressed.compressedSizeBytes);
-          setModerationImageDataUrl(compressed.moderationDataUrl);
-          const inferred = await inferFixPhotoLocation(file);
-          if (!isCurrent()) return;
-          setGeoInference(inferred);
-          setFlaggedFixMetaStatus(inferred.metadataStatus);
-          setFlaggedFixCoords(inferred.coordinates);
-          const needsPin =
-            inferred.metadataStatus === 'outside_ph' ||
-            inferred.metadataStatus === 'missing_metadata';
-          setHasUserPinnedFixInPh(!needsPin);
-          setIsFixPinInPh(true);
-        } finally {
-          if (isCurrent()) {
-            setIsInferringGeo(false);
-          }
-        }
+      onCompressed: async (compressed, _selectionId, isCurrent, clipChecked, captureMeta) => {
+        clipCheckedRef.current = clipChecked;
+        fixArtifactRef.current = { compressed, captureMeta };
+        setPhotoDataUrl(compressed.dataUrl);
+        setPhotoBlob(compressed.blob);
+        setPhotoBytes(compressed.compressedSizeBytes);
+        setModerationImageDataUrl(compressed.moderationDataUrl);
+        await runFixStage2({ compressed, captureMeta, isCurrent });
       },
       onError: (err) => {
         console.error('Image processing failed:', err);
+        fixArtifactRef.current = null;
+        setPhotoCheckPhase('rejected');
         setErrorMessage('Could not process the photo. Please try again.');
         setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
         setIsInferringGeo(false);
@@ -245,12 +305,15 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const handleRemovePhoto = () => {
     photoPipeline.invalidatePendingPhoto();
     cleanupDraftPhoto();
+    fixArtifactRef.current = null;
     setPhotoDataUrl(null);
     setPhotoBlob(null);
     setPhotoBytes(0);
     setModerationImageDataUrl(null);
     setGeoInference(null);
     setIsInferringGeo(false);
+    setPhotoCheckPhase('idle');
+    clipCheckedRef.current = false;
     setFlaggedFixMetaStatus(null);
     setFlaggedFixCoords(undefined);
     setHasUserPinnedFixInPh(false);
@@ -334,7 +397,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         photoDataUrl: finalPhotoUrl,
         moderationImageDataUrl: moderationImageDataUrl || undefined,
         imageBytes: hasPhoto ? finalPhotoBytes : undefined,
-        clientClipChecked: hasPhoto ? photoPipeline.clientClipChecked : undefined,
+        clientClipChecked: hasPhoto ? clipCheckedRef.current || photoPipeline.clientClipChecked : undefined,
         r2Key: hasPhoto ? activeDraft?.r2Key : undefined,
         csamProbeToken: hasPhoto ? activeDraft?.csamProbeToken : undefined,
         photoClearanceToken: hasPhoto ? activeDraft?.photoClearanceToken : undefined,
@@ -471,6 +534,10 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     submissionResult,
     reportAnchorCoords,
     assessment,
+    /** Local preview (object URL → compressed frame) so the proof mounts immediately. */
+    previewUrl: photoPipeline.previewUrl || photoDataUrl,
+    photoCheckPhase,
+    handleRetryPhotoUpload,
     showLikelihoodCard: Boolean(photoDataUrl) || notes.trim().length > 0 || isInferringGeo,
     handleResetAndClose,
     handleFileChange,

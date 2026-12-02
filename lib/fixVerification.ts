@@ -1,6 +1,5 @@
 import { IssueCategory, UrbanReport } from './types';
 import {
-  extractExifGps,
   GeocodedAddress,
   getCoordinatesForReport,
   getDistanceKm,
@@ -88,27 +87,24 @@ function formatDistanceLabel(distanceKm: number): string {
 }
 
 /**
- * Runs photo geotagging inference on a fix proof image file using EXIF GPS + OSM reverse geocoding,
- * flagging missing or out-of-Philippines metadata.
+ * Builds fix-photo geo inference from already-extracted EXIF GPS (pipeline stage 0),
+ * so the fix flow never re-reads the original file after compression.
  */
-export async function inferFixPhotoLocation(file: File): Promise<FixPhotoGeoInference> {
-  try {
-    const gps = await extractExifGps(file);
-    if (!gps || !Number.isFinite(gps.lat) || !Number.isFinite(gps.lng)) {
-      return { hasGps: false, metadataStatus: 'missing_metadata' };
-    }
-    const address = await reverseGeocodeLocalPH(gps.lat, gps.lng);
-    const inPh =
-      isWithinPhilippines(gps.lat, gps.lng) && address.isInPhilippines !== false;
-    return {
-      hasGps: true,
-      metadataStatus: inPh ? 'valid_ph' : 'outside_ph',
-      coordinates: gps,
-      address,
-    };
-  } catch {
+export async function buildFixGeoInferenceFromGps(gps: {
+  lat: number;
+  lng: number;
+} | null): Promise<FixPhotoGeoInference> {
+  if (!gps || !Number.isFinite(gps.lat) || !Number.isFinite(gps.lng)) {
     return { hasGps: false, metadataStatus: 'missing_metadata' };
   }
+  const address = await reverseGeocodeLocalPH(gps.lat, gps.lng);
+  const inPh = isWithinPhilippines(gps.lat, gps.lng) && address.isInPhilippines !== false;
+  return {
+    hasGps: true,
+    metadataStatus: inPh ? 'valid_ph' : 'outside_ph',
+    coordinates: gps,
+    address,
+  };
 }
 
 /**

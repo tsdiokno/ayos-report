@@ -3,13 +3,14 @@
 import React, { useRef } from 'react';
 import { CheckCircle2, Upload, Camera } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
+import { getPhotoRetryCopy } from '@/lib/photoCheckPhase';
 import { formatCoordPair } from '@/lib/phBounds';
 import { LocationMapPicker } from './LocationMapPicker';
 import { UsernamePromptDialog } from './UsernamePromptDialog';
-import { SubmissionGate } from './SubmissionGate';
 import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
+import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
 import {
@@ -18,6 +19,7 @@ import {
   VoteFixedResult,
 } from '@/hooks/useMarkFixedForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
+import { SubmissionGate } from './SubmissionGate';
 import { Button } from './Button';
 
 interface MarkFixedModalProps {
@@ -36,6 +38,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const form = useMarkFixedForm({ report, onClose, onVoteFixed });
+  const fixRetryCopy = getPhotoRetryCopy(form.photoCheckPhase);
   const gate = useSubmissionGate({
     action: 'submit_fix',
     onAliasConfirmed: (confirmedAlias) => form.setContributorAlias(confirmedAlias),
@@ -104,7 +107,6 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 }
               />
             )}
-
             <SubmissionGate gate={gate}>
             {/* Step 1: Snap the Fix (Optional) */}
             <div className="space-y-2">
@@ -119,41 +121,52 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 )}
               </div>
 
-              {form.photoDataUrl ? (
-                <div className="relative aspect-[16/10] bg-stone-100 rounded-xl overflow-hidden border border-stone-200">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={form.photoDataUrl}
+              {form.previewUrl ? (
+                <div className="relative">
+                  <PhotoPreviewFrame
+                    previewUrl={form.previewUrl}
+                    phase={form.photoCheckPhase}
+                    stageLabel={
+                      form.isCompressing
+                        ? 'Compressing photo…'
+                        : form.isModeratingPhoto
+                          ? 'Checking photo…'
+                          : form.isInferringGeo
+                            ? 'Reading photo location…'
+                            : undefined
+                    }
+                    hasError={Boolean(form.fieldErrors.photo)}
                     alt="Fix proof"
-                    className="w-full h-full object-cover"
                   />
-                  <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                    <Button
-                      variant="overlay"
-                      size="xs"
-                      shape="square"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Change
-                    </Button>
-                    <Button
-                      variant="overlay"
-                      size="xs"
-                      shape="square"
-                      onClick={() => {
-                        form.handleRemovePhoto();
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                        if (cameraInputRef.current) cameraInputRef.current.value = '';
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </div>
+                  {form.photoCheckPhase !== 'verifying' && (
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                      <Button
+                        variant="overlay"
+                        size="xs"
+                        shape="square"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        Change
+                      </Button>
+                      <Button
+                        variant="overlay"
+                        size="xs"
+                        shape="square"
+                        onClick={() => {
+                          form.handleRemovePhoto();
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                          if (cameraInputRef.current) cameraInputRef.current.value = '';
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div
                   className={`border-2 border-dashed rounded-xl p-4 text-center transition-colors bg-stone-100 space-y-2.5 ${
-                    form.fieldErrors.photo ? 'border-danger bg-danger-50/40' : 'border-stone-300'
+                    form.fieldErrors.photo ? 'border-stone-200' : 'border-stone-300'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -180,12 +193,34 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               )}
 
               {form.fieldErrors.photo && (
-                <p className="text-[11px] font-semibold text-danger leading-snug">
+                <p className="text-[11px] font-semibold text-stone-600 leading-snug">
                   {form.fieldErrors.photo}
                 </p>
               )}
               {form.fieldErrors.photo && form.errorTechnicalDetail && (
                 <TechnicalDetailLine detail={form.errorTechnicalDetail} />
+              )}
+
+              {fixRetryCopy && (
+                <div
+                  role="status"
+                  className="p-3 rounded-xl border border-stone-200 bg-stone-100 text-stone-800 text-xs flex items-start justify-between gap-2.5"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-bold">{fixRetryCopy.title}</div>
+                      <p className="text-[11px] leading-snug opacity-90">{fixRetryCopy.body}</p>
+                    </div>
+                  </div>
+                  <Button
+                    variant="surface"
+                    size="xs"
+                    onClick={() => void form.handleRetryPhotoUpload()}
+                    className="shrink-0 whitespace-nowrap"
+                  >
+                    {fixRetryCopy.action}
+                  </Button>
+                </div>
               )}
 
               <input
@@ -306,6 +341,8 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 disabled={
                   !form.systemStatus.canSubmit ||
                   form.isCompressing ||
+                  form.photoCheckPhase === 'verifying' ||
+                  form.photoCheckPhase === 'upload_failed' ||
                   form.isSubmitting ||
                   isTurnstileMissingInProd
                 }

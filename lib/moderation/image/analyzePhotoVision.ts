@@ -1,152 +1,194 @@
 /**
- * Gemini vision provider: single-call photo analysis that evaluates civic
- * category/description AND spam/off-topic/safety directives in one request.
+ * Gemini vision provider: single-call photo analysis (category + description +
+ * spam/safety status AND anti-spam directive in ONE request) with a bounded Gemini
+ * model ladder.
  *
- * The prompt, JSON contract, and response parsing are shared with every other
- * provider in `visionContract.ts`; only the transport is Gemini-specific here.
+ * The transport and retry depth are Gemini-specific: the primary vision model twice,
+ * then the fallback vision model, every attempt abortable inside one wall-clock budget.
+ * The prompt, JSON contract, response interpretation, rejection mapping, and diagnostic
+ * grammar are shared with every other selectable provider through `visionContract.ts`,
+ * so switching provider never changes what counts as a valid civic photo.
+ *
  * Select it with `IMAGE_VISION_PROVIDER="gemini"` (the default).
  */
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from '@/lib/constants';
-import { AnalyzePhotoSafetySpamStatuses } from '@/lib/moderation/schemas';
+import {
+  AnalyzePhotoSafetySpamStatuses,
+  AnalyzePhotoVisualEnvironments,
+} from '@/lib/moderation/schemas';
 import { ISSUE_CATEGORIES, type IssueCategory, type VisualRoadEnvironment } from '@/lib/types';
-import { describeUpstreamError, withModelFallback } from '@/lib/upstreamRetry';
+import {
+  GEMINI_VISION_FALLBACK_MODEL,
+  GEMINI_VISION_MODEL,
+  VISION_ATTEMPT_BACKOFF_MS,
+  VISION_HTTP_BACKSTOP_EXTRA_MS,
+  VISION_STEP_TIMEOUTS_MS,
+  VISION_TOTAL_BUDGET_MS,
+} from '@/lib/constants';
+import { withUpstreamDeadline, type UpstreamDeadlineStep } from '@/lib/upstreamRetry';
 import { mapStatusToRejection } from './rejectionMessages';
 import {
   VISION_USER_PROMPT,
   buildVisionSystemInstruction,
+  describeVisionFailure,
   parseVisionResponse,
+  visionConfigError,
+  visionEmptyResponse,
   type VisionAnalysisOutcome,
   type VisionProvider,
 } from './visionContract';
 
-const GEMINI_HTTP_TIMEOUT_MS = 18_000;
-const GEMINI_RACE_TIMEOUT_MS = 12_000;
+type GenerateContentResult = Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>;
 
+/**
+ * Normalized per-attempt result. Every provider answers the same combined prompt, so the
+ * post-processing only ever sees the response text plus a provider-level safety block flag.
+ */
+interface VisionRawResponse {
+  text: string;
+  blocked: boolean;
+}
+
+interface VisionModelStep {
+  model: string;
+  timeoutMs: number;
+}
+
+function isGeminiSafetyBlock(response: GenerateContentResult): boolean {
+  const blockReason = String(response.promptFeedback?.blockReason || '').toUpperCase();
+  const finishReason = String(response.candidates?.[0]?.finishReason || '').toUpperCase();
+  return (
+    blockReason === 'SAFETY' ||
+    blockReason === 'PROHIBITED_CONTENT' ||
+    finishReason === 'SAFETY' ||
+    finishReason === 'PROHIBITED_CONTENT'
+  );
+}
+
+/**
+ * Bounded Gemini ladder: the primary vision model twice, then the fallback vision model.
+ *
+ * `GEMINI_VISION_FALLBACK_MODEL` defaults to the primary model, so the default ladder is
+ * three attempts of the same light model; point it at a lighter `-lite` model to widen
+ * coverage. It must never resolve to the heavy text model (`GEMINI_MODEL`).
+ */
+function buildVisionModelLadder(): VisionModelStep[] {
+  const primary = GEMINI_VISION_MODEL;
+  const fallback = GEMINI_VISION_FALLBACK_MODEL || primary;
+  const lastIndex = VISION_STEP_TIMEOUTS_MS.length - 1;
+  return VISION_STEP_TIMEOUTS_MS.map((timeoutMs, index) => ({
+    model: index === lastIndex ? fallback : primary,
+    timeoutMs,
+  }));
+}
+
+function buildVisionDeadlineSteps(
+  run: (step: VisionModelStep, signal: AbortSignal) => Promise<VisionRawResponse>
+): UpstreamDeadlineStep<VisionRawResponse>[] {
+  return buildVisionModelLadder().map((step) => ({
+    label: step.model,
+    provider: 'Gemini',
+    timeoutMs: step.timeoutMs,
+    run: (signal) => run(step, signal),
+  }));
+}
+
+/**
+ * Per-attempt HTTP options: our own deadline fires first, the SDK timeout is only a
+ * backstop, and `attempts: 1` keeps the SDK from starting its own hidden retry loop.
+ */
+function visionHttpOptions(timeoutMs: number) {
+  return {
+    timeout: timeoutMs + VISION_HTTP_BACKSTOP_EXTRA_MS,
+    retryOptions: { attempts: 1 },
+  };
+}
 
 export async function runSingleCallVisionAnalysis(params: {
   mimeType: string;
   base64: string;
 }): Promise<VisionAnalysisOutcome> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return { status: 'skipped', diagnostic: 'Gemini API key not configured' };
+  if (!apiKey) {
+    return visionConfigError('Gemini', 'GEMINI_API_KEY is not configured');
+  }
 
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { timeout: GEMINI_HTTP_TIMEOUT_MS },
-    });
-
+    const ai = new GoogleGenAI({ apiKey });
     const systemInstruction = buildVisionSystemInstruction();
 
-    const apiPromise = withModelFallback(
-      'Gemini',
-      GEMINI_MODEL,
-      GEMINI_FALLBACK_MODEL,
-      (model) => ai.models.generateContent({
-      model,
-      contents: {
-        parts: [
-          { inlineData: { mimeType: params.mimeType, data: params.base64 } },
-          {
-            text: VISION_USER_PROMPT,
+    let raw: VisionRawResponse;
+    try {
+      const steps = buildVisionDeadlineSteps(async (step, signal) => {
+        const response = await ai.models.generateContent({
+          model: step.model,
+          contents: {
+            parts: [
+              { inlineData: { mimeType: params.mimeType, data: params.base64 } },
+              { text: VISION_USER_PROMPT },
+            ],
           },
-        ],
-      },
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        maxOutputTokens: 250,
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            safetyAndSpamStatus: { type: Type.STRING, enum: [...AnalyzePhotoSafetySpamStatuses] },
-            spamConfidence: { type: Type.NUMBER },
-            rejectionReason: { type: Type.STRING },
-            category: { type: Type.STRING, enum: [...ISSUE_CATEGORIES] },
-            description: { type: Type.STRING },
-            visualEnvironment: {
-              type: Type.STRING,
-              enum: [
-                'narrow_alley_eskinita',
-                'residential_side_street',
-                'major_highway_arterial',
-                'transit_station_facility',
-                'unknown',
-              ],
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            maxOutputTokens: 250,
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                safetyAndSpamStatus: { type: Type.STRING, enum: [...AnalyzePhotoSafetySpamStatuses] },
+                spamConfidence: { type: Type.NUMBER },
+                rejectionReason: { type: Type.STRING },
+                category: { type: Type.STRING, enum: [...ISSUE_CATEGORIES] },
+                description: { type: Type.STRING },
+                visualEnvironment: {
+                  type: Type.STRING,
+                  enum: [...AnalyzePhotoVisualEnvironments],
+                },
+                visualContextEvidence: { type: Type.STRING },
+              },
+              required: ['safetyAndSpamStatus', 'category', 'description'],
             },
-            visualContextEvidence: { type: Type.STRING },
+            abortSignal: signal,
+            httpOptions: visionHttpOptions(step.timeoutMs),
           },
-          required: ['safetyAndSpamStatus', 'category', 'description'],
-        },
-      },
-    }),
-    {
-      primary: { attempts: 3, baseDelayMs: 1000, jitter: true },
-      fallback: { attempts: 2, baseDelayMs: 1000, jitter: true },
-    });
+        });
+        return { text: response.text ?? '', blocked: isGeminiSafetyBlock(response) };
+      });
 
-    const timeoutPromise = new Promise<null>((resolve) => {
-      timeoutId = setTimeout(() => resolve(null), GEMINI_RACE_TIMEOUT_MS);
-    });
-
-    const upstream: { error?: unknown } = {};
-    const response = await Promise.race([
-      apiPromise.catch((err) => {
-        upstream.error = err;
-        console.warn('Photo analysis upstream fallback triggered:', describeUpstreamError(err));
-        return null;
-      }),
-      timeoutPromise,
-    ]);
-    if (!response) {
-      return {
-        status: 'skipped',
-        diagnostic: upstream.error
-          ? describeUpstreamError(upstream.error)
-          : `Gemini vision timed out after ${GEMINI_RACE_TIMEOUT_MS}ms`,
-      };
+      const outcome = await withUpstreamDeadline('Gemini', steps, {
+        totalBudgetMs: VISION_TOTAL_BUDGET_MS,
+        backoffMs: VISION_ATTEMPT_BACKOFF_MS,
+        jitter: true,
+      });
+      raw = outcome.result;
+    } catch (err) {
+      // Every attempt inside the budget failed (503/504/timeout/network). The client keeps
+      // the photo and its R2 draft, so "Check photo again" can re-run the ladder; nothing
+      // fails open and no clearance token is issued.
+      console.warn('Photo analysis upstream unavailable:', describeVisionFailure(err));
+      return { status: 'skipped', diagnostic: describeVisionFailure(err) };
     }
 
-    const blockReason = String(response.promptFeedback?.blockReason || '').toUpperCase();
-    const finishReason = String(response.candidates?.[0]?.finishReason || '').toUpperCase();
-    if (
-      blockReason === 'SAFETY' ||
-      blockReason === 'PROHIBITED_CONTENT' ||
-      finishReason === 'SAFETY' ||
-      finishReason === 'PROHIBITED_CONTENT'
-    ) {
+    if (raw.blocked) {
       return {
         status: 'rejected',
         rejection: mapStatusToRejection('unsafe_or_explicit'),
       };
     }
 
-    const rawText = response.text || '';
-    if (!rawText.trim()) {
-      return { status: 'skipped', diagnostic: 'Gemini returned an empty response' };
-    }
-
+    const rawText = raw.text || '';
+    if (!rawText.trim()) return visionEmptyResponse('Gemini');
     return parseVisionResponse(rawText);
   } catch (err) {
     console.warn('Photo analysis failed open:', err);
-    return {
-      status: 'skipped',
-      diagnostic: `analyze-photo error: ${describeUpstreamError(err)}`,
-    };
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+    return { status: 'skipped', diagnostic: describeVisionFailure(err) };
   }
 }
 
-const CACHE_MAX_ENTRIES = 250;
-const CACHE_TTL_MS = 30 * 60_000;
-
 /**
- * Registry entry for the Gemini vision provider. The transport above is
- * Gemini-specific; prompt, contract, and parsing come from `visionContract`.
+ * Registry entry for the Gemini vision provider. The ladder above is Gemini-specific;
+ * prompt, contract, interpretation, and rejection mapping come from `visionContract`.
  */
 export const geminiVisionProvider: VisionProvider = {
   id: 'gemini',
@@ -158,6 +200,8 @@ export const geminiVisionProvider: VisionProvider = {
   },
 };
 
+const CACHE_MAX_ENTRIES = 250;
+const CACHE_TTL_MS = 30 * 60_000;
 
 export interface CachedAnalyzePhotoResult {
   category: IssueCategory;
@@ -193,3 +237,5 @@ export function setCachedAnalyzePhotoResult(
 export function clearAnalyzePhotoCacheForTests() {
   analyzePhotoCache.clear();
 }
+
+

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
+import { enforceVerifySession } from '@/lib/api/verifySessionGate';
+import { TERMINAL_BLOCK_FALLBACK_MESSAGE, API_BODY_LIMITS } from '@/lib/constants';
 import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
 import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
 import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
@@ -15,19 +16,21 @@ import {
   setCachedAnalyzePhotoResult,
 } from '@/lib/moderation/image/analyzePhotoVision';
 import { resolveVisionProvider } from '@/lib/moderation/image/visionProvider';
-import { isLocalCsamHashMatch } from '@/lib/moderation/image/serverImageModeration';
+import {
+  hasLocalCsamHashBlocklist,
+  isLocalCsamHashMatch,
+} from '@/lib/moderation/image/serverImageModeration';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
 import { buildModeration422Response } from '@/lib/moderation/serverResponse';
 import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
 import { checkRateLimit, getClientIp, hashClientIp, readJsonBodyWithLimit } from '@/lib/serverSecurity';
-import { enforceVerifySession } from '@/lib/api/verifySessionGate';
 import { getEffectiveRateLimitMax, recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { getCachedThrottleStage, getSystemStatus } from '@/lib/systemConfig';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
 
 export const dynamic = 'force-dynamic';
 
-const MAX_ANALYZE_BODY_BYTES = 220 * 1024;
+const MAX_ANALYZE_BODY_BYTES = API_BODY_LIMITS.ANALYZE_PHOTO_BYTES;
 
 function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string; bytes: Buffer } | null {
   const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
@@ -60,6 +63,9 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           skipped: true,
+          retryable: true,
+          retryReason: 'rate_limit',
+          retryAfterMs: limit.retryAfterSeconds * 1000,
           error: 'Photo analysis rate limit reached.',
           diagnostic: 'analyze-photo HTTP 429 (rate limited)',
         },
@@ -69,7 +75,17 @@ export async function POST(req: NextRequest) {
 
     const parsedBody = await readJsonBodyWithLimit(req, MAX_ANALYZE_BODY_BYTES);
     if (!parsedBody.ok) {
-      return NextResponse.json({ ok: false, error: parsedBody.error }, { status: parsedBody.status });
+      return NextResponse.json(
+        {
+          ok: false,
+          retryable: true,
+          error: parsedBody.error,
+          diagnostic: `analyze-photo HTTP ${parsedBody.status} (body limit ${Math.round(
+            MAX_ANALYZE_BODY_BYTES / 1024
+          )} KB)`,
+        },
+        { status: parsedBody.status }
+      );
     }
 
     const verifyBlock = enforceVerifySession({ req, body: parsedBody.data });
@@ -89,12 +105,21 @@ export async function POST(req: NextRequest) {
     // Stage 2 gate: when Cloudflare CSAM scanning is active, verify or run 451 probe BEFORE Gemini
     if (isCloudflareCsamScanEnabled()) {
       if (!r2Key) {
-        return buildModeration422Response({
-          ok: false,
-          field: 'photo',
-          code: 'VALIDATION_ERROR',
-          message: 'Photo must complete security verification before AI analysis.',
-        });
+        // With CSAM enabled R2 must be configured, so a missing key means the upload
+        // never reached storage. Treat it as retryable rather than rejecting the photo.
+        return NextResponse.json(
+          {
+            ok: false,
+            retryable: true,
+            retryReason: 'upstream',
+            error: 'Photo security verification could not start. Please try again in a moment.',
+            field: 'photo',
+            code: 'VALIDATION_ERROR',
+            message:
+              'Photo security verification could not start. Please try again in a moment.',
+          },
+          { status: 422 }
+        );
       }
       const probeCleared = Boolean(
         csamProbeToken && verifyCsamProbeClearanceToken(csamProbeToken, r2Key)
@@ -122,32 +147,42 @@ export async function POST(req: NextRequest) {
     }
 
     let parsedImage = imageDataUrl ? parseDataUrlParts(imageDataUrl) : null;
-    if (!parsedImage && r2Key) {
+    // The bounded analysis frame is what Gemini sees, but the local CSAM blocklist
+    // must be checked against the actual stored artifact (the R2 object) when present:
+    // a downscaled re-encode can never match a known-image hash.
+    let artifactBytes: Buffer | null = null;
+    // Only spend a subrequest on the stored artifact when it is actually needed: as a
+    // fallback image source, or when a local hash blocklist is configured to check.
+    if (r2Key && (!imageDataUrl || hasLocalCsamHashBlocklist())) {
       const r2Res = await getR2Object(r2Key).catch(() => null);
       if (r2Res && r2Res.ok) {
         const bytes = Buffer.from(await r2Res.arrayBuffer());
         if (bytes.byteLength > 0) {
-          parsedImage = {
-            mimeType: r2Res.headers.get('content-type') || 'image/webp',
-            base64: bytes.toString('base64'),
-            bytes,
-          };
+          artifactBytes = bytes;
+          if (!parsedImage) {
+            parsedImage = {
+              mimeType: r2Res.headers.get('content-type') || 'image/webp',
+              base64: bytes.toString('base64'),
+              bytes,
+            };
+          }
         }
       }
     }
 
     if (!parsedImage) {
       return NextResponse.json(
-        { ok: false, error: 'Unsupported image format for analysis.' },
+        { ok: false, retryable: false, error: 'Unsupported image format for analysis.' },
         { status: 400 }
       );
     }
 
-    if (isLocalCsamHashMatch(parsedImage.bytes)) {
+    const hashCandidate = artifactBytes ?? parsedImage.bytes;
+    if (isLocalCsamHashMatch(hashCandidate)) {
       await executeCsam451Takedown({
         triggerSource: 'local_hash_blocklist',
         r2PublicKey: r2Key || null,
-        rawBytes: parsedImage.bytes,
+        rawBytes: hashCandidate,
         mimeType: parsedImage.mimeType,
         ipHash,
         networkMetadata: { userAgent: req.headers.get('user-agent') || undefined },
@@ -165,10 +200,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const imageHash = createHash('sha256').update(parsedImage.base64).digest('hex').toLowerCase();
-    // Provider-scoped cache key so switching IMAGE_VISION_PROVIDER never serves
-    // a verdict produced by a different provider during A/B comparison.
+    // Bind the clearance token to the raw image bytes: that is exactly what the submit-time
+    // gate recomputes in `moderateServerImage`. Hashing the base64 string here would make the
+    // token's `imageSha256` branch unreachable and force a second AI check on every submit
+    // whenever R2 is not configured (the `r2Key` branch is the only one that would match).
+    const imageHash = createHash('sha256').update(parsedImage.bytes).digest('hex').toLowerCase();
     const visionProvider = resolveVisionProvider();
+    // Provider-scoped cache key so switching IMAGE_VISION_PROVIDER never serves a verdict
+    // produced by a different provider during A/B comparison.
     const analysisCacheKey = `${imageHash}:${visionProvider.id}`;
     const cached = getCachedAnalyzePhotoResult(analysisCacheKey);
     if (cached) {
@@ -193,6 +232,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: false,
           skipped: true,
+          retryable: true,
+          retryReason: 'throttle',
           diagnostic: 'analyze-photo skipped: system throttled',
         });
       }
@@ -207,7 +248,14 @@ export async function POST(req: NextRequest) {
     });
 
     if (vision.status === 'skipped') {
-      return NextResponse.json({ ok: false, skipped: true, diagnostic: vision.diagnostic });
+      return NextResponse.json({
+        ok: false,
+        skipped: true,
+        retryable: vision.retryable ?? true,
+        retryReason: 'upstream',
+        diagnostic: vision.diagnostic,
+        provider: visionProvider.id,
+      });
     }
 
     if (vision.status === 'rejected') {
@@ -239,6 +287,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: false,
       skipped: true,
+      retryable: true,
+      retryReason: 'upstream',
       diagnostic: `analyze-photo route error: ${describeUpstreamError(err)}`,
     });
   }

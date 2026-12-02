@@ -124,7 +124,7 @@ Exactly **one** vision provider runs at a time. There is no automatic cross-prov
 pnpm exec wrangler secret put GEMINI_API_KEY
 ```
 
-- Variables: `IMAGE_VISION_PROVIDER="gemini"` *(or leave unset)*, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`.
+- Variables: `IMAGE_VISION_PROVIDER="gemini"` *(or leave unset)*, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`. (`GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` still drive the text routes such as agency suggestions.)
 - No extra setup. Highest-quality option (native structured JSON output via `responseSchema`).
 - ⚠️ Check whether your Gemini API tier uses submitted content for product improvement before sending real neighborhood photos.
 
@@ -203,7 +203,7 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
    - Optional: `OPENAI_API_KEY`, `CSAM_*` variables (Step 3)
    - Optional: `pnpm exec wrangler secret put OPENROUTER_API_KEY` — only when `IMAGE_VISION_PROVIDER="openrouter"` (Step 3.1)
    - Workers AI needs **no secret**; it uses the `AI` binding declared in `wrangler.jsonc` (Step 3.1)
-4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`.
+4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`.
 5. Build and deploy: `pnpm run deploy` (runs `opennextjs-cloudflare build` then `opennextjs-cloudflare deploy`).
 6. Preview the Workers runtime locally before deploying: `pnpm run preview`.
 

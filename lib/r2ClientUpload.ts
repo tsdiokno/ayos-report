@@ -1,7 +1,8 @@
 import type { CompressionResult } from './imageCompressor';
 import { getSignedDeviceHeaders } from './deviceAuth';
 import { getVerifySessionHeaders } from './verifySession';
-import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from './constants';
+import { PHOTO_UPLOAD_FAILED_MESSAGE, TERMINAL_BLOCK_FALLBACK_MESSAGE } from './constants';
+import { resolveStage2Plan } from './imageStoragePolicy';
 import { describeUpstreamError, withUpstreamRetry } from './upstreamRetry';
 import { markSystemQuotaReached } from '@/hooks/useSystemStatus';
 import { removeProofFromLocalCache, removeReportFromLocalCache } from './storage/localCache';
@@ -35,17 +36,23 @@ export type DirectUploadResult =
       readOnly?: boolean;
     };
 
+/**
+ * Stage 2 outcome. R2 and CSAM are independent: `draft` exists whenever the photo
+ * was uploaded to R2 (the end storage), while `csamProbeRequired` only reports
+ * whether the optional 451 probe ran.
+ */
 export type Stage2ProbeResult =
   | {
       ok: true;
-      csamScanEnabled: false;
-      mode: 'r2' | 'inline';
+      mode: 'r2';
+      draft: DraftR2UploadMeta;
+      csamProbeRequired: boolean;
     }
   | {
       ok: true;
-      csamScanEnabled: true;
-      mode: 'r2';
-      draft: DraftR2UploadMeta;
+      mode: 'inline';
+      draft?: undefined;
+      csamProbeRequired?: undefined;
     }
   | {
       ok: false;
@@ -83,7 +90,9 @@ async function putBlobToPresignedUrl(
 /**
  * Stage 2 (when Cloudflare CSAM scanning is configured):
  * Requests presigned R2 URL, uploads compressed WebP once, and probes Cloudflare cache for HTTP 451.
- * When Cloudflare CSAM env vars are absent, returns `{ csamScanEnabled: false }` without an early R2 upload.
+ * The R2 upload happens whenever R2 is configured, independently of CSAM. The 451
+ * cache probe only runs when Cloudflare CSAM scanning is configured; its absence
+ * skips that single step and nothing else.
  */
 export async function uploadDraftPhotoAndProbe451(params: {
   folder: 'reports' | 'fixes';
@@ -91,7 +100,7 @@ export async function uploadDraftPhotoAndProbe451(params: {
   sizeBytes: number;
 }): Promise<Stage2ProbeResult> {
   if (!params.blob) {
-    return { ok: true, csamScanEnabled: false, mode: 'inline' };
+    return { ok: true, mode: 'inline' };
   }
 
   try {
@@ -130,7 +139,14 @@ export async function uploadDraftPhotoAndProbe451(params: {
     }
 
     if (!presignRes.ok) {
-      return { ok: true, csamScanEnabled: false, mode: 'inline' };
+      // R2 is the end storage whenever it is configured, so a presign rejection is a
+      // real storage failure (retryable), not a reason to embed an inline image.
+      const data = (await presignRes.json().catch(() => ({}))) as { error?: string };
+      return {
+        ok: false,
+        error: PHOTO_UPLOAD_FAILED_MESSAGE,
+        technicalDetail: `presign HTTP ${presignRes.status}${data.error ? `: ${data.error}` : ''}`,
+      };
     }
 
     const payload = (await presignRes.json()) as {
@@ -145,16 +161,19 @@ export async function uploadDraftPhotoAndProbe451(params: {
       }>;
     };
 
-    if (
-      payload.mode !== 'r2' ||
-      !payload.csamScanEnabled ||
-      !Array.isArray(payload.uploads) ||
-      payload.uploads.length === 0
-    ) {
-      return { ok: true, csamScanEnabled: false, mode: payload.mode || 'inline' };
+    const uploads = Array.isArray(payload.uploads) ? payload.uploads : [];
+    const plan = resolveStage2Plan({
+      mode: payload.mode,
+      csamScanEnabled: payload.csamScanEnabled,
+      uploadCount: uploads.length,
+    });
+    const target = uploads[0];
+
+    if (plan.action === 'inline' || !target) {
+      // R2 is not configured: this deployment stores the compressed data URL itself.
+      return { ok: true, mode: 'inline' };
     }
 
-    const target = payload.uploads[0];
     const uploaded = await putBlobToPresignedUrl(
       target.uploadUrl,
       params.blob,
@@ -163,9 +182,22 @@ export async function uploadDraftPhotoAndProbe451(params: {
     if (!uploaded.ok) {
       return {
         ok: false,
-        error: 'Photo upload to storage failed. Please try again.',
+        error: PHOTO_UPLOAD_FAILED_MESSAGE,
         technicalDetail: uploaded.diagnostic,
       };
+    }
+
+    const draft: DraftR2UploadMeta = {
+      r2Key: target.key,
+      publicUrl: target.publicUrl,
+      bytes: params.blob.size,
+      draftDeleteToken: target.draftDeleteToken || '',
+    };
+
+    // CSAM is optional: without it the uploaded R2 object is the final artifact and
+    // the 451 probe (the only CSAM-specific step) is skipped.
+    if (!plan.probe) {
+      return { ok: true, mode: 'r2', draft, csamProbeRequired: false };
     }
 
     const probeHeaders = await getSignedDeviceHeaders('POST', '/api/uploads/csam-probe');
@@ -201,19 +233,19 @@ export async function uploadDraftPhotoAndProbe451(params: {
 
     return {
       ok: true,
-      csamScanEnabled: true,
       mode: 'r2',
-      draft: {
-        r2Key: target.key,
-        publicUrl: target.publicUrl,
-        bytes: params.blob.size,
-        draftDeleteToken: target.draftDeleteToken || '',
-        csamProbeToken: probeData.csamProbeToken,
-      },
+      draft: { ...draft, csamProbeToken: probeData.csamProbeToken },
+      csamProbeRequired: true,
     };
   } catch (err) {
-    console.warn('Stage 2 CSAM probe skipped cleanly (using fallback):', err);
-    return { ok: true, csamScanEnabled: false, mode: 'inline' };
+    // Network/exception during storage: report a retryable storage failure. Silently
+    // switching to an inline data URL would move the photo out of R2 end storage.
+    console.warn('Stage 2 upload failed:', err);
+    return {
+      ok: false,
+      error: PHOTO_UPLOAD_FAILED_MESSAGE,
+      technicalDetail: describeUpstreamError(err),
+    };
   }
 }
 
