@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ISSUE_CATEGORIES } from '@/lib/types';
+import { IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
 import { MAX_IMAGE_DATA_URL_LENGTH, SAFE_ID_REGEX } from '@/lib/security';
 
 const SafeIdSchema = z.string().trim().regex(SAFE_ID_REGEX, 'Invalid identifier.');
@@ -141,7 +142,7 @@ export const AnalyzePhotoRequestSchema = z
     imageDataUrl: z
       .string()
       .trim()
-      .max(220 * 1024, 'Analysis photo frame exceeds maximum allowed size.')
+      .max(IMAGE_ANALYSIS_MAX_DATA_URL_CHARS, 'Analysis photo frame exceeds maximum allowed size.')
       .optional(),
     r2Key: R2MediaKeySchema.optional(),
     csamProbeToken: BoundedTokenSchema.optional(),

@@ -8,7 +8,9 @@ import {
 import {
   DEFAULT_FIX_QUORUM,
   DEFAULT_PH_COORDS,
+  IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
 } from './constants';
+import { assertArtifactWithinBudget, estimateDataUrlChars } from './imageBudget';
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { deriveReportDisplayTitle, formatNearPlaceFallback } from './reportTitle';
 import { generateCandidateCanonicalId } from './reportId';
@@ -372,6 +374,8 @@ export interface PhotoAnalysisResult {
   skipped?: boolean;
   rejected?: boolean;
   terminal?: boolean;
+  /** True when the same photo can simply be re-checked later (413/429/5xx/timeout/throttle). */
+  retryable?: boolean;
   code?: import('./moderation/types').ModerationErrorCode;
   error?: string;
   /** Technical, bug-report-friendly reason when the AI check could not complete. */
@@ -390,6 +394,25 @@ export async function requestPhotoAnalysis(
   signal?: AbortSignal
 ): Promise<PhotoAnalysisResult> {
   const payload = typeof input === 'string' ? { imageDataUrl: input } : input;
+  // Defense in depth: the compressor already bounds this frame. Never let an
+  // over-budget frame reach the network only to be rejected with HTTP 413.
+  if (payload.imageDataUrl) {
+    try {
+      assertArtifactWithinBudget(
+        'analyze-photo frame',
+        { chars: estimateDataUrlChars(payload.imageDataUrl) },
+        { maxChars: IMAGE_ANALYSIS_MAX_DATA_URL_CHARS }
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        skipped: true,
+        retryable: false,
+        diagnostic: describeUpstreamError(err),
+      };
+    }
+  }
+
   try {
     const res = await fetch('/api/gemini/analyze-photo', {
       method: 'POST',
@@ -407,6 +430,7 @@ export async function requestPhotoAnalysis(
       photoClearanceToken?: string;
       skipped?: boolean;
       terminal?: boolean;
+      retryable?: boolean;
       code?: import('./moderation/types').ModerationErrorCode;
       message?: string;
       error?: string;
@@ -431,6 +455,7 @@ export async function requestPhotoAnalysis(
         ok: false,
         rejected: true,
         terminal: Boolean(data.terminal),
+        retryable: Boolean(data.retryable),
         code: data.code,
         error:
           data.message ||
@@ -440,10 +465,13 @@ export async function requestPhotoAnalysis(
     }
 
     if (!res.ok) {
+      const transient =
+        res.status === 413 || res.status === 429 || res.status === 408 || res.status >= 500;
       return {
         ok: false,
         skipped: true,
-        diagnostic: `analyze-photo HTTP ${res.status}`,
+        retryable: data.retryable ?? transient,
+        diagnostic: data.diagnostic || `analyze-photo HTTP ${res.status}`,
       };
     }
 
@@ -460,6 +488,7 @@ export async function requestPhotoAnalysis(
     return {
       ok: false,
       skipped: true,
+      retryable: data.retryable ?? true,
       diagnostic: data.diagnostic || 'analyze-photo returned no usable result',
     };
   } catch (err) {
@@ -469,6 +498,7 @@ export async function requestPhotoAnalysis(
     return {
       ok: false,
       skipped: true,
+      retryable: true,
       diagnostic: `analyze-photo network error: ${describeUpstreamError(err)}`,
     };
   }

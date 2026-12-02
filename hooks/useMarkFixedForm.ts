@@ -4,8 +4,8 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { UrbanReport } from '@/lib/types';
 import {
   assessFixSubjectMatch,
+  buildFixGeoInferenceFromGps,
   FixPhotoGeoInference,
-  inferFixPhotoLocation,
 } from '@/lib/fixVerification';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
 import { moderateText } from '@/lib/moderation/text';
@@ -68,6 +68,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const [moderationImageDataUrl, setModerationImageDataUrl] = useState<string | null>(null);
   const [geoInference, setGeoInference] = useState<FixPhotoGeoInference | null>(null);
   const [isInferringGeo, setIsInferringGeo] = useState(false);
+  /** Verification phase for the fix proof photo (no AI stage: ends after Stage 2). */
+  const [photoCheckPhase, setPhotoCheckPhase] = useState<
+    'idle' | 'verifying' | 'ready' | 'unavailable' | 'rejected'
+  >('idle');
+  /** CLIP result carried with the frame so submit never reads stale hook state. */
+  const clipCheckedRef = useRef(false);
   const [notes, setNotes] = useState('');
   const [contributorAlias, setContributorAlias] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -123,6 +129,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setModerationImageDataUrl(null);
     setGeoInference(null);
     setIsInferringGeo(false);
+    setPhotoCheckPhase('idle');
+    clipCheckedRef.current = false;
     setNotes('');
     setContributorAlias('');
     setIsSubmitting(false);
@@ -164,9 +172,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         setErrorTechnicalDetail('');
         setFieldErrors((prev) => ({ ...prev, photo: undefined }));
         setIsInferringGeo(true);
+        setPhotoCheckPhase('verifying');
+        clipCheckedRef.current = false;
       },
       onRejected: (message) => {
         cleanupDraftPhoto();
+        setPhotoCheckPhase('rejected');
         setPhotoDataUrl(null);
         setPhotoBlob(null);
         setPhotoBytes(0);
@@ -178,7 +189,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         setErrorMessage(message);
         setIsInferringGeo(false);
       },
-      onCompressed: async (compressed, _selectionId, isCurrent) => {
+      onCompressed: async (compressed, _selectionId, isCurrent, clipChecked, captureMeta) => {
+        clipCheckedRef.current = clipChecked;
         try {
           const stage2 = await uploadDraftPhotoAndProbe451({
             folder: 'fixes',
@@ -198,6 +210,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
 
           if (!stage2.ok) {
             draftR2Ref.current = null;
+            setPhotoCheckPhase(stage2.terminal ? 'rejected' : 'unavailable');
             setPhotoDataUrl(null);
             setPhotoBlob(null);
             setPhotoBytes(0);
@@ -221,8 +234,10 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
           setPhotoBlob(compressed.blob);
           setPhotoBytes(compressed.compressedSizeBytes);
           setModerationImageDataUrl(compressed.moderationDataUrl);
-          const inferred = await inferFixPhotoLocation(file);
+          // Stage-0 EXIF GPS: no re-read of the original file after compression.
+          const inferred = await buildFixGeoInferenceFromGps(captureMeta.gps);
           if (!isCurrent()) return;
+          setPhotoCheckPhase('ready');
           setGeoInference(inferred);
           setFlaggedFixMetaStatus(inferred.metadataStatus);
           setFlaggedFixCoords(inferred.coordinates);
@@ -239,6 +254,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       },
       onError: (err) => {
         console.error('Image processing failed:', err);
+        setPhotoCheckPhase('rejected');
         setErrorMessage('Could not process the photo. Please try again.');
         setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
         setIsInferringGeo(false);
@@ -255,6 +271,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setModerationImageDataUrl(null);
     setGeoInference(null);
     setIsInferringGeo(false);
+    setPhotoCheckPhase('idle');
+    clipCheckedRef.current = false;
     setFlaggedFixMetaStatus(null);
     setFlaggedFixCoords(undefined);
     setHasUserPinnedFixInPh(false);
@@ -338,7 +356,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         photoDataUrl: finalPhotoUrl,
         moderationImageDataUrl: moderationImageDataUrl || undefined,
         imageBytes: hasPhoto ? finalPhotoBytes : undefined,
-        clientClipChecked: hasPhoto ? photoPipeline.clientClipChecked : undefined,
+        clientClipChecked: hasPhoto ? clipCheckedRef.current || photoPipeline.clientClipChecked : undefined,
         r2Key: hasPhoto ? activeDraft?.r2Key : undefined,
         csamProbeToken: hasPhoto ? activeDraft?.csamProbeToken : undefined,
         photoClearanceToken: hasPhoto ? activeDraft?.photoClearanceToken : undefined,
@@ -479,6 +497,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     submissionResult,
     reportAnchorCoords,
     assessment,
+    /** Local preview (object URL → compressed frame) so the proof mounts immediately. */
+    previewUrl: photoPipeline.previewUrl || photoDataUrl,
+    photoCheckPhase,
     showLikelihoodCard: Boolean(photoDataUrl) || notes.trim().length > 0 || isInferringGeo,
     handleResetAndClose,
     handleFileChange,

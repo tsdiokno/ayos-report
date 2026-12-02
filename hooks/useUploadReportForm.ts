@@ -13,12 +13,14 @@ import { deduceAccountableAgency, reconcileJurisdictionWithPhoto } from '@/lib/a
 import { findSimilarReports, SimilarityResult } from '@/lib/similarity';
 import {
   buildDeviceFallbackLocationMeta,
+  buildLocationMetaFromExifGps,
   detectLocationFromPhoto,
   getDeviceCurrentPosition,
   getGeolocationPermissionState,
   PhotoLocationMetadata,
   GeocodedAddress,
 } from '@/lib/photoMetadata';
+import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { PRESET_PHOTO_TRIAGE, type PhotoCaptureSource } from '@/lib/photoLocationData';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
 import { sanitizeUsername } from '@/lib/security';
@@ -86,6 +88,18 @@ interface UseUploadReportFormOptions {
 }
 
 const DEFAULT_PRESET_URL = '/images/ph_road_pothole_1793237331296.jpg';
+
+/**
+ * Operator-facing note when a capture format cannot carry readable EXIF GPS.
+ * Keeps the "missing metadata" copy honest instead of claiming there was none.
+ */
+function describeCaptureContainerNote(meta?: PhotoCaptureMeta | null): string | undefined {
+  if (!meta || meta.exifReadable) return undefined;
+  if (meta.container === 'heic') return 'HEIC photo: EXIF GPS was not readable in-browser.';
+  if (meta.container === 'avif') return 'AVIF photo: no EXIF GPS found in this format.';
+  if (meta.container === 'other') return 'Unrecognized photo format: no EXIF GPS could be read.';
+  return undefined;
+}
 
 export function useUploadReportForm({
   onClose,
@@ -200,7 +214,20 @@ export function useUploadReportForm({
   const [isManualOverride, setIsManualOverride] = useState(false);
 
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
-  const [aiAnalysisSkipped, setAiAnalysisSkipped] = useState(false);
+  /**
+   * Single source of truth for the photo verification overlay:
+   * - verifying: spinner runs continuously from file pick until verification ends
+   * - ready: clearance token received, form unlocks
+   * - unavailable: transient failure, photo + draft kept, "Check photo again" offered
+   * - rejected: terminal/validation rejection, photo dropped
+   */
+  const [photoCheckPhase, setPhotoCheckPhase] = useState<
+    'idle' | 'verifying' | 'ready' | 'unavailable' | 'rejected'
+  >(IS_DUMMY_MODE_ENABLED ? 'ready' : 'idle');
+  /** Bounded frame + clip flag kept for a retry without re-compressing the file. */
+  const analysisFrameRef = useRef<string>('');
+  const clipCheckedRef = useRef(false);
+  const captureMetaRef = useRef<PhotoCaptureMeta | null>(null);
 
   const descriptionEditedRef = useRef(false);
   const categoryEditedRef = useRef(false);
@@ -404,7 +431,10 @@ export function useUploadReportForm({
     categoryEditedRef.current = false;
 
     setIsAnalyzingPhoto(false);
-    setAiAnalysisSkipped(false);
+    setPhotoCheckPhase(IS_DUMMY_MODE_ENABLED ? 'ready' : 'idle');
+    analysisFrameRef.current = '';
+    clipCheckedRef.current = false;
+    captureMetaRef.current = null;
     setIsManualOverride(false);
     setIsEditingDescription(false);
     setIsEditingCategory(false);
@@ -546,29 +576,24 @@ export function useUploadReportForm({
     [detectedLocationMeta]
   );
 
-  // Photo check is unavailable (Gemini outage, missing key, network error). Block the form:
-  // drop the staged photo so no fields or Post button appear, and show the reason on the photo.
-  const failPhotoCheckUnavailable = useCallback((technicalDetail?: string) => {
-    setIsPhotoVerified(false);
-    setAiAnalysisSkipped(false);
-    setImageDataUrl('');
-    setPrimaryBlob(null);
-    setModerationImageDataUrl('');
-    setImageSizeKb(0);
-    setImageBytes(0);
-    setAiSuggestedDescription('');
-    setAiSuggestedCategory(null);
-    setDescription('');
-    setVisualEnvironment('unknown');
-    setVisualContextEvidence('');
-    cleanupDraftPhoto();
-    reportValidationFailure({
-      stage: 'stage3_ai',
-      rawMessage: AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
-      field: 'photo',
-      technicalDetail: technicalDetail || 'analyze-photo returned no usable result',
-    });
-  }, [cleanupDraftPhoto, reportValidationFailure]);
+  /**
+   * Transient failure of the AI photo check (413/429/5xx/timeout/throttle).
+   * Fail-closed but retryable: the staged photo, preview, analysis frame and the R2
+   * draft are all preserved so "Check photo again" can re-run without re-uploading.
+   */
+  const failPhotoCheckUnavailable = useCallback(
+    (technicalDetail?: string) => {
+      setIsPhotoVerified(false);
+      setPhotoCheckPhase('unavailable');
+      reportValidationFailure({
+        stage: 'stage3_ai',
+        rawMessage: AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
+        field: 'photo',
+        technicalDetail: technicalDetail || 'analyze-photo returned no usable result',
+      });
+    },
+    [reportValidationFailure]
+  );
 
   const analyzePhotoOnce = useCallback(
     async (frameDataUrl: string, draftMeta?: DraftR2UploadMeta | null) => {
@@ -583,7 +608,7 @@ export function useUploadReportForm({
       const seq = ++aiRequestSeqRef.current;
 
       setIsAnalyzingPhoto(true);
-      setAiAnalysisSkipped(false);
+      setPhotoCheckPhase('verifying');
 
       try {
         const fingerprint = await computeImageFingerprint(frameDataUrl);
@@ -633,6 +658,7 @@ export function useUploadReportForm({
 
         if (result.rejected) {
           setIsPhotoVerified(false);
+          setPhotoCheckPhase('rejected');
           setImageDataUrl('');
           setPrimaryBlob(null);
           setModerationImageDataUrl('');
@@ -665,6 +691,7 @@ export function useUploadReportForm({
           const nextVisualEvidence = result.visualContextEvidence || '';
           photoClearanceTokenRef.current = result.photoClearanceToken || null;
           setIsPhotoVerified(Boolean(result.photoClearanceToken));
+          setPhotoCheckPhase(result.photoClearanceToken ? 'ready' : 'rejected');
           if (draftR2Ref.current && result.photoClearanceToken) {
             draftR2Ref.current = {
               ...draftR2Ref.current,
@@ -728,6 +755,18 @@ export function useUploadReportForm({
     ]
   );
 
+  /**
+   * Retries only the AI photo check on the cached bounded frame. The staged photo,
+   * the local preview and the R2 draft are all preserved (fail-closed, retryable).
+   */
+  const handleRetryPhotoCheck = useCallback(async () => {
+    const frame = analysisFrameRef.current;
+    if (!frame && !draftR2Ref.current?.r2Key) return;
+    clearValidationErrors();
+    setFieldErrors((prev) => ({ ...prev, photo: undefined }));
+    await analyzePhotoOnce(frame, draftR2Ref.current);
+  }, [analyzePhotoOnce, clearValidationErrors]);
+
   const applyPhotoLocationMeta = (meta: PhotoLocationMetadata, activeCategory?: IssueCategory) => {
     setDetectedLocationMeta(meta);
     const needsExplicitPin =
@@ -758,14 +797,23 @@ export function useUploadReportForm({
     });
   };
 
+  /**
+   * Applies photo location metadata. When `captureMeta` is supplied (pipeline stage 0)
+   * no file is re-read; the preset path still resolves from the preset metadata map.
+   */
   const extractAndApplyPhotoLocation = async (
-    file?: File,
+    captureMeta?: PhotoCaptureMeta | null,
     presetUrl?: string,
     activeCategory?: IssueCategory
   ): Promise<PhotoLocationMetadata | null> => {
     setIsExtractingLocation(true);
     try {
-      const meta = await detectLocationFromPhoto(file, presetUrl);
+      const meta = presetUrl
+        ? await detectLocationFromPhoto(undefined, presetUrl)
+        : buildLocationMetaFromExifGps(
+            captureMeta?.gps ?? null,
+            describeCaptureContainerNote(captureMeta)
+          );
       applyPhotoLocationMeta(meta, activeCategory);
       return meta;
     } catch (err) {
@@ -907,7 +955,10 @@ export function useUploadReportForm({
     descriptionEditedRef.current = false;
     categoryEditedRef.current = false;
     setIsAnalyzingPhoto(false);
-    setAiAnalysisSkipped(false);
+    setPhotoCheckPhase('ready');
+    analysisFrameRef.current = '';
+    clipCheckedRef.current = false;
+    captureMetaRef.current = null;
     setIsEditingDescription(false);
     setIsEditingCategory(false);
     setIsManualOverride(false);
@@ -955,6 +1006,10 @@ export function useUploadReportForm({
         aiRequestSeqRef.current += 1;
         cleanupDraftPhoto();
         setIsPhotoVerified(false);
+        setPhotoCheckPhase('verifying');
+        analysisFrameRef.current = '';
+        clipCheckedRef.current = false;
+        captureMetaRef.current = null;
         descriptionEditedRef.current = false;
         categoryEditedRef.current = false;
         setIsEditingDescription(false);
@@ -968,7 +1023,6 @@ export function useUploadReportForm({
         setAiSuggestedDescription('');
         setAiSuggestedCategory(null);
         setDescription('');
-        setAiAnalysisSkipped(false);
         setDismissedSimilar(false);
         setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
         clearValidationErrors();
@@ -976,11 +1030,14 @@ export function useUploadReportForm({
       onRejected: (message, meta) => {
         cleanupDraftPhoto();
         setIsAnalyzingPhoto(false);
+        setPhotoCheckPhase('rejected');
         setImageDataUrl('');
         setPrimaryBlob(null);
         setModerationImageDataUrl('');
         setImageSizeKb(0);
         setImageBytes(0);
+        analysisFrameRef.current = '';
+        clipCheckedRef.current = false;
         reportValidationFailure({
           stage: meta?.stage || 'stage1_quality',
           code: meta?.code,
@@ -988,7 +1045,10 @@ export function useUploadReportForm({
           field: 'photo',
         });
       },
-      onCompressed: async (result, _selectionId, isCurrent) => {
+      onCompressed: async (result, _selectionId, isCurrent, clipChecked, captureMeta) => {
+        analysisFrameRef.current = result.moderationDataUrl;
+        clipCheckedRef.current = clipChecked;
+        captureMetaRef.current = captureMeta;
         const stage2 = await uploadDraftPhotoAndProbe451({
           folder: 'reports',
           blob: result.blob,
@@ -1010,6 +1070,9 @@ export function useUploadReportForm({
           photoClearanceTokenRef.current = null;
           setIsPhotoVerified(false);
           setIsAnalyzingPhoto(false);
+          // Stage 2 failures drop the photo (as before): the retry affordance is only
+          // for the AI check, which keeps the photo, preview and R2 draft alive.
+          setPhotoCheckPhase('rejected');
           setImageDataUrl('');
           setPrimaryBlob(null);
           setModerationImageDataUrl('');
@@ -1039,14 +1102,15 @@ export function useUploadReportForm({
         setImageSizeKb(Math.max(1, Math.round(result.compressedSizeBytes / 1024)));
         setImageBytes(result.compressedSizeBytes);
 
-        const analysisFrame = result.moderationDataUrl || result.dataUrl;
         void (async () => {
-          const [meta] = await Promise.all([
-            extractAndApplyPhotoLocation(file, undefined),
-            isCurrent() ? analyzePhotoOnce(analysisFrame, activeDraft) : Promise.resolve(),
-          ]);
+          // Location first (from stage-0 capture metadata, no re-read), then analysis,
+          // so deterministic agency triage never runs on a stale location context.
+          const meta = await extractAndApplyPhotoLocation(captureMeta, undefined);
+          if (!isCurrent()) return;
+          await analyzePhotoOnce(result.moderationDataUrl, activeDraft);
+          if (!isCurrent()) return;
           // Fallback gate: live camera shot, no EXIF GPS, and the photo passed verification.
-          if (captureSource !== 'camera' || !isCurrent()) return;
+          if (captureSource !== 'camera') return;
           if (meta?.metadataStatus !== 'missing_metadata') return;
           if (!photoClearanceTokenRef.current) return;
           await requestDeviceLocationFallback(isCurrent);
@@ -1056,11 +1120,14 @@ export function useUploadReportForm({
         console.error('Image compression or metadata error:', err);
         cleanupDraftPhoto();
         setIsAnalyzingPhoto(false);
+        setPhotoCheckPhase('rejected');
         setImageDataUrl('');
         setPrimaryBlob(null);
         setModerationImageDataUrl('');
         setImageSizeKb(0);
         setImageBytes(0);
+        analysisFrameRef.current = '';
+        clipCheckedRef.current = false;
         reportValidationFailure({
           stage: 'stage1_quality',
           rawMessage: 'Could not read or compress this image. Please try another photo.',
@@ -1160,7 +1227,7 @@ export function useUploadReportForm({
         turnstileToken || undefined,
         chosenUsername,
         moderationImageDataUrl || undefined,
-        primaryPipeline.clientClipChecked,
+        clipCheckedRef.current || primaryPipeline.clientClipChecked,
         {
           r2Key: activeDraft?.r2Key,
           csamProbeToken: activeDraft?.csamProbeToken,
@@ -1368,11 +1435,14 @@ export function useUploadReportForm({
     setAliasPromptMode,
     imageDataUrl,
     imageSizeKb,
+    /** Local preview (object URL → compressed frame) so the photo mounts immediately. */
+    previewUrl: primaryPipeline.previewUrl || imageDataUrl,
     isCompressing: primaryPipeline.isCompressing,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,
-    aiAnalysisSkipped,
+    photoCheckPhase,
+    handleRetryPhotoCheck,
     detectedLocationMeta,
     presetLocationAddress,
     isExtractingLocation,

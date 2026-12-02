@@ -128,7 +128,15 @@ export async function uploadDraftPhotoAndProbe451(params: {
     }
 
     if (!presignRes.ok) {
-      return { ok: true, csamScanEnabled: false, mode: 'inline' };
+      // A real rejection (e.g. the photo legitimately exceeds the storage cap) must
+      // surface as a Stage 2 error. Silently degrading to "inline" here would skip
+      // the CSAM scan and dead-end at submit time with a confusing message.
+      const data = (await presignRes.json().catch(() => ({}))) as { error?: string };
+      return {
+        ok: false,
+        error: data.error || 'Could not prepare the photo upload. Please try again.',
+        technicalDetail: `presign HTTP ${presignRes.status}`,
+      };
     }
 
     const payload = (await presignRes.json()) as {

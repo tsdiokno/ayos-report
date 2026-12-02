@@ -12,11 +12,20 @@ import {
 import type { GatekeeperResult } from '@/lib/moderation/types';
 import { sanitizeText } from '@/lib/security';
 import { ISSUE_CATEGORIES, IssueCategory, VisualRoadEnvironment } from '@/lib/types';
-import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from '@/lib/constants';
+import {
+  GEMINI_VISION_FALLBACK_MODEL,
+  GEMINI_VISION_MODEL,
+} from '@/lib/constants';
 import { describeUpstreamError, withModelFallback } from '@/lib/upstreamRetry';
 
-const GEMINI_HTTP_TIMEOUT_MS = 18_000;
-const GEMINI_RACE_TIMEOUT_MS = 12_000;
+const GEMINI_HTTP_TIMEOUT_MS = 7_000;
+// Must exceed the whole retry budget (primary + fallback attempt + backoff) or the
+// fallback model can never answer before the race fires.
+const GEMINI_RACE_TIMEOUT_MS = 18_000;
+const GEMINI_VISION_RETRY_OPTIONS = {
+  primary: { attempts: 1, baseDelayMs: 500, jitter: true },
+  fallback: { attempts: 1, baseDelayMs: 500, jitter: true },
+} as const;
 const SPAM_CONFIDENCE_THRESHOLD = 0.7;
 
 export type VisionAnalysisOutcome =
@@ -125,8 +134,8 @@ If valid_civic_issue, also set:
 
     const apiPromise = withModelFallback(
       'Gemini',
-      GEMINI_MODEL,
-      GEMINI_FALLBACK_MODEL,
+      GEMINI_VISION_MODEL,
+      GEMINI_VISION_FALLBACK_MODEL,
       (model) => ai.models.generateContent({
       model,
       contents: {
@@ -166,10 +175,8 @@ If valid_civic_issue, also set:
         },
       },
     }),
-    {
-      primary: { attempts: 3, baseDelayMs: 1000, jitter: true },
-      fallback: { attempts: 2, baseDelayMs: 1000, jitter: true },
-    });
+    GEMINI_VISION_RETRY_OPTIONS
+  );
 
     const timeoutPromise = new Promise<null>((resolve) => {
       timeoutId = setTimeout(() => resolve(null), GEMINI_RACE_TIMEOUT_MS);

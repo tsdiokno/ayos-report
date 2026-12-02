@@ -10,6 +10,7 @@ import { UsernamePromptDialog } from './UsernamePromptDialog';
 import { TurnstileWidget, isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
+import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
 import { ALIAS_PLACEHOLDER } from '@/lib/constants';
@@ -113,36 +114,47 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 )}
               </div>
 
-              {form.photoDataUrl ? (
-                <div className="relative aspect-[16/10] bg-stone-100 rounded-xl overflow-hidden border border-stone-200">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={form.photoDataUrl}
+              {form.previewUrl ? (
+                <div className="relative">
+                  <PhotoPreviewFrame
+                    previewUrl={form.previewUrl}
+                    phase={form.photoCheckPhase}
+                    stageLabel={
+                      form.isCompressing
+                        ? 'Compressing photo…'
+                        : form.isModeratingPhoto
+                          ? 'Checking photo…'
+                          : form.isInferringGeo
+                            ? 'Reading photo location…'
+                            : undefined
+                    }
+                    hasError={Boolean(form.fieldErrors.photo)}
                     alt="Fix proof"
-                    className="w-full h-full object-cover"
                   />
-                  <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                    <Button
-                      variant="overlay"
-                      size="xs"
-                      shape="square"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Change
-                    </Button>
-                    <Button
-                      variant="overlay"
-                      size="xs"
-                      shape="square"
-                      onClick={() => {
-                        form.handleRemovePhoto();
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                        if (cameraInputRef.current) cameraInputRef.current.value = '';
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </div>
+                  {form.photoCheckPhase !== 'verifying' && (
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                      <Button
+                        variant="overlay"
+                        size="xs"
+                        shape="square"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        Change
+                      </Button>
+                      <Button
+                        variant="overlay"
+                        size="xs"
+                        shape="square"
+                        onClick={() => {
+                          form.handleRemovePhoto();
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                          if (cameraInputRef.current) cameraInputRef.current.value = '';
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div

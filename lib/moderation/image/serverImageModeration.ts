@@ -11,8 +11,10 @@ import { GatekeeperResult } from '../types';
 
 const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
 const OPENAI_TIMEOUT_MS = 4500;
-const GEMINI_HTTP_TIMEOUT_MS = 20_000;
-const GEMINI_RACE_TIMEOUT_MS = 10_000;
+const GEMINI_HTTP_TIMEOUT_MS = 7_000;
+// Longer than the whole retry budget so the fallback model can answer before the
+// race fires; a timeout is fail-open (skipped) for this gatekeeper.
+const GEMINI_RACE_TIMEOUT_MS = 16_000;
 const GEMINI_CONFIDENCE_THRESHOLD = 0.7;
 
 interface OpenAiModerationResponse {
@@ -158,8 +160,8 @@ Classify the image into ONE category with confidence (0 to 1):
       },
     }),
     {
-      primary: { attempts: 2, baseDelayMs: 1000, jitter: true },
-      fallback: { attempts: 1, baseDelayMs: 1000, jitter: true },
+      primary: { attempts: 1, baseDelayMs: 500, jitter: true },
+      fallback: { attempts: 1, baseDelayMs: 500, jitter: true },
     });
 
     const timeoutPromise = new Promise<null>((resolve) => {

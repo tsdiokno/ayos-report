@@ -22,8 +22,25 @@ export const MAP_PIN_COLORS = {
 
 export const IMAGE_UPLOAD_MAX_PX = 1200;
 export const IMAGE_UPLOAD_QUALITY = 0.75;
-export const IMAGE_UPLOAD_TARGET_BYTES = 150 * 1024; // < 150 KB target
+// Preferred size; the compressor stops as soon as it fits.
+export const IMAGE_UPLOAD_TARGET_BYTES = 110 * 1024;
+// Enforced ceiling. Must stay under MAX_PRESIGN_IMAGE_BYTES and leave room for
+// the analysis frame inside API_BODY_LIMITS.REPORT_BYTES on the inline path.
+export const IMAGE_UPLOAD_HARD_MAX_BYTES = 150 * 1024;
+export const IMAGE_UPLOAD_SCALE_LADDER = [1200, 960] as const;
+export const IMAGE_UPLOAD_QUALITY_LADDER = [0.55, 0.45] as const;
 export const MAX_PRESIGN_IMAGE_BYTES = 200 * 1024; // Hard upload cap per image
+
+// Bounded vision-analysis frame (sent to /api/gemini/analyze-photo and reused
+// as the moderation frame at submit). Far smaller than the uploaded photo.
+export const IMAGE_ANALYSIS_MAX_PX = 448;
+export const IMAGE_ANALYSIS_TARGET_BYTES = 40 * 1024;
+export const IMAGE_ANALYSIS_HARD_MAX_BYTES = 46 * 1024;
+// Hard cap on the serialized data URL: keeps the analyze-photo request body
+// well under API_BODY_LIMITS.ANALYZE_PHOTO_BYTES.
+export const IMAGE_ANALYSIS_MAX_DATA_URL_CHARS = 64 * 1024;
+export const IMAGE_ANALYSIS_SCALE_LADDER = [448, 384, 320, 256] as const;
+export const IMAGE_ANALYSIS_QUALITY_LADDER = [0.6, 0.45] as const;
 
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;
@@ -54,6 +71,9 @@ export const API_BODY_LIMITS = {
   FIX_BYTES: 384 * 1024, // 384 KB
   VERIFY_BYTES: 16 * 1024, // 16 KB
   PRESIGN_BYTES: 8 * 1024, // 8 KB
+  // Bounded analysis frame plus JSON/token overhead. Derived from
+  // IMAGE_ANALYSIS_MAX_DATA_URL_CHARS so the field cap and body cap cannot drift.
+  ANALYZE_PHOTO_BYTES: IMAGE_ANALYSIS_MAX_DATA_URL_CHARS + 24 * 1024,
 } as const;
 
 export const API_RATE_LIMITS = {
@@ -83,4 +103,11 @@ export const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-4
 // Used once when the primary model keeps returning HTTP 503. Override with GEMINI_FALLBACK_MODEL.
 export const GEMINI_FALLBACK_MODEL =
   (process.env.GEMINI_FALLBACK_MODEL || '').trim() || 'gemini-3.8-flash';
+// Photo-analysis (vision) calls default to the lighter flash model: cheaper, faster,
+// and far less likely to time out on mobile uploads. Override with GEMINI_VISION_MODEL
+// and GEMINI_VISION_FALLBACK_MODEL.
+export const GEMINI_VISION_MODEL =
+  (process.env.GEMINI_VISION_MODEL || '').trim() || GEMINI_FALLBACK_MODEL;
+export const GEMINI_VISION_FALLBACK_MODEL =
+  (process.env.GEMINI_VISION_FALLBACK_MODEL || '').trim() || GEMINI_MODEL;
 
