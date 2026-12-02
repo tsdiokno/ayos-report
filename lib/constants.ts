@@ -112,6 +112,26 @@ export const GEMINI_FALLBACK_MODEL =
 // and GEMINI_VISION_FALLBACK_MODEL.
 export const GEMINI_VISION_MODEL =
   (process.env.GEMINI_VISION_MODEL || '').trim() || GEMINI_FALLBACK_MODEL;
+// The vision fallback must stay a light, vision-capable model. It defaults to the primary
+// vision model (a fresh attempt) and must never default to GEMINI_MODEL: the heavy text
+// model is slower and more likely to 503 than the model it is supposed to rescue.
 export const GEMINI_VISION_FALLBACK_MODEL =
-  (process.env.GEMINI_VISION_FALLBACK_MODEL || '').trim() || GEMINI_MODEL;
+  (process.env.GEMINI_VISION_FALLBACK_MODEL || '').trim() || GEMINI_VISION_MODEL;
+
+// One wall-clock budget for the whole vision ladder (server side). Every attempt is
+// aborted when its slice expires, so the Worker never keeps paying for a hung request.
+export const VISION_TOTAL_BUDGET_MS = 12_000;
+// Per-attempt slices: two tries on the primary vision model, then the fallback model.
+export const VISION_STEP_TIMEOUTS_MS = [4_500, 3_500, 3_500] as const;
+export const VISION_ATTEMPT_BACKOFF_MS = 350;
+// Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
+export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
+
+// Client-side analyze-photo budget. Wider than the server budget so a slow ladder still
+// gets to answer over the network before the browser gives up.
+export const ANALYZE_PHOTO_CLIENT_TIMEOUT_MS = 14_000;
+// Total request passes. One automatic re-check rides out a short upstream blip; the
+// manual "Check photo again" action remains the last resort.
+export const ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS = 2;
+export const ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS = 1_200;
 

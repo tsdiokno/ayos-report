@@ -1,0 +1,194 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const generateContentMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@google/genai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@google/genai')>();
+  class MockGoogleGenAI {
+    models = { generateContent: generateContentMock };
+  }
+  return { ...actual, GoogleGenAI: MockGoogleGenAI };
+});
+
+import { GEMINI_VISION_FALLBACK_MODEL, GEMINI_VISION_MODEL } from '@/lib/constants';
+import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
+import {
+  clearAnalyzePhotoCacheForTests,
+  runSingleCallVisionAnalysis,
+} from '../image/analyzePhotoVision';
+
+const VALID_VISION_JSON = JSON.stringify({
+  safetyAndSpamStatus: 'valid_civic_issue',
+  spamConfidence: 0.95,
+  rejectionReason: '',
+  category: 'roads_potholes',
+  description: 'Deep pothole in the outer asphalt lane',
+  visualEnvironment: 'major_highway_arterial',
+  visualContextEvidence: 'Broken asphalt beside the curb',
+});
+
+function statusError(status: number) {
+  return Object.assign(new Error(`HTTP ${status}`), { status });
+}
+
+describe('withUpstreamDeadline', () => {
+  it('retries a 504 across steps and reports where it succeeded', async () => {
+    const calls: string[] = [];
+    const outcome = await withUpstreamDeadline(
+      'Gemini',
+      [
+        {
+          label: 'primary',
+          timeoutMs: 200,
+          run: async () => {
+            calls.push('primary');
+            throw statusError(504);
+          },
+        },
+        {
+          label: 'fallback',
+          timeoutMs: 200,
+          run: async () => {
+            calls.push('fallback');
+            return 'ok';
+          },
+        },
+      ],
+      { totalBudgetMs: 5_000, backoffMs: 1, jitter: false }
+    );
+
+    expect(outcome).toMatchObject({ result: 'ok', attempts: 2, label: 'fallback' });
+    expect(calls).toEqual(['primary', 'fallback']);
+  });
+
+  it('aborts an attempt that outlives its slice and advances to the next step', async () => {
+    let sawAbort = false;
+    const outcome = await withUpstreamDeadline(
+      'Gemini',
+      [
+        {
+          label: 'slow',
+          timeoutMs: 30,
+          run: (signal) =>
+            new Promise<string>((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                sawAbort = true;
+                reject(new Error('aborted by attempt deadline'));
+              });
+            }),
+        },
+        { label: 'fast', timeoutMs: 200, run: async () => 'recovered' },
+      ],
+      { totalBudgetMs: 2_000, backoffMs: 1, jitter: false, minAttemptMs: 50 }
+    );
+
+    expect(outcome.result).toBe('recovered');
+    expect(sawAbort).toBe(true);
+  });
+
+  it('treats an attempt that ignores its abort signal as a timeout', async () => {
+    const outcome = await withUpstreamDeadline(
+      'Gemini',
+      [
+        { label: 'hung', timeoutMs: 25, run: () => new Promise<string>(() => {}) },
+        { label: 'fast', timeoutMs: 200, run: async () => 'recovered' },
+      ],
+      { totalBudgetMs: 2_000, backoffMs: 1, jitter: false, minAttemptMs: 50 }
+    );
+
+    expect(outcome.result).toBe('recovered');
+    expect(outcome.attempts).toBe(2);
+  });
+
+  it('stops immediately when the caller already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const run = vi.fn(async () => 'never');
+
+    await expect(
+      withUpstreamDeadline('Gemini', [{ label: 'primary', timeoutMs: 200, run }], {
+        totalBudgetMs: 2_000,
+        callerSignal: controller.signal,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a non-retryable 400', async () => {
+    const run = vi.fn(async () => {
+      throw statusError(400);
+    });
+
+    await expect(
+      withUpstreamDeadline('Gemini', [{ label: 'primary', timeoutMs: 200, run }], {
+        totalBudgetMs: 5_000,
+        backoffMs: 1,
+        jitter: false,
+      })
+    ).rejects.toBeInstanceOf(UpstreamApiError);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('vision ladder in runSingleCallVisionAnalysis', () => {
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    process.env.GEMINI_API_KEY = 'gem-test';
+    clearAnalyzePhotoCacheForTests();
+  });
+
+  afterEach(() => {
+    delete process.env.GEMINI_API_KEY;
+  });
+
+  it('recovers when the first attempt is overloaded (503)', async () => {
+    generateContentMock.mockRejectedValueOnce(statusError(503));
+    generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-a').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('valid');
+    expect(generateContentMock).toHaveBeenCalledTimes(2);
+
+    // Every attempt uses the vision model pair, is abortable, and tells the SDK to make
+    // exactly one HTTP call (no hidden SDK retry loop underneath our own budget).
+    const firstCall = generateContentMock.mock.calls[0][0];
+    expect(firstCall.model).toBe(GEMINI_VISION_MODEL);
+    expect(firstCall.config.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(firstCall.config.httpOptions.retryOptions).toEqual({ attempts: 1 });
+  });
+
+  it('falls back to the configured light vision fallback model after 504s', async () => {
+    generateContentMock.mockRejectedValueOnce(statusError(504));
+    generateContentMock.mockRejectedValueOnce(statusError(504));
+    generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-b').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('valid');
+    expect(generateContentMock).toHaveBeenCalledTimes(3);
+    expect(generateContentMock.mock.calls[2][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
+  });
+
+  it('reports the attempt count in the diagnostic when every attempt fails', async () => {
+    generateContentMock.mockRejectedValue(statusError(503));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-c').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('skipped');
+    if (outcome.status === 'skipped') {
+      expect(outcome.diagnostic).toContain('after 3 attempts');
+      expect(outcome.diagnostic).toContain('503');
+    }
+    expect(generateContentMock).toHaveBeenCalledTimes(3);
+  });
+});

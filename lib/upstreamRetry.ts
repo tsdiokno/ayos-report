@@ -99,6 +99,161 @@ export async function withModelFallback<T>(
   }
 }
 
+/** A single bounded attempt in a deadline-driven upstream ladder. */
+export interface UpstreamDeadlineStep<T> {
+  /** Human-readable label (usually the model id) used in diagnostics. */
+  label: string;
+  /** Upper bound for this attempt in milliseconds. */
+  timeoutMs: number;
+  run: (signal: AbortSignal) => Promise<T>;
+}
+
+export interface UpstreamDeadlineOptions {
+  /** Hard cap for the whole ladder, including backoff. */
+  totalBudgetMs: number;
+  /** Never start an attempt with less time than this remaining. Default 1200. */
+  minAttemptMs?: number;
+  /** Base backoff between attempts. Default 350. */
+  backoffMs?: number;
+  /** Adds up to 50% of `backoffMs` jitter. Default true. */
+  jitter?: boolean;
+  /** Caller cancellation (modal closed, new photo). Rethrows an AbortError. */
+  callerSignal?: AbortSignal;
+  /** Whether an error is worth another attempt. Default `isTransientUpstreamError`. */
+  isRetryable?: (err: unknown) => boolean;
+}
+
+export interface UpstreamDeadlineResult<T> {
+  result: T;
+  /** Number of attempts actually started (1-based). */
+  attempts: number;
+  /** Label of the step that succeeded. */
+  label: string;
+}
+
+const TIMED_OUT = Symbol('upstream-attempt-timeout');
+const DEFAULT_MIN_ATTEMPT_MS = 1_200;
+const DEFAULT_STEP_BACKOFF_MS = 350;
+
+function makeCallerAbortError(): Error {
+  const err = new Error('Request aborted by caller');
+  err.name = 'AbortError';
+  return err;
+}
+
+/**
+ * Runs a bounded ladder of upstream attempts under a single wall-clock budget.
+ *
+ * Unlike a bare `Promise.race`, each attempt is aborted when its slice expires, so a slow
+ * or hung upstream request is actually cancelled instead of lingering in the isolate, and
+ * the ladder can fall over to the next model instead of being silently killed by the
+ * runtime. A timed-out attempt is retryable; a caller abort stops the ladder immediately.
+ */
+export async function withUpstreamDeadline<T>(
+  provider: string,
+  steps: readonly UpstreamDeadlineStep<T>[],
+  options: UpstreamDeadlineOptions
+): Promise<UpstreamDeadlineResult<T>> {
+  const deadline = Date.now() + Math.max(1, options.totalBudgetMs);
+  const minAttemptMs = Math.max(250, options.minAttemptMs ?? DEFAULT_MIN_ATTEMPT_MS);
+  const backoffMs = Math.max(0, options.backoffMs ?? DEFAULT_STEP_BACKOFF_MS);
+  const isRetryable = options.isRetryable ?? isTransientUpstreamError;
+  const callerSignal = options.callerSignal;
+
+  let attempts = 0;
+  let lastError: unknown;
+  let lastStatus: number | undefined;
+
+  for (let index = 0; index < steps.length; index++) {
+    if (callerSignal?.aborted) throw makeCallerAbortError();
+    const remaining = deadline - Date.now();
+    if (remaining < minAttemptMs) break;
+
+    const step = steps[index];
+    const sliceMs = Math.min(step.timeoutMs, remaining);
+    const controller = new AbortController();
+    const onCallerAbort = () => controller.abort();
+    callerSignal?.addEventListener('abort', onCallerAbort);
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attemptTimedOut = false;
+    const timeoutPromise = new Promise<typeof TIMED_OUT>((resolve) => {
+      timer = setTimeout(() => {
+        attemptTimedOut = true;
+        controller.abort();
+        resolve(TIMED_OUT);
+      }, sliceMs);
+      if (typeof (timer as { unref?: () => void }).unref === 'function') {
+        (timer as { unref: () => void }).unref();
+      }
+    });
+
+    attempts += 1;
+    try {
+      const outcome = await Promise.race([
+        (async () => step.run(controller.signal))().then(
+          (value) => ({ ok: true as const, value }),
+          (error) => ({ ok: false as const, error })
+        ),
+        timeoutPromise,
+      ]);
+
+      if (!attemptTimedOut && outcome !== TIMED_OUT && outcome.ok) {
+        return { result: outcome.value, attempts, label: step.label };
+      }
+
+      if (attemptTimedOut) {
+        lastError = new Error(`attempt timed out after ${sliceMs}ms`);
+        lastStatus = undefined;
+      } else if (outcome !== TIMED_OUT && !outcome.ok) {
+        lastError = outcome.error;
+        lastStatus = getHttpStatus(outcome.error);
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+
+    // A caller abort must win over any attempt failure: the user moved on.
+    if (callerSignal?.aborted) throw makeCallerAbortError();
+
+    // Any AbortError that is not a caller abort comes from our own attempt deadline,
+    // so it is retryable even though `isTransientUpstreamError` treats aborts as fatal.
+    const retryable = attemptTimedOut || isAbortError(lastError) || isRetryable(lastError);
+    if (!retryable) {
+      throw new UpstreamApiError({
+        provider,
+        status: lastStatus,
+        attempts,
+        message: lastError instanceof Error ? lastError.message : String(lastError),
+      });
+    }
+
+    if (index < steps.length - 1) {
+      const remainingAfter = deadline - Date.now();
+      if (remainingAfter < minAttemptMs) break;
+      const jitter = options.jitter === false ? 0 : Math.random() * backoffMs * 0.5;
+      const delay = Math.min(
+        backoffMs + jitter,
+        Math.max(0, remainingAfter - minAttemptMs)
+      );
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  throw new UpstreamApiError({
+    provider,
+    status: lastStatus,
+    attempts: Math.max(1, attempts),
+    message:
+      lastError instanceof Error
+        ? lastError.message
+        : attempts === 0
+          ? 'deadline exceeded before any attempt'
+          : 'attempts exhausted',
+  });
+}
+
 /**
  * Short, bug-report-friendly description, e.g. "Gemini HTTP 503 after 3 attempts".
  * Falls back to the raw error message for non-upstream errors.

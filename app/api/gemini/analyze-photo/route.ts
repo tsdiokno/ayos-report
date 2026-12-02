@@ -63,6 +63,8 @@ export async function POST(req: NextRequest) {
           ok: false,
           skipped: true,
           retryable: true,
+          retryReason: 'rate_limit',
+          retryAfterMs: limit.retryAfterSeconds * 1000,
           error: 'Photo analysis rate limit reached.',
           diagnostic: 'analyze-photo HTTP 429 (rate limited)',
         },
@@ -105,6 +107,7 @@ export async function POST(req: NextRequest) {
           {
             ok: false,
             retryable: true,
+            retryReason: 'upstream',
             error: 'Photo security verification could not start. Please try again in a moment.',
             field: 'photo',
             code: 'VALIDATION_ERROR',
@@ -217,6 +220,7 @@ export async function POST(req: NextRequest) {
           ok: false,
           skipped: true,
           retryable: true,
+          retryReason: 'throttle',
           diagnostic: 'analyze-photo skipped: system throttled',
         });
       }
@@ -234,6 +238,7 @@ export async function POST(req: NextRequest) {
         ok: false,
         skipped: true,
         retryable: true,
+        retryReason: 'upstream',
         diagnostic: vision.diagnostic,
       });
     }
@@ -267,6 +272,7 @@ export async function POST(req: NextRequest) {
       ok: false,
       skipped: true,
       retryable: true,
+      retryReason: 'upstream',
       diagnostic: `analyze-photo route error: ${describeUpstreamError(err)}`,
     });
   }

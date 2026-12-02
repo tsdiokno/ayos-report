@@ -6,6 +6,9 @@ import {
   VisualRoadEnvironment,
 } from './types';
 import {
+  ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS,
+  ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS,
+  ANALYZE_PHOTO_CLIENT_TIMEOUT_MS,
   DEFAULT_FIX_QUORUM,
   DEFAULT_PH_COORDS,
   IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
@@ -364,6 +367,9 @@ export async function computeImageFingerprint(dataUrl: string): Promise<string> 
   return `${dataUrl.length}:${dataUrl.slice(0, 64)}:${dataUrl.slice(-64)}`;
 }
 
+/** Where a retryable photo-check failure came from, so the client retries only blips. */
+export type PhotoAnalysisRetryReason = 'upstream' | 'throttle' | 'rate_limit';
+
 export interface PhotoAnalysisResult {
   ok: boolean;
   category?: IssueCategory;
@@ -376,10 +382,37 @@ export interface PhotoAnalysisResult {
   terminal?: boolean;
   /** True when the same photo can simply be re-checked later (413/429/5xx/timeout/throttle). */
   retryable?: boolean;
+  retryReason?: PhotoAnalysisRetryReason;
+  /** Server-provided backoff hint (rate limiter), in milliseconds. */
+  retryAfterMs?: number;
   code?: import('./moderation/types').ModerationErrorCode;
   error?: string;
   /** Technical, bug-report-friendly reason when the AI check could not complete. */
   diagnostic?: string;
+}
+
+function makePhotoAnalysisAbortError(): Error {
+  const err = new Error('Photo analysis aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(makePhotoAnalysisAbortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(makePhotoAnalysisAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export async function requestPhotoAnalysis(
@@ -391,7 +424,8 @@ export async function requestPhotoAnalysis(
         csamProbeToken?: string;
         draftDeleteToken?: string;
       },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs: number = ANALYZE_PHOTO_CLIENT_TIMEOUT_MS
 ): Promise<PhotoAnalysisResult> {
   const payload = typeof input === 'string' ? { imageDataUrl: input } : input;
   // Defense in depth: the compressor already bounds this frame. Never let an
@@ -413,11 +447,36 @@ export async function requestPhotoAnalysis(
     }
   }
 
+  // Per-request deadline: a hung Worker request must not leave the spinner running
+  // forever. A timeout is reported as retryable so the caller can re-check.
+  const controller = new AbortController();
+  let timedOut = false;
+  const forwardCallerAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', forwardCallerAbort, { once: true });
+  }
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
+
+  const timeoutResult = (): PhotoAnalysisResult => ({
+    ok: false,
+    skipped: true,
+    retryable: true,
+    retryReason: 'upstream',
+    diagnostic: `analyze-photo client timeout after ${timeoutMs}ms`,
+  });
+
   try {
     const res = await fetch('/api/gemini/analyze-photo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal,
+      signal: controller.signal,
       body: JSON.stringify(payload),
     });
 
@@ -431,11 +490,15 @@ export async function requestPhotoAnalysis(
       skipped?: boolean;
       terminal?: boolean;
       retryable?: boolean;
+      retryReason?: PhotoAnalysisRetryReason;
+      retryAfterMs?: number;
       code?: import('./moderation/types').ModerationErrorCode;
       message?: string;
       error?: string;
       diagnostic?: string;
     };
+
+    if (timedOut) return timeoutResult();
 
     if (res.status === 451) {
       return {
@@ -456,6 +519,8 @@ export async function requestPhotoAnalysis(
         ok: false,
         skipped: true,
         retryable: true,
+        retryReason: data.retryReason || 'upstream',
+        retryAfterMs: data.retryAfterMs,
         code: data.code,
         diagnostic: data.diagnostic || data.message || 'analyze-photo returned retryable 422',
       };
@@ -482,6 +547,8 @@ export async function requestPhotoAnalysis(
         ok: false,
         skipped: true,
         retryable: data.retryable ?? transient,
+        retryReason: data.retryReason,
+        retryAfterMs: data.retryAfterMs,
         diagnostic: data.diagnostic || `analyze-photo HTTP ${res.status}`,
       };
     }
@@ -500,9 +567,12 @@ export async function requestPhotoAnalysis(
       ok: false,
       skipped: true,
       retryable: data.retryable ?? true,
+      retryReason: data.retryReason || 'upstream',
+      retryAfterMs: data.retryAfterMs,
       diagnostic: data.diagnostic || 'analyze-photo returned no usable result',
     };
   } catch (err) {
+    if (timedOut) return timeoutResult();
     if ((err as { name?: string })?.name === 'AbortError') {
       throw err;
     }
@@ -510,7 +580,59 @@ export async function requestPhotoAnalysis(
       ok: false,
       skipped: true,
       retryable: true,
+      retryReason: 'upstream',
       diagnostic: `analyze-photo network error: ${describeUpstreamError(err)}`,
     };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    signal?.removeEventListener('abort', forwardCallerAbort);
   }
+}
+
+/**
+ * Runs the photo check with a bounded deadline and one automatic re-check.
+ *
+ * The server already retries inside its own vision budget, so a second pass here only
+ * covers transport blips and a Worker that never answered. Throttle and local rate-limit
+ * failures return immediately: retrying those would deepen the spike.
+ */
+export async function requestPhotoAnalysisWithRetry(
+  input: Parameters<typeof requestPhotoAnalysis>[0],
+  options: {
+    signal?: AbortSignal;
+    attempts?: number;
+    timeoutMs?: number;
+    backoffMs?: number;
+  } = {}
+): Promise<PhotoAnalysisResult> {
+  const attempts = Math.max(1, options.attempts ?? ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS);
+  const backoffMs = Math.max(0, options.backoffMs ?? ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS);
+
+  let last: PhotoAnalysisResult | null = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (options.signal?.aborted) throw makePhotoAnalysisAbortError();
+    const result = await requestPhotoAnalysis(input, options.signal, options.timeoutMs);
+    last = result;
+
+    if (result.ok || result.rejected || !result.retryable) return result;
+
+    const retryableUpstream = !result.retryReason || result.retryReason === 'upstream';
+    if (!retryableUpstream || attempt >= attempts) return result;
+
+    const baseDelay =
+      result.retryAfterMs && result.retryAfterMs > 0
+        ? Math.min(result.retryAfterMs, backoffMs * 3)
+        : backoffMs;
+    await sleepWithAbort(baseDelay + Math.random() * baseDelay * 0.5, options.signal);
+  }
+
+  return (
+    last ?? {
+      ok: false,
+      skipped: true,
+      retryable: true,
+      retryReason: 'upstream',
+      diagnostic: 'analyze-photo retry exhausted',
+    }
+  );
 }

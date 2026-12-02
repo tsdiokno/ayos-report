@@ -43,7 +43,7 @@ import {
   computeImageFingerprint,
   formatValidationGateError,
   getInitialLocationMeta,
-  requestPhotoAnalysis,
+  requestPhotoAnalysisWithRetry,
   toPresetGeocodedAddress,
   validateUploadPreSubmit,
   type ValidationGateStage,
@@ -662,14 +662,16 @@ export function useUploadReportForm({
           return;
         }
 
-        const result = await requestPhotoAnalysis(
+        // Bounded deadline + one automatic re-check on upstream blips. Throttle and
+        // local rate-limit failures return immediately with 'unavailable'.
+        const result = await requestPhotoAnalysisWithRetry(
           {
             imageDataUrl: frameDataUrl.startsWith('data:image/') ? frameDataUrl : undefined,
             r2Key: draftMeta?.r2Key,
             csamProbeToken: draftMeta?.csamProbeToken,
             draftDeleteToken: draftMeta?.draftDeleteToken,
           },
-          controller.signal
+          { signal: controller.signal }
         );
         if (seq !== aiRequestSeqRef.current || controller.signal.aborted) return;
 
