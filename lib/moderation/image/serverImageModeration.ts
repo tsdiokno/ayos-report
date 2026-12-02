@@ -49,6 +49,11 @@ function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string;
   return { mimeType, base64, bytes: Buffer.from(base64, 'base64') };
 }
 
+/** True when a local hash blocklist is configured (optional env). */
+export function hasLocalCsamHashBlocklist(): boolean {
+  return getLocalCsamHashBlocklist().size > 0;
+}
+
 export function isLocalCsamHashMatch(rawBytes: Uint8Array | Buffer): boolean {
   const blocklist = getLocalCsamHashBlocklist();
   if (blocklist.size === 0) return false;

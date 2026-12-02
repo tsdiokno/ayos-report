@@ -165,7 +165,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             photoErrorDetail={
               form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
             }
-            onRetryPhotoCheck={form.handleRetryPhotoCheck}
+            onRetryPhoto={() => {
+              if (form.photoCheckPhase === 'upload_failed') {
+                void form.handleRetryPhotoUpload();
+              } else {
+                void form.handleRetryPhotoCheck();
+              }
+            }}
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />

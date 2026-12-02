@@ -450,6 +450,17 @@ export async function requestPhotoAnalysis(
       };
     }
 
+    if (res.status === 422 && data.retryable) {
+      // A retryable 422 (e.g. CSAM storage not ready) must not drop the staged photo.
+      return {
+        ok: false,
+        skipped: true,
+        retryable: true,
+        code: data.code,
+        diagnostic: data.diagnostic || data.message || 'analyze-photo returned retryable 422',
+      };
+    }
+
     if (res.status === 422) {
       return {
         ok: false,

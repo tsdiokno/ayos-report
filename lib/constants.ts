@@ -94,6 +94,10 @@ export const TERMINAL_BLOCK_FALLBACK_MESSAGE =
   'This submission cannot be accepted due to safety policy restrictions.';
 export const AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE =
   "We couldn't check your photo right now. Please try again in a few minutes.";
+// Stage 2 storage failure. R2 is the end storage for photos, so this blocks the
+// flow until the upload succeeds rather than silently embedding an inline image.
+export const PHOTO_UPLOAD_FAILED_MESSAGE =
+  'Photo upload was interrupted. Please retry.';
 // Seconds the destructive delete-view confirmation stays disabled before it can be confirmed.
 export const DELETE_FILTER_PRESET_COOLDOWN_SECONDS = 5;
 

@@ -15,7 +15,10 @@ import {
   runSingleCallVisionAnalysis,
   setCachedAnalyzePhotoResult,
 } from '@/lib/moderation/image/analyzePhotoVision';
-import { isLocalCsamHashMatch } from '@/lib/moderation/image/serverImageModeration';
+import {
+  hasLocalCsamHashBlocklist,
+  isLocalCsamHashMatch,
+} from '@/lib/moderation/image/serverImageModeration';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
 import { buildModeration422Response } from '@/lib/moderation/serverResponse';
 import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
@@ -96,12 +99,20 @@ export async function POST(req: NextRequest) {
     // Stage 2 gate: when Cloudflare CSAM scanning is active, verify or run 451 probe BEFORE Gemini
     if (isCloudflareCsamScanEnabled()) {
       if (!r2Key) {
-        return buildModeration422Response({
-          ok: false,
-          field: 'photo',
-          code: 'VALIDATION_ERROR',
-          message: 'Photo must complete security verification before AI analysis.',
-        });
+        // With CSAM enabled R2 must be configured, so a missing key means the upload
+        // never reached storage. Treat it as retryable rather than rejecting the photo.
+        return NextResponse.json(
+          {
+            ok: false,
+            retryable: true,
+            error: 'Photo security verification could not start. Please try again in a moment.',
+            field: 'photo',
+            code: 'VALIDATION_ERROR',
+            message:
+              'Photo security verification could not start. Please try again in a moment.',
+          },
+          { status: 422 }
+        );
       }
       const probeCleared = Boolean(
         csamProbeToken && verifyCsamProbeClearanceToken(csamProbeToken, r2Key)
@@ -133,7 +144,9 @@ export async function POST(req: NextRequest) {
     // must be checked against the actual stored artifact (the R2 object) when present:
     // a downscaled re-encode can never match a known-image hash.
     let artifactBytes: Buffer | null = null;
-    if (r2Key) {
+    // Only spend a subrequest on the stored artifact when it is actually needed: as a
+    // fallback image source, or when a local hash blocklist is configured to check.
+    if (r2Key && (!imageDataUrl || hasLocalCsamHashBlocklist())) {
       const r2Res = await getR2Object(r2Key).catch(() => null);
       if (r2Res && r2Res.ok) {
         const bytes = Buffer.from(await r2Res.arrayBuffer());

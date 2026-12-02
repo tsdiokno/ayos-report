@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useRef } from 'react';
-import { CheckCircle2, Upload, Camera } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Upload, Camera } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
+import { getPhotoRetryCopy } from '@/lib/photoCheckPhase';
 import { formatCoordPair } from '@/lib/phBounds';
 import { DeviceNameField } from './DeviceNameField';
 import { LocationMapPicker } from './LocationMapPicker';
@@ -37,6 +38,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const form = useMarkFixedForm({ report, onClose, onVoteFixed });
+  const fixRetryCopy = getPhotoRetryCopy(form.photoCheckPhase);
 
   return (
     <ModalShell
@@ -194,6 +196,29 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 <TechnicalDetailLine detail={form.errorTechnicalDetail} />
               )}
 
+              {fixRetryCopy && (
+                <div
+                  role="status"
+                  className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start justify-between gap-2.5"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-bold">{fixRetryCopy.title}</div>
+                      <p className="text-[11px] leading-snug opacity-90">{fixRetryCopy.body}</p>
+                    </div>
+                  </div>
+                  <Button
+                    variant="surface"
+                    size="xs"
+                    onClick={() => void form.handleRetryPhotoUpload()}
+                    className="shrink-0 whitespace-nowrap"
+                  >
+                    {fixRetryCopy.action}
+                  </Button>
+                </div>
+              )}
+
               <input
                 ref={cameraInputRef}
                 type="file"
@@ -340,6 +365,8 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 disabled={
                   !form.systemStatus.canSubmit ||
                   form.isCompressing ||
+                  form.photoCheckPhase === 'verifying' ||
+                  form.photoCheckPhase === 'upload_failed' ||
                   form.isSubmitting ||
                   isTurnstileMissingInProd
                 }

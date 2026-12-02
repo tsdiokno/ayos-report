@@ -8,7 +8,8 @@ import { PhotoLocationMetadata } from '@/lib/photoMetadata';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
 import { TechnicalDetailLine } from '../ModalPrimitives';
-import { PhotoPreviewFrame, type PhotoCheckPhase } from './PhotoPreviewFrame';
+import { getPhotoRetryCopy, type PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import { PhotoPreviewFrame } from './PhotoPreviewFrame';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
   ? [
@@ -34,8 +35,8 @@ interface PhotoUploadSectionProps {
   photoError?: string;
   photoErrorStage?: string;
   photoErrorDetail?: string;
-  /** Shown as "Check photo again" after a transient (retryable) verification failure. */
-  onRetryPhotoCheck?: () => void;
+  /** Offered after a retryable failure ("Retry upload" / "Check photo again"). */
+  onRetryPhoto?: () => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
@@ -53,12 +54,12 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   photoError,
   photoErrorStage,
   photoErrorDetail,
-  onRetryPhotoCheck,
+  onRetryPhoto,
   onFileChange,
   onPresetSelect,
 }) => {
   const isVerifying = phase === 'verifying';
-  const isRetryableUnavailable = phase === 'unavailable';
+  const retryCopy = getPhotoRetryCopy(phase);
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -165,7 +166,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
         </div>
       )}
 
-      {isRetryableUnavailable && (
+      {retryCopy && (
         <div
           role="status"
           className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start justify-between gap-2.5"
@@ -173,20 +174,18 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
             <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="font-bold">Could not finish checking this photo</div>
-              <p className="text-[11px] leading-snug opacity-90">
-                Your photo is still here. Check it again to continue.
-              </p>
+              <div className="font-bold">{retryCopy.title}</div>
+              <p className="text-[11px] leading-snug opacity-90">{retryCopy.body}</p>
             </div>
           </div>
-          {onRetryPhotoCheck && (
+          {onRetryPhoto && (
             <Button
               variant="surface"
               size="xs"
-              onClick={onRetryPhotoCheck}
+              onClick={onRetryPhoto}
               className="shrink-0 whitespace-nowrap"
             >
-              Check photo again
+              {retryCopy.action}
             </Button>
           )}
         </div>

@@ -3,8 +3,7 @@
 import React from 'react';
 import { Camera, RefreshCw } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
-
-export type PhotoCheckPhase = 'idle' | 'verifying' | 'ready' | 'unavailable' | 'rejected';
+import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
 
 interface PhotoPreviewFrameProps {
   /** Always a client-local URL: object URL first, then the compressed frame. */
