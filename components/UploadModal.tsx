@@ -147,13 +147,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             previewUrl={form.previewUrl}
             phase={form.photoCheckPhase}
             verifyStageLabel={
-              form.isCompressing
-                ? 'Compressing photo…'
-                : form.isModeratingPhoto
-                  ? 'Checking photo…'
-                  : form.isAnalyzingPhoto
-                    ? 'Checking photo with AI…'
-                    : undefined
+              form.isPreparingImage
+                ? 'Preparing photo…'
+                : form.isCompressing
+                  ? 'Compressing photo…'
+                  : form.isModeratingPhoto
+                    ? 'Checking photo…'
+                    : form.isAnalyzingPhoto
+                      ? 'Checking photo with AI…'
+                      : undefined
             }
             imageSizeKb={form.imageSizeKb}
             isExtractingLocation={form.isExtractingLocation}

@@ -186,10 +186,20 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   });
 }
 
+export interface CompressImageOptions {
+  /**
+   * Size of the file the citizen actually picked, when `file` is a transcode of it
+   * (HEIC → JPEG). Keeps `originalSizeBytes`/`savedPercent` measured against the
+   * selection instead of the intermediate encoding.
+   */
+  originalSizeBytes?: number;
+}
+
 export async function compressImage(
   file: File,
   maxDimension = IMAGE_UPLOAD_MAX_PX,
-  quality = IMAGE_UPLOAD_QUALITY
+  quality = IMAGE_UPLOAD_QUALITY,
+  options: CompressImageOptions = {}
 ): Promise<CompressionResult> {
   const img = await loadImageFromFile(file);
 
@@ -217,7 +227,7 @@ export async function compressImage(
   });
 
   const compressedSizeBytes = primary.blob.size;
-  const originalSizeBytes = file.size;
+  const originalSizeBytes = options.originalSizeBytes ?? file.size;
   const savedPercent =
     originalSizeBytes > 0
       ? Math.max(

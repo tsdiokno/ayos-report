@@ -11,6 +11,7 @@ import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
+import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
 import {
@@ -127,13 +128,15 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                     previewUrl={form.previewUrl}
                     phase={form.photoCheckPhase}
                     stageLabel={
-                      form.isCompressing
-                        ? 'Compressing photo…'
-                        : form.isModeratingPhoto
-                          ? 'Checking photo…'
-                          : form.isInferringGeo
-                            ? 'Reading photo location…'
-                            : undefined
+                      form.isPreparingImage
+                        ? 'Preparing photo…'
+                        : form.isCompressing
+                          ? 'Compressing photo…'
+                          : form.isModeratingPhoto
+                            ? 'Checking photo…'
+                            : form.isInferringGeo
+                              ? 'Reading photo location…'
+                              : undefined
                     }
                     hasError={Boolean(form.fieldErrors.photo)}
                     alt="Fix proof"
@@ -228,14 +231,14 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 type="file"
                 accept="image/*"
                 capture="environment"
-                onChange={form.handleFileChange}
+                onChange={(e) => form.handleFileChange(e, 'camera')}
                 className="hidden"
               />
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
-                onChange={form.handleFileChange}
+                onChange={(e) => form.handleFileChange(e, 'upload')}
                 className="hidden"
               />
 
@@ -362,6 +365,12 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
           </form>
         )}
       </div>
+
+      <LocationPermissionModal
+        isOpen={form.isLocationPermissionOpen}
+        onAllow={form.handleLocationPermissionAllow}
+        onDismiss={form.handleLocationPermissionDismiss}
+      />
     </ModalShell>
   );
 };

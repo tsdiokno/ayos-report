@@ -42,6 +42,17 @@ export const IMAGE_ANALYSIS_MAX_DATA_URL_CHARS = 64 * 1024;
 export const IMAGE_ANALYSIS_SCALE_LADDER = [448, 384, 320, 256] as const;
 export const IMAGE_ANALYSIS_QUALITY_LADDER = [0.6, 0.45] as const;
 
+// HEIC/HEIF pixel decoding (client-only, lazy). EXIF is read without decoding, so this
+// only exists so the citizen never converts the file by hand: Safari decodes HEIC
+// natively, which means the wasm decoder is fetched only after a native probe fails.
+// The caps keep that decode bounded — a 12 MP HEIC needs ~48 MB of RGBA.
+export const HEIC_SOURCE_MAX_BYTES = 40 * 1024 * 1024;
+export const HEIC_NATIVE_PROBE_TIMEOUT_MS = 8_000;
+export const HEIC_DECODE_TIMEOUT_MS = 30_000;
+export const HEIC_DECODED_JPEG_QUALITY = 0.92;
+export const HEIC_DECODE_FAILED_MESSAGE =
+  "We couldn't open this iPhone (HEIC) photo in your browser. Share or save it as JPG, then upload it again.";
+
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;
 export const ARCHIVE_COMPACT_AGE_DAYS = 90;

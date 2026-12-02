@@ -74,6 +74,17 @@ export function detectClientPlatform(input?: PlatformDetectionInput): DetectedPl
   return { os, browser };
 }
 
+/**
+ * True on a phone or tablet, where "Take Photo" opens the real camera and the device
+ * fix is therefore the best available location answer. A desktop webcam or a degraded
+ * file picker must never trigger a geolocation prompt.
+ * See `lib/photoLocationSource.ts`.
+ */
+export function isMobileCaptureDevice(input?: PlatformDetectionInput): boolean {
+  const { os } = detectClientPlatform(input);
+  return os === 'ios' || os === 'ipados' || os === 'android';
+}
+
 function detectOS(ua: string, platform: string, touchPoints: number): DeviceOS {
   if (/iPad/i.test(ua) || (/Macintosh/i.test(ua) && touchPoints > 1)) return 'ipados';
   if (/iPhone|iPod/i.test(ua)) return 'ios';

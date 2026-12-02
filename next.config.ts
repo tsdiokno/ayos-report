@@ -147,6 +147,13 @@ export default function nextConfig(phase: string): NextConfig {
         },
       });
     }
+    // Emscripten glue reaches for `require` inside a Node-only branch that webpack cannot
+    // analyse statically, and `libheif-js` ships no ESM build. Harmless here: the decoder
+    // is a lazy async chunk and never part of the initial payload.
+    config.ignoreWarnings = [
+      ...(config.ignoreWarnings ?? []),
+      { module: /libheif-wasm[\\/]libheif-bundle\.js/, message: /Critical dependency/ },
+    ];
     return config;
   },
   };

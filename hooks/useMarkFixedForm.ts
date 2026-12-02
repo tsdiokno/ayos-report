@@ -12,6 +12,9 @@ import { moderateText } from '@/lib/moderation/text';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import { GeocodedAddress, getCoordinatesForReport, PhotoMetadataStatus } from '@/lib/photoMetadata';
+import type { PhotoCaptureSource } from '@/lib/photoLocationData';
+import { resolveLocationAcquisition } from '@/lib/photoLocationSource';
+import { isMobileCaptureDevice } from '@/lib/installPlatform';
 import { isClientTurnstileEnabled, isTurnstileMissingInProd } from '@/components/TurnstileWidget';
 import {
   ALIAS_INVALID_MESSAGE,
@@ -31,6 +34,7 @@ import {
 import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { getVerifySessionToken } from '@/lib/verifySession';
 import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
+import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
 export interface VoteFixedPayload {
@@ -105,6 +109,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
 
   const photoPipeline = usePhotoUploadPipeline();
   const draftR2Ref = useRef<DraftR2UploadMeta | null>(null);
+  /** Which input produced the proof: a live "Take Photo" or a gallery pick. */
+  const captureSourceRef = useRef<PhotoCaptureSource>('upload');
   const reportAnchorCoords = useMemo(() => getCoordinatesForReport(report), [report]);
 
   const cleanupDraftPhoto = useCallback(() => {
@@ -230,6 +236,18 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         inferred.metadataStatus === 'missing_metadata';
       setHasUserPinnedFixInPh(!needsPin);
       setIsFixPinInPh(true);
+
+      // Location cascade: EXIF was applied above; a live capture on a phone asks for the
+      // device fix; everything else keeps the manual pin.
+      const acquisition = resolveLocationAcquisition({
+        hasExifGps: Boolean(inferred.coordinates),
+        metadataStatus: inferred.metadataStatus,
+        captureSource: captureSourceRef.current,
+        isMobileCameraDevice: isMobileCaptureDevice(),
+      });
+      if (acquisition === 'device_consent') {
+        await requestDeviceLocationFallback(isCurrent);
+      }
     } finally {
       if (isCurrent()) {
         setIsInferringGeo(false);
@@ -252,10 +270,14 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     });
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    captureSource: PhotoCaptureSource = 'upload'
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    captureSourceRef.current = captureSource;
 
     await photoPipeline.processSelectedPhoto(file, {
       onBeforeProcess: () => {
@@ -340,6 +362,31 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       });
     }
   };
+
+  /**
+   * Applies a device GPS fix as the fix-proof location (step 2 of the location cascade in
+   * `lib/photoLocationSource.ts`). Reuses the EXIF inference so the likelihood assessment
+   * always sees the same shape.
+   */
+  const applyDeviceLocationAsFixPin = async (coords: { lat: number; lng: number }) => {
+    const inferred = await buildFixGeoInferenceFromGps(coords);
+    setGeoInference(inferred);
+    setFlaggedFixMetaStatus(inferred.metadataStatus);
+    setFlaggedFixCoords(inferred.coordinates);
+    const needsPin = inferred.metadataStatus !== 'valid_ph';
+    setHasUserPinnedFixInPh(!needsPin);
+    setIsFixPinInPh(!needsPin);
+  };
+
+  const {
+    isLocationPermissionOpen,
+    requestDeviceLocationFallback,
+    handleLocationPermissionAllow,
+    handleLocationPermissionDismiss,
+  } = useDeviceLocationFallback({
+    onResolved: applyDeviceLocationAsFixPin,
+    onExtractingChange: setIsInferringGeo,
+  });
 
   const executeFixSubmission = async (aliasOverride?: string) => {
     setErrorMessage('');
@@ -536,6 +583,10 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     assessment,
     /** Local preview (object URL → compressed frame) so the proof mounts immediately. */
     previewUrl: photoPipeline.previewUrl || photoDataUrl,
+    isPreparingImage: photoPipeline.isPreparingImage,
+    isLocationPermissionOpen,
+    handleLocationPermissionAllow,
+    handleLocationPermissionDismiss,
     photoCheckPhase,
     handleRetryPhotoUpload,
     showLikelihoodCard: Boolean(photoDataUrl) || notes.trim().length > 0 || isInferringGeo,

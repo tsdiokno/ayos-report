@@ -31,26 +31,62 @@ export interface PhotoCaptureMeta {
 
 const MAGIC_SCAN_BYTES = 32;
 const EXIFR_LOAD_TIMEOUT_MS = 4_000;
+/** Extra wait granted when the lazy chunk is still downloading after the first race. */
+const EXIFR_RETRY_TIMEOUT_MS = 6_000;
 const EARLIEST_CAPTURE_YEAR = 1990;
 const FUTURE_TOLERANCE_MS = 24 * 60 * 60_000;
 
 type ExifrModule = typeof import('exifr');
 
-let exifrPromise: Promise<ExifrModule | null> | null = null;
+let exifrModule: ExifrModule | null = null;
+let exifrImport: Promise<ExifrModule | null> | null = null;
 
-/** Lazily loads `exifr` once; resolves null on timeout/failure so callers can fall back. */
-function loadExifr(): Promise<ExifrModule | null> {
-  if (typeof window === 'undefined') return Promise.resolve(null);
-  if (!exifrPromise) {
-    exifrPromise = Promise.race([
-      import('exifr').catch((err) => {
+/** Starts (or joins) the lazy `exifr` import; the module is cached once it resolves. */
+function importExifr(): Promise<ExifrModule | null> {
+  if (!exifrImport) {
+    exifrImport = import('exifr')
+      .then((mod) => {
+        exifrModule = mod;
+        return mod;
+      })
+      .catch((err) => {
         console.warn('EXIF reader unavailable, using JPEG fallback:', err);
+        exifrImport = null; // a later selection may retry the import
         return null;
-      }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), EXIFR_LOAD_TIMEOUT_MS)),
-    ]);
+      });
   }
-  return exifrPromise;
+  return exifrImport;
+}
+
+/**
+ * Warms the lazy EXIF chunk before a file is picked so stage 0 never races a cold
+ * fetch on a slow connection. This is the only EXIF reader for HEIC/HEIF/AVIF.
+ */
+export function preloadExifr(): void {
+  if (typeof window === 'undefined') return;
+  void importExifr();
+}
+
+/**
+ * Joins (starting it if needed) the lazy import under a bounded wait. A timeout leaves
+ * the import running, so `extractPhotoCaptureMeta` can retry instead of losing the GPS.
+ */
+function waitForExifr(timeoutMs: number): Promise<ExifrModule | null> {
+  if (exifrModule) return Promise.resolve(exifrModule);
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  return Promise.race([
+    importExifr(),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+  ]);
+}
+
+function loadExifr(): Promise<ExifrModule | null> {
+  return waitForExifr(EXIFR_LOAD_TIMEOUT_MS);
+}
+
+/** True while the chunk is still being fetched (a timeout, not a hard failure). */
+function isExifrImportPending(): boolean {
+  return !exifrModule && exifrImport !== null;
 }
 
 /** Detects the container format from magic bytes (zero dependencies, no decode). */
@@ -92,6 +128,61 @@ export async function detectImageContainer(file: File | Blob): Promise<PhotoCont
 }
 
 
+interface ExifTags {
+  gps: { lat: number; lng: number } | null;
+  orientation: number | null;
+  capturedAt: string | null;
+}
+
+const EMPTY_EXIF_TAGS: ExifTags = { gps: null, orientation: null, capturedAt: null };
+
+function hasExifTags(tags: ExifTags): boolean {
+  return Boolean(tags.gps) || tags.orientation !== null || tags.capturedAt !== null;
+}
+
+/** One parser pass over the original file; used for the first read and the retry. */
+async function readExifTags(exifr: ExifrModule, file: File): Promise<ExifTags> {
+  try {
+    const [gpsResult, tags] = await Promise.all([
+      exifr.gps(file).catch(() => undefined),
+      exifr
+        .parse(file, {
+          pick: ['Orientation', 'DateTimeOriginal', 'Make', 'Model'],
+          translateValues: false,
+          reviveValues: false,
+        })
+        .catch(() => undefined),
+    ]);
+
+    let gps: { lat: number; lng: number } | null = null;
+    const latitude = gpsResult?.latitude;
+    const longitude = gpsResult?.longitude;
+    if (
+      typeof latitude === 'number' &&
+      typeof longitude === 'number' &&
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude)
+    ) {
+      gps = { lat: latitude, lng: longitude };
+    }
+
+    const rawOrientation = tags?.['Orientation'];
+    const orientation =
+      typeof rawOrientation === 'number' && rawOrientation >= 1 && rawOrientation <= 8
+        ? rawOrientation
+        : null;
+
+    return {
+      gps,
+      orientation,
+      capturedAt: normalizeCapturedAt(tags?.['DateTimeOriginal']),
+    };
+  } catch (err) {
+    console.warn('EXIF read failed, using JPEG fallback:', err);
+    return EMPTY_EXIF_TAGS;
+  }
+}
+
 function normalizeCapturedAt(raw: unknown): string | null {
   if (!raw) return null;
   let parsed: Date | null = null;
@@ -123,47 +214,22 @@ function normalizeCapturedAt(raw: unknown): string | null {
  */
 export async function extractPhotoCaptureMeta(file: File): Promise<PhotoCaptureMeta> {
   const container = await detectImageContainer(file);
-  const exifr = await loadExifr();
 
-  let gps: { lat: number; lng: number } | null = null;
-  let orientation: number | null = null;
-  let capturedAt: string | null = null;
-  let exifReadable = false;
+  let exifr = await loadExifr();
+  let tags = exifr ? await readExifTags(exifr, file) : EMPTY_EXIF_TAGS;
+  let exifReadable = hasExifTags(tags);
 
-  if (exifr) {
-    try {
-      const [gpsResult, tags] = await Promise.all([
-        exifr.gps(file).catch(() => undefined),
-        exifr
-          .parse(file, {
-            pick: ['Orientation', 'DateTimeOriginal', 'Make', 'Model'],
-            translateValues: false,
-            reviveValues: false,
-          })
-          .catch(() => undefined),
-      ]);
-
-      const latitude = gpsResult?.latitude;
-      const longitude = gpsResult?.longitude;
-      if (
-        typeof latitude === 'number' &&
-        typeof longitude === 'number' &&
-        Number.isFinite(latitude) &&
-        Number.isFinite(longitude)
-      ) {
-        gps = { lat: latitude, lng: longitude };
-      }
-
-      const rawOrientation = tags?.['Orientation'];
-      if (typeof rawOrientation === 'number' && rawOrientation >= 1 && rawOrientation <= 8) {
-        orientation = rawOrientation;
-      }
-      capturedAt = normalizeCapturedAt(tags?.['DateTimeOriginal']);
-      exifReadable = Boolean(gps) || orientation !== null || capturedAt !== null;
-    } catch (err) {
-      console.warn('EXIF read failed, using JPEG fallback:', err);
+  // Slow connection: the chunk was still downloading when the first race expired. One
+  // bounded retry keeps HEIC/HEIF GPS instead of forcing a manual pin for nothing.
+  if (!exifReadable && isExifrImportPending()) {
+    exifr = await waitForExifr(EXIFR_RETRY_TIMEOUT_MS);
+    if (exifr) {
+      tags = await readExifTags(exifr, file);
+      exifReadable = hasExifTags(tags);
     }
   }
+
+  let gps = tags.gps;
 
   if (!gps) {
     // Zero-dependency path: still works for JPEG even when `exifr` never loaded.
@@ -183,8 +249,8 @@ export async function extractPhotoCaptureMeta(file: File): Promise<PhotoCaptureM
   return {
     container,
     gps,
-    orientation,
-    capturedAt,
+    orientation: tags.orientation,
+    capturedAt: tags.capturedAt,
     exifReadable,
     reason: container === 'other' && !exifReadable ? 'unsupported_format' : reason,
   };

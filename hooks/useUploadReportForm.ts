@@ -15,11 +15,12 @@ import {
   buildDeviceFallbackLocationMeta,
   buildLocationMetaFromExifGps,
   detectLocationFromPhoto,
-  getDeviceCurrentPosition,
-  getGeolocationPermissionState,
   PhotoLocationMetadata,
   GeocodedAddress,
 } from '@/lib/photoMetadata';
+import { preloadExifr } from '@/lib/photoCaptureMeta';
+import { resolveLocationAcquisition } from '@/lib/photoLocationSource';
+import { isMobileCaptureDevice } from '@/lib/installPlatform';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { PRESET_PHOTO_TRIAGE, type PhotoCaptureSource } from '@/lib/photoLocationData';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
@@ -57,6 +58,7 @@ import {
 import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { getVerifySessionToken } from '@/lib/verifySession';
 import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
+import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
 export interface UploadModerationActionResult {
@@ -92,15 +94,20 @@ interface UseUploadReportFormOptions {
 const DEFAULT_PRESET_URL = '/images/ph_road_pothole_1793237331296.jpg';
 
 /**
- * Operator-facing note when a capture format cannot carry readable EXIF GPS.
- * Keeps the "missing metadata" copy honest instead of claiming there was none.
+ * Citizen-facing note when stage 0 produced no location. Driven by the read REASON and
+ * not by the container: `exifr` reads EXIF from JPEG, PNG, WebP, HEIC/HEIF and AVIF
+ * alike, so a missing GPS means either "this photo has no tag" or "the reader never
+ * loaded" — never "this format cannot carry GPS".
  */
-function describeCaptureContainerNote(meta?: PhotoCaptureMeta | null): string | undefined {
+function describeCaptureMetadataNote(meta?: PhotoCaptureMeta | null): string | undefined {
   if (!meta || meta.exifReadable) return undefined;
-  if (meta.container === 'heic') return 'HEIC photo: EXIF GPS was not readable in-browser.';
-  if (meta.container === 'avif') return 'AVIF photo: no EXIF GPS found in this format.';
-  if (meta.container === 'other') return 'Unrecognized photo format: no EXIF GPS could be read.';
-  return undefined;
+  if (meta.reason === 'reader_unavailable') {
+    return "We couldn't read this photo's metadata, so its location wasn't applied.";
+  }
+  if (meta.reason === 'unsupported_format') {
+    return "This photo's format has no readable metadata, so we couldn't apply a location.";
+  }
+  return 'This photo has no location tag. Galleries and messaging apps usually strip it.';
 }
 
 export function useUploadReportForm({
@@ -172,10 +179,6 @@ export function useUploadReportForm({
   const [detectedLocationMeta, setDetectedLocationMeta] =
     useState<PhotoLocationMetadata>(initialPresetMeta);
   const [isExtractingLocation, setIsExtractingLocation] = useState(false);
-  // Camera-fallback permission prompt: opened only for verified "Take Photo" shots without EXIF GPS.
-  const [isLocationPermissionOpen, setIsLocationPermissionOpen] = useState(false);
-  // Pipeline isCurrent() guard for the photo awaiting the permission decision.
-  const pendingDeviceFallbackIsCurrentRef = useRef<(() => boolean) | null>(null);
   const [hasUserPinnedInPh, setHasUserPinnedInPh] = useState(IS_DUMMY_MODE_ENABLED);
   const [isMapPinInPh, setIsMapPinInPh] = useState(true);
 
@@ -247,6 +250,20 @@ export function useUploadReportForm({
       }
     >
   >(new Map());
+
+  // Warm the lazy EXIF chunk while the modal is open: stage 0 is the only automatic
+  // location source, and a cold fetch on a slow connection used to drop the GPS.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const supportsIdleCallback = typeof window.requestIdleCallback === 'function';
+    const handle = supportsIdleCallback
+      ? window.requestIdleCallback(() => preloadExifr(), { timeout: 2_000 })
+      : window.setTimeout(preloadExifr, 500);
+    return () => {
+      if (supportsIdleCallback) window.cancelIdleCallback(handle);
+      else window.clearTimeout(handle);
+    };
+  }, []);
 
   const cleanupDraftPhoto = useCallback(() => {
     const activeDraft = draftR2Ref.current;
@@ -430,8 +447,7 @@ export function useUploadReportForm({
     );
 
     primaryPipeline.invalidatePendingPhoto();
-    setIsLocationPermissionOpen(false);
-    pendingDeviceFallbackIsCurrentRef.current = null;
+    handleLocationPermissionDismiss();
     aiAbortControllerRef.current?.abort();
     aiRequestSeqRef.current += 1;
     if (!submittedReport || submittedAsExisting) {
@@ -820,7 +836,7 @@ export function useUploadReportForm({
         ? await detectLocationFromPhoto(undefined, presetUrl)
         : buildLocationMetaFromExifGps(
             captureMeta?.gps ?? null,
-            describeCaptureContainerNote(captureMeta)
+            describeCaptureMetadataNote(captureMeta)
           );
       applyPhotoLocationMeta(meta, activeCategory);
       return meta;
@@ -832,49 +848,29 @@ export function useUploadReportForm({
     }
   };
 
-  /** Reads the device GPS fix and applies it as the photo location, if it is inside the Philippines. */
-  const applyDeviceLocationFallback = async (isCurrent: () => boolean) => {
-    setIsExtractingLocation(true);
-    try {
-      const coords = await getDeviceCurrentPosition();
-      if (!isCurrent() || !coords) return;
-      const meta = buildDeviceFallbackLocationMeta(coords);
-      if (!meta) return;
-      applyPhotoLocationMeta(meta);
-    } finally {
-      setIsExtractingLocation(false);
-    }
+  /**
+   * Applies a device GPS fix as the photo location. `buildDeviceFallbackLocationMeta`
+   * returns null outside the Philippines, which correctly leaves the manual pin in place.
+   */
+  const applyDeviceLocation = (coords: { lat: number; lng: number }) => {
+    const meta = buildDeviceFallbackLocationMeta(coords);
+    if (meta) applyPhotoLocationMeta(meta);
   };
 
   /**
-   * Camera fallback after verification: uses the device location when permission is already
-   * granted, otherwise asks the user first (the permission modal). Denied/unsupported keeps the manual pin.
+   * Shared step 2 of the location cascade (`lib/photoLocationSource.ts`): a verified
+   * live capture with no EXIF GPS asks for the device fix, once, after the photo is
+   * validated. The consent sheet itself is rendered by the caller.
    */
-  const requestDeviceLocationFallback = async (isCurrent: () => boolean) => {
-    const permission = await getGeolocationPermissionState();
-    if (!isCurrent()) return;
-    if (permission === 'granted') {
-      await applyDeviceLocationFallback(isCurrent);
-      return;
-    }
-    if (permission === 'prompt' || permission === 'unknown') {
-      pendingDeviceFallbackIsCurrentRef.current = isCurrent;
-      setIsLocationPermissionOpen(true);
-    }
-  };
-
-  const handleLocationPermissionAllow = async () => {
-    setIsLocationPermissionOpen(false);
-    const isCurrent = pendingDeviceFallbackIsCurrentRef.current;
-    pendingDeviceFallbackIsCurrentRef.current = null;
-    if (!isCurrent) return;
-    await applyDeviceLocationFallback(isCurrent);
-  };
-
-  const handleLocationPermissionDismiss = () => {
-    setIsLocationPermissionOpen(false);
-    pendingDeviceFallbackIsCurrentRef.current = null;
-  };
+  const {
+    isLocationPermissionOpen,
+    requestDeviceLocationFallback,
+    handleLocationPermissionAllow,
+    handleLocationPermissionDismiss,
+  } = useDeviceLocationFallback({
+    onResolved: applyDeviceLocation,
+    onExtractingChange: setIsExtractingLocation,
+  });
 
   const handleMapLocationChange = (
     loc: GeocodedAddress & { lat: number; lng: number },
@@ -1053,9 +1049,16 @@ export function useUploadReportForm({
     if (!isCurrent()) return;
     await analyzePhotoOnce(analysisFrameRef.current, draftR2Ref.current);
     if (!isCurrent()) return;
-    // Camera fallback: live shot without EXIF GPS that passed verification.
-    if (captureSourceRef.current !== 'camera') return;
-    if (meta?.metadataStatus !== 'missing_metadata') return;
+    // Location cascade after verification (lib/photoLocationSource.ts): EXIF was applied
+    // above; a live capture on a phone asks for the device fix; everything else keeps
+    // the manual pin enforced by `requiresExplicitPhPin`.
+    const acquisition = resolveLocationAcquisition({
+      hasExifGps: Boolean(meta?.exifCoordinates),
+      metadataStatus: meta?.metadataStatus,
+      captureSource: captureSourceRef.current,
+      isMobileCameraDevice: isMobileCaptureDevice(),
+    });
+    if (acquisition !== 'device_consent') return;
     if (!photoClearanceTokenRef.current) return;
     await requestDeviceLocationFallback(isCurrent);
   };
@@ -1085,8 +1088,7 @@ export function useUploadReportForm({
 
     await primaryPipeline.processSelectedPhoto(file, {
       onBeforeProcess: () => {
-        setIsLocationPermissionOpen(false);
-        pendingDeviceFallbackIsCurrentRef.current = null;
+        handleLocationPermissionDismiss();
         aiAbortControllerRef.current?.abort();
         aiRequestSeqRef.current += 1;
         cleanupDraftPhoto();
@@ -1459,6 +1461,7 @@ export function useUploadReportForm({
     /** Local preview (object URL → compressed frame) so the photo mounts immediately. */
     previewUrl: primaryPipeline.previewUrl || imageDataUrl,
     isCompressing: primaryPipeline.isCompressing,
+    isPreparingImage: primaryPipeline.isPreparingImage,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,
