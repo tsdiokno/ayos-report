@@ -159,6 +159,15 @@ export function isTurnstileEnabled(): boolean {
   return Boolean(siteKey && secretKey);
 }
 
+/**
+ * Restoring an existing handle onto this device is an opt-in capability. It stays off
+ * until the recovery UX ships, so the architecture is in place without exposing it.
+ */
+export function isHandleRestoreEnabled(): boolean {
+  const raw = (process.env.HANDLE_RESTORE_ENABLED || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+}
+
 interface TurnstileVerifyApiResponse {
   success?: boolean;
   'error-codes'?: string[];

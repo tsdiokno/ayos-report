@@ -1,6 +1,7 @@
 import {
   DB_SCHEMA_VERSION,
   FixProofRecord,
+  HandleStateRecord,
   NormalizedDatabaseState,
   ReportRecord,
 } from '../types';
@@ -11,6 +12,7 @@ import {
   isProductionModeRuntime,
 } from '../demoConfig';
 import { isValidSafeId, sanitizeText, stripForbiddenObjectKeys } from '../security';
+import { normalizeHandle } from '../pseudonymHandle';
 import {
   normalizeFixProofRecord,
   normalizeReportRecordWithOrigin,
@@ -281,6 +283,37 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
         .slice(-2000)
     : [];
 
+  const sanitizeHandleStates = (input: unknown) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
+    const out: Record<string, HandleStateRecord> = {};
+    for (const [handleKey, rawRec] of Object.entries(cleanInput)) {
+      if (!rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) continue;
+      const rec = stripForbiddenObjectKeys(rawRec as Record<string, unknown>);
+      const handleNormalized =
+        typeof rec.handleNormalized === 'string' ? normalizeHandle(rec.handleNormalized) : '';
+      if (!handleNormalized || handleNormalized !== handleKey) continue;
+      const asIds = (value: unknown): string[] =>
+        Array.isArray(value)
+          ? Array.from(new Set(value.filter((v): v is string => isValidSafeId(v)))).slice(0, 500)
+          : [];
+      out[handleNormalized] = {
+        handle: handleNormalized,
+        handleNormalized,
+        deviceId: typeof rec.deviceId === 'string' ? sanitizeText(rec.deviceId, 128) : '',
+        filterPresets: Array.isArray(rec.filterPresets) ? rec.filterPresets.slice(0, 50) : [],
+        activityEvents: Array.isArray(rec.activityEvents) ? rec.activityEvents.slice(0, 200) : [],
+        verifiedReportIds: asIds(rec.verifiedReportIds),
+        fixedVoteReportIds: asIds(rec.fixedVoteReportIds),
+        savedReportIds: asIds(rec.savedReportIds),
+        authoredReportIds: asIds(rec.authoredReportIds),
+        restoreCount: Number.isFinite(Number(rec.restoreCount)) ? Number(rec.restoreCount) : 0,
+        updatedAt: toSafeIsoString(rec.updatedAt),
+      };
+    }
+    return out;
+  };
+
   return {
     schemaVersion: DB_SCHEMA_VERSION,
     updatedAt: toSafeIsoString(candidate.updatedAt),
@@ -290,6 +323,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     verificationsByReport: sanitizeVoteMap(candidate.verificationsByReport),
     fixVotesByReport: sanitizeVoteMap(candidate.fixVotesByReport),
     deviceIdentities: sanitizeDeviceIdentities(candidate.deviceIdentities),
+    handleStates: sanitizeHandleStates(candidate.handleStates),
     systemConfig,
     ipSubmissions,
   };
@@ -305,6 +339,7 @@ function createEmptyDatabaseState(): NormalizedDatabaseState {
     verificationsByReport: {},
     fixVotesByReport: {},
     deviceIdentities: {},
+    handleStates: {},
     systemConfig: {},
     ipSubmissions: [],
   };

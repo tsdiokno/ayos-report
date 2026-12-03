@@ -24,6 +24,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    - Local: `.env.local` as `DEVICE_AUTH_SECRET="<value>"`
    - Cloudflare Workers: set with `wrangler secret put DEVICE_AUTH_SECRET` (or **Workers & Pages → ayos-report → Settings → Variables and Secrets**)
 3. Optional: if you leave it blank, the app derives a key from `TURNSTILE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY`. Setting it explicitly is recommended so rotating those keys does not invalidate device sessions.
+4. This secret also signs the **durable device-verification credential** (~30-day, sliding). Rotating `DEVICE_AUTH_SECRET` invalidates every trusted device and forces one Turnstile re-check per device — expected behaviour, not an outage.
 
 ### `CRON_SECRET` (Bearer token for `/api/cron/*`)
 1. Generate a random 32+ character value using the same commands as above (for example, `openssl rand -hex 32`).
@@ -55,6 +56,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    7. `supabase/migrations/0007_expand_categories_and_agencies.sql`
    8. `supabase/migrations/0008_csam_incidents.sql` *(creates private RLS-locked `csam_incidents` table for developer-only legal preservation records)*
    9. `supabase/migrations/0009_abuse_rejection_ledger.sql` *(creates the RLS-locked `abuse_rejection_ledger` timestamp table that shares abuse-rejection counts across Workers isolates)*
+   10. `supabase/migrations/0010_handle_state.sql` *(creates the RLS-locked `handle_states` JSONB snapshot that carries filter presets, activity, and interaction sets for a pseudonym handle)*
 3. Copy your credentials from **Project Settings → API**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose with `NEXT_PUBLIC_`)*
@@ -96,8 +98,9 @@ Both are server-only random strings. Generate each one separately, never reuse v
 2. Copy:
    - `NEXT_PUBLIC_TURNSTILE_SITE_KEY`
    - `TURNSTILE_SECRET_KEY`
-3. *(Optional)* Add `OPENAI_API_KEY` for fail-open `/v1/moderations` (`omni-moderation-latest`) fallback and `CIVICREPORTER_CSAM_HASH_BLOCKLIST` for local SHA-256 digest blocking. The separate *relevance/category/description* provider is configurable — see **Step 3.1**.
-4. *(Optional Auto-Activated)* **Cloudflare CSAM 451 Scanner & Legal Preservation Pipeline**:
+3. **Verification is per device and durable.** A citizen completes the widget once; the app exchanges the token for a ~30-day device-bound credential (HttpOnly cookie + `localStorage` + IndexedDB mirror) that slides forward on every session reconcile. Expect one widget impression per device roughly every 30 days, not one per session — no alias prompt is involved at all.
+4. *(Optional)* Add `OPENAI_API_KEY` for fail-open `/v1/moderations` (`omni-moderation-latest`) fallback and `CIVICREPORTER_CSAM_HASH_BLOCKLIST` for local SHA-256 digest blocking. The separate *relevance/category/description* provider is configurable — see **Step 3.1**.
+5. *(Optional Auto-Activated)* **Cloudflare CSAM 451 Scanner & Legal Preservation Pipeline**:
    - Once you attach a proxied custom domain to R2 (e.g., `https://assets.yourdomain.ph`) and enable **Security → CSAM Scanning Tool** in Cloudflare, set:
      - `CLOUDFLARE_CSAM_PROBE_BASE_URL` = `"https://assets.yourdomain.ph"` *(or set `CLOUDFLARE_CSAM_SCAN_ENABLED="true"` alongside `R2_PUBLIC_BASE_URL`)*
      - `CSAM_ADMIN_SECRET` *(32+ char random secret for `GET /api/internal/csam-incidents` and `/api/internal/csam-incidents/[id]?format=markdown` via `Authorization: Bearer $CSAM_ADMIN_SECRET`)*
@@ -203,14 +206,14 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
    - Optional: `OPENAI_API_KEY`, `CSAM_*` variables (Step 3)
    - Optional: `pnpm exec wrangler secret put OPENROUTER_API_KEY` — only when `IMAGE_VISION_PROVIDER="openrouter"` (Step 3.1)
    - Workers AI needs **no secret**; it uses the `AI` binding declared in `wrangler.jsonc` (Step 3.1)
-4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`.
+4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`, `HANDLE_RESTORE_ENABLED` (default `false`; flip to `true` only when the handle-recovery screen ships).
 5. Build and deploy: `pnpm run deploy` (runs `opennextjs-cloudflare build` then `opennextjs-cloudflare deploy`).
 6. Preview the Workers runtime locally before deploying: `pnpm run preview`.
 
 > **Build-time variables:** `NEXT_PUBLIC_*` values are inlined at build time, so changing them requires a redeploy; dashboard edits do not affect them. Set them in your shell or `.env.local` before running `pnpm run deploy`, not as Worker secrets.
 
 ### Option B: Automated GitHub Actions (`.github/workflows/ci-deploy.yml`)
-Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`). The `CLOUDFLARE_API_TOKEN` needs **Workers Scripts: Edit** permission. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, and runs `opennextjs-cloudflare build && opennextjs-cloudflare deploy`. Pull requests to `main` run only the quality gate (no migrations or deploy).
+Add repository secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`). The `CLOUDFLARE_API_TOKEN` needs **Workers Scripts: Edit** permission. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, and runs `opennextjs-cloudflare build && opennextjs-cloudflare deploy`. Pull requests to `main` run only the quality gate (no migrations or deploy). Migration `0010_handle_state` ships with that push automatically; it must land before the Worker deploy that writes `handle_states`, which the existing ordering already guarantees.
 
 > The workflow syncs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY` as optional secrets (skipped when empty). It then checks `/api/health` and fails unless `ok` is `true`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
 
@@ -261,6 +264,9 @@ Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly fr
 3. Check `https://<your-domain>/cdn/reports.json` → confirm `200 OK` JSON array with `Cache-Control: public, s-maxage=300, stale-while-revalidate=600`.
 4. Submit a test photo and verify in Network DevTools that the uploaded image is compressed WebP (`< 150 KB`), EXIF-stripped after coordinate extraction, `PUT` directly to R2, and rendered via `/cdn/reports/...`.
 5. Confirm the active vision provider: the `/api/gemini/analyze-photo` response should include `"provider": "<id>"` matching `IMAGE_VISION_PROVIDER` (see Step 3.1).
+6. Submit once and confirm **no alias prompt appears**: the report is attributed to the derived handle (`word-nnnnnn`, e.g. `bayani-482913`) shown in **Activity**.
+7. In DevTools, delete only the `civicreporter_dev_token` cookie and reload: the device stays verified (the cookie is re-attached by `GET /api/device/session`, seeded from the `localStorage` + IndexedDB mirror) and no new Turnstile impression is required.
+8. In DevTools → Network, confirm `GET /api/device/handle-state` returns your saved filter presets/activity after a submission, and that `POST` round-trips them.
 
 ---
 
@@ -270,7 +276,7 @@ Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly fr
 | :--- | :--- | :--- | :--- |
 | **Static Read Feed & Media (`/cdn/*`)** | Cloudflare R2: `10 GB` storage, `1M` Class A / `10M` Class B ops/mo, **$0 egress** | `/cdn/[...key]` wraps R2 fetches in Cloudflare Workers' `caches.default` Cache API (`s-maxage=86400` photos, `s-maxage=300` `reports.json`). Repeated edge POP hits bypass R2 & Worker compute, reducing Worker requests per viewer. | Extreme global viral spikes could exhaust the `100,000/day` Workers Free request quota and return errors until the next UTC day, unless Workers Paid ($5/mo) is active. Spike throttling (Stage 1/2) limits writes but does not cap read requests. |
 | **Map Tiles & Geocoding** | Carto raster tiles / R2 custom domain `.pmtiles` (no per-request billing) | Zero browser Nominatim requests (reverse-geocoding runs once at write time on `POST /api/reports`). Leaving `NEXT_PUBLIC_PMTILES_URL` unset on `*.workers.dev` uses free Carto raster tiles instead of firing 30+ `.pmtiles` range requests per pan against the `100k/day` Worker request quota; `leaflet.markercluster` prevents DOM lag at high pin density. | None on read paths; write-time Nominatim fails open cleanly with Philippine bounding-box labels. |
-| **Write Compute & Database (Supabase Free)** | Supabase Free: `500 MB` DB, `5 GB` egress | Public Explore feed reads `reports.json` instead of querying Postgres. Every write (`POST /api/reports`, `POST /api/reports/[id]/fix`, `POST /api/uploads/presign`) validates Turnstile + IP ledger (`MAX_REPORTS_PER_IP_24H=3`) + `MAX_DAILY_REPORTS=250` + `MAX_STORAGE_BYTES=8 GB`. The daily cap alone only tightens limits (Stage 1: still open, per-IP cap drops to 1). Full **Read-Only Mode** (`429 QUOTA_REACHED`) engages when the daily cap combines with burst, distributed-IP, storage-pressure, or abuse-rejection signals, or when storage reaches `MAX_STORAGE_BYTES` or `FORCE_READ_ONLY=true`. Reads stay 100% online. | Upvotes (`/verify`) remain lightweight idempotent updates during Read-Only Mode; heavy DB write flooding is capped by `API_RATE_LIMITS` and IP rate limits. |
+| **Write Compute & Database (Supabase Free)** | Supabase Free: `500 MB` DB, `5 GB` egress | Public Explore feed reads `reports.json` instead of querying Postgres. Every write (`POST /api/reports`, `POST /api/reports/[id]/fix`, `POST /api/uploads/presign`) validates Turnstile + IP ledger (`MAX_REPORTS_PER_IP_24H=3`) + `MAX_DAILY_REPORTS=250` + `MAX_STORAGE_BYTES=8 GB`. The daily cap alone only tightens limits (Stage 1: still open, per-IP cap drops to 1). Full **Read-Only Mode** (`429 QUOTA_REACHED`) engages when the daily cap combines with burst, distributed-IP, storage-pressure, or abuse-rejection signals, or when storage reaches `MAX_STORAGE_BYTES` or `FORCE_READ_ONLY=true`. Reads stay 100% online. | Upvotes (`/verify`) remain lightweight idempotent updates during Read-Only Mode; heavy DB write flooding is capped by `API_RATE_LIMITS` and IP rate limits. The handle session snapshot (`handle_states`) adds one small JSONB read on load and one debounced upsert (~2 s) per state change, capped at 50 presets / 200 activity events / 500 ids per set, so it stays negligible against the `500 MB` Free database. |
 | **Storage Stock Accumulation** | `10 GB` R2 Free (`MAX_STORAGE_BYTES=8 GB` circuit breaker) | Browser WebP compression (`<=1200px`, `<150 KB`, max 2 photos/report) caps baseline growth (~300 KB/report max). Daily compaction worker downscales >90d resolved photos to `480px` WebP (`quality: 60`) in place, reclaiming `image_bytes` headroom without ever deleting historical civic records. | Storage pressure at 85% of `MAX_STORAGE_BYTES` (`SPIKE_SOFT_STORAGE_RATIO`) enters Stage 1. The hard ceiling at 100% of `MAX_STORAGE_BYTES` (`8 GB`) freezes new photo uploads so zero overage charges can occur. |
 
 ### Final Verdict: Will this configuration prevent infrastructure costs when traffic significantly increases?

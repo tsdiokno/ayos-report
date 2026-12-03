@@ -134,9 +134,17 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
     <div className="max-w-2xl mx-auto w-full space-y-3 sm:space-y-4">
       {/* Minimal Header: Sole Section Title + Styled Activity Select */}
       <div className="px-4 sm:px-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h1 className="text-xl sm:text-2xl font-black text-stone-950 tracking-tight">
-          Your Activity
-        </h1>
+        <div className="space-y-1">
+          <h1 className="text-xl sm:text-2xl font-black text-stone-950 tracking-tight">
+            Your Activity
+          </h1>
+          {username && (
+            <p className="text-[11px] text-stone-500 leading-relaxed">
+              Your handle is <span className="font-bold text-stone-700">{username}</span>. Keep it —
+              it restores this identity, your saved views and your activity on another device.
+            </p>
+          )}
+        </div>
 
         <div className="relative w-full sm:w-56 min-w-0">
           {activeFilter === 'submitted' ? (

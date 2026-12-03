@@ -1,14 +1,9 @@
 'use client';
 
 import { useCallback, useMemo, useState } from 'react';
-import { bindDeviceUsernameOnSubmit, getSignedDeviceHeaders } from '@/lib/deviceAuth';
+import { getSignedDeviceHeaders } from '@/lib/deviceAuth';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
-import {
-  evaluateSubmissionGate,
-  type SubmissionGateState,
-} from '@/lib/aliasGate';
-import { ALIAS_NON_ANON_INVALID_MESSAGE } from '@/lib/constants';
-import { sanitizeUsername } from '@/lib/security';
+import { evaluateSubmissionGate, type SubmissionGateState } from '@/lib/submissionGate';
 import {
   clearVerifySessionToken,
   getVerifySessionToken,
@@ -20,20 +15,18 @@ export type SubmissionGateAction = 'create_report' | 'submit_fix' | 'confirm_rep
 
 interface UseSubmissionGateOptions {
   action: SubmissionGateAction;
-  /** Called with the confirmed alias so the owning form can keep its own copy in sync. */
-  onAliasConfirmed?: (alias: string) => void;
 }
 
 /**
- * Alias + Turnstile entry gate shared by every submission surface.
- * A verified Turnstile token is exchanged once for a device-bound verify session, which is
- * what unlocks the rest of the modal and authenticates the upload/write calls.
+ * Human-verification entry gate shared by every submission surface.
+ *
+ * A verified Turnstile token is exchanged once for a durable, device-bound credential
+ * (HttpOnly cookie + localStorage + IndexedDB mirror). A returning device is already
+ * `ready`, so the widget appears only on a device's first submission or after ~30 days.
+ * There is no alias step: the device's derived handle names the write.
  */
-export function useSubmissionGate({ action, onAliasConfirmed }: UseSubmissionGateOptions) {
-  const { username: lockedUsername, isLocked: isUsernameLocked } = useDeviceIdentity();
-  const [alias, setAliasState] = useState('');
-  const [aliasConfirmed, setAliasConfirmed] = useState(false);
-  const [aliasError, setAliasError] = useState('');
+export function useSubmissionGate({ action }: UseSubmissionGateOptions) {
+  const { username: handle } = useDeviceIdentity();
   const [resetCounter, setResetCounter] = useState(0);
   const [isMinting, setIsMinting] = useState(false);
   const [verifyError, setVerifyError] = useState('');
@@ -42,41 +35,13 @@ export function useSubmissionGate({ action, onAliasConfirmed }: UseSubmissionGat
   const resolution = useMemo(
     () =>
       evaluateSubmissionGate({
-        isUsernameLocked,
-        lockedUsername,
-        alias,
-        isAliasConfirmed: aliasConfirmed,
-        isTurnstileSatisfied: Boolean(sessionToken),
+        handle,
+        isVerified: Boolean(sessionToken),
         isClientTurnstileEnabled,
         isTurnstileMissingInProd,
       }),
-    [isUsernameLocked, lockedUsername, alias, aliasConfirmed, sessionToken]
+    [handle, sessionToken]
   );
-
-  const setAlias = useCallback((value: string) => {
-    setAliasState(value);
-    setAliasError('');
-    setVerifyError('');
-  }, []);
-
-  const confirmAlias = useCallback(() => {
-    const check = evaluateSubmissionGate({
-      isUsernameLocked: false,
-      alias,
-      isAliasConfirmed: true,
-      isTurnstileSatisfied: true,
-      isClientTurnstileEnabled: false,
-      isTurnstileMissingInProd: false,
-    });
-    if (check.state !== 'ready') {
-      setAliasError(check.message || ALIAS_NON_ANON_INVALID_MESSAGE);
-      return;
-    }
-    setAliasState(check.alias);
-    setAliasConfirmed(true);
-    setAliasError('');
-    onAliasConfirmed?.(check.alias);
-  }, [alias, onAliasConfirmed]);
 
   const reverify = useCallback(() => {
     clearVerifySessionToken();
@@ -85,60 +50,50 @@ export function useSubmissionGate({ action, onAliasConfirmed }: UseSubmissionGat
     setResetCounter((count) => count + 1);
   }, []);
 
-  const mintVerifySession = useCallback(
-    async (turnstileToken: string) => {
-      setIsMinting(true);
-      setVerifyError('');
-      try {
-        const signedHeaders = await getSignedDeviceHeaders('POST', '/api/device/session');
-        const res = await fetch('/api/device/session', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...signedHeaders,
-          },
-          credentials: 'same-origin',
-          cache: 'no-store',
-          body: JSON.stringify({
-            username: isUsernameLocked ? undefined : sanitizeUsername(alias) || undefined,
-            turnstileToken,
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          username?: string | null;
-          verifySessionToken?: string;
-          verifySessionExpiresAt?: number;
-        };
+  const mintVerifySession = useCallback(async (turnstileToken: string) => {
+    setIsMinting(true);
+    setVerifyError('');
+    try {
+      const signedHeaders = await getSignedDeviceHeaders('POST', '/api/device/session');
+      const res = await fetch('/api/device/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...signedHeaders,
+        },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ turnstileToken }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        verifySessionToken?: string;
+        verifySessionExpiresAt?: number;
+      };
 
-        if (!res.ok) {
-          setVerifyError(
-            data.error || 'Human verification failed. Please complete the check again.'
-          );
-          return;
-        }
-
-        if (!data.verifySessionToken) {
-          setVerifyError('Human verification could not be confirmed. Please try again.');
-          return;
-        }
-
-        setVerifySessionToken({
-          token: data.verifySessionToken,
-          expiresAt: data.verifySessionExpiresAt,
-        });
-        setSessionToken(data.verifySessionToken);
-        if (data.username) {
-          await bindDeviceUsernameOnSubmit(data.username);
-        }
-      } catch {
-        setVerifyError('Could not complete human verification. Please check your connection.');
-      } finally {
-        setIsMinting(false);
+      if (!res.ok) {
+        setVerifyError(
+          data.error || 'Human verification failed. Please complete the check again.'
+        );
+        return;
       }
-    },
-    [alias, isUsernameLocked]
-  );
+
+      if (!data.verifySessionToken) {
+        setVerifyError('Human verification could not be confirmed. Please try again.');
+        return;
+      }
+
+      setVerifySessionToken({
+        token: data.verifySessionToken,
+        expiresAt: data.verifySessionExpiresAt,
+      });
+      setSessionToken(data.verifySessionToken);
+    } catch {
+      setVerifyError('Could not complete human verification. Please check your connection.');
+    } finally {
+      setIsMinting(false);
+    }
+  }, []);
 
   const handleTurnstileToken = useCallback(
     (token: string | null) => {
@@ -156,14 +111,7 @@ export function useSubmissionGate({ action, onAliasConfirmed }: UseSubmissionGat
     isReady: resolution.state === 'ready',
     isBlocked: resolution.state === 'blocked',
     blockedMessage: resolution.message,
-    effectiveAlias: resolution.alias,
-    isUsernameLocked,
-    lockedUsername,
-    alias,
-    setAlias,
-    aliasConfirmed,
-    aliasError,
-    confirmAlias,
+    handle: resolution.handle,
     resetCounter,
     isMinting,
     verifyError,

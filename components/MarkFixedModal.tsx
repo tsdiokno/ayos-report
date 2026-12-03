@@ -6,7 +6,6 @@ import { UrbanReport } from '@/lib/types';
 import { getPhotoRetryCopy } from '@/lib/photoCheckPhase';
 import { formatCoordPair } from '@/lib/phBounds';
 import { LocationMapPicker } from './LocationMapPicker';
-import { UsernamePromptDialog } from './UsernamePromptDialog';
 import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
@@ -40,10 +39,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const form = useMarkFixedForm({ report, onClose, onVoteFixed });
   const fixRetryCopy = getPhotoRetryCopy(form.photoCheckPhase);
-  const gate = useSubmissionGate({
-    action: 'submit_fix',
-    onAliasConfirmed: (confirmedAlias) => form.setContributorAlias(confirmedAlias),
-  });
+  const gate = useSubmissionGate({ action: 'submit_fix' });
 
   return (
     <ModalShell
@@ -52,20 +48,6 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
       backdropClassName="bg-stone-950/60 animate-fadeIn"
       panelClassName="overflow-hidden"
       ariaLabelledBy="mark-fixed-modal-title"
-      closeOnEscape={!form.isAliasPromptOpen}
-      extraOverlay={
-        <UsernamePromptDialog
-          isOpen={form.isAliasPromptOpen}
-          actionLabel="Submit Fix"
-          initialValue={form.contributorAlias}
-          onConfirm={async (confirmedUsername) => {
-            form.setIsAliasPromptOpen(false);
-            form.setContributorAlias(confirmedUsername);
-            await form.executeFixSubmission(confirmedUsername);
-          }}
-          onCancel={() => form.setIsAliasPromptOpen(false)}
-        />
-      }
     >
       {/* Header */}
       <ModalHeader

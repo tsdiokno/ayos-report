@@ -16,6 +16,12 @@ import {
   upgradeDatabaseSnapshot,
 } from '../db/migrations';
 import { getActiveDeviceIdSync } from '../deviceAuth';
+import {
+  isNamespacedKeyFor,
+  namespacedStorageKey,
+  readNamespacedItem,
+  writeNamespacedItem,
+} from './stateNamespace';
 import { formatReportTitle, formatSimpleLocationReadout } from '../reportTitle';
 import { LEGACY_TO_CANONICAL_SEED_IDS } from '../reportId';
 
@@ -209,7 +215,9 @@ export function ensureProductionStorageClean(): void {
     const currentMarker = localStorage.getItem(STORAGE_KEY_ENV_MODE);
     let clientHasNonProdEnv = false;
     try {
-      const rawClient = localStorage.getItem(STORAGE_KEY_CLIENT_V2);
+      const rawClient =
+        localStorage.getItem(STORAGE_KEY_CLIENT_V2) ||
+        localStorage.getItem(namespacedStorageKey(STORAGE_KEY_CLIENT_V2));
       if (rawClient) {
         const parsedClient = JSON.parse(rawClient) as { environmentMode?: string };
         if (parsedClient?.environmentMode !== 'production') {
@@ -238,6 +246,17 @@ export function ensureProductionStorageClean(): void {
       ];
       for (const k of keysToClear) {
         localStorage.removeItem(k);
+      }
+      // Session state is namespaced per handle, so clear every identity bucket too.
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (
+          isNamespacedKeyFor(key, STORAGE_KEY_CLIENT_V2) ||
+          isNamespacedKeyFor(key, STORAGE_KEY_FILTER_PRESETS_V1)
+        ) {
+          localStorage.removeItem(key);
+        }
       }
       cachedDbRaw = null;
       cachedClientRaw = null;
@@ -273,7 +292,7 @@ export function getClientInteractionState(): ClientInteractionState {
 
   try {
     const raw =
-      localStorage.getItem(STORAGE_KEY_CLIENT_V2) ||
+      readNamespacedItem(STORAGE_KEY_CLIENT_V2) ||
       localStorage.getItem(LEGACY_KEY_CLIENT_V2_AYUSIN);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ClientInteractionState>;
@@ -306,9 +325,9 @@ export function getClientInteractionState(): ClientInteractionState {
         })),
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
       };
-      if (!localStorage.getItem(STORAGE_KEY_CLIENT_V2)) {
+      if (!localStorage.getItem(namespacedStorageKey(STORAGE_KEY_CLIENT_V2))) {
         localStorage.setItem(STORAGE_KEY_ENV_MODE, envMode);
-        localStorage.setItem(STORAGE_KEY_CLIENT_V2, JSON.stringify(nextClientState));
+        writeNamespacedItem(STORAGE_KEY_CLIENT_V2, JSON.stringify(nextClientState));
         localStorage.removeItem(LEGACY_KEY_CLIENT_V2_AYUSIN);
       }
       return nextClientState;
@@ -326,7 +345,7 @@ export function getClientInteractionState(): ClientInteractionState {
       updatedAt: new Date().toISOString(),
     };
     localStorage.setItem(STORAGE_KEY_ENV_MODE, envMode);
-    localStorage.setItem(STORAGE_KEY_CLIENT_V2, JSON.stringify(migrated));
+    writeNamespacedItem(STORAGE_KEY_CLIENT_V2, JSON.stringify(migrated));
     return migrated;
   } catch {
     return {
@@ -355,7 +374,7 @@ export function saveClientInteractionState(state: ClientInteractionState): void 
     };
     const serialized = JSON.stringify(nextState);
     localStorage.setItem(STORAGE_KEY_ENV_MODE, envMode);
-    localStorage.setItem(STORAGE_KEY_CLIENT_V2, serialized);
+    writeNamespacedItem(STORAGE_KEY_CLIENT_V2, serialized);
     cachedClientRaw = null;
   } catch (err) {
     console.error('Error saving client interaction state:', err);
@@ -516,7 +535,8 @@ export function getReportsSnapshot(): UrbanReport[] {
     const db = getNormalizedDatabase();
     const client = getClientInteractionState();
     const rawDbCheck = localStorage.getItem(STORAGE_KEY_DB_V2) || '';
-    const rawClientCheck = localStorage.getItem(STORAGE_KEY_CLIENT_V2) || '';
+    const rawClientCheck =
+      localStorage.getItem(namespacedStorageKey(STORAGE_KEY_CLIENT_V2)) || '';
 
     if (rawDbCheck !== cachedDbRaw || rawClientCheck !== cachedClientRaw) {
       cachedDbRaw = rawDbCheck;

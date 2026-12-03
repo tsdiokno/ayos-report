@@ -1,7 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientIp, hashClientIp, isTurnstileEnabled, verifyTurnstileToken } from '@/lib/serverSecurity';
-import { PersistenceConfigError } from '@/lib/db/serverStore';
-import { createVerifySessionToken } from '@/lib/api/verifySession';
+import {
+  getClientIp,
+  hashClientIp,
+  isHandleRestoreEnabled,
+  isTurnstileEnabled,
+  verifyTurnstileToken,
+} from '@/lib/serverSecurity';
+import { PersistenceConfigError, findHandleOwnerDeviceIds } from '@/lib/db/serverStore';
+import { evaluateHandleRestore, normalizeHandle } from '@/lib/pseudonymHandle';
+import {
+  createVerifySessionToken,
+  isVerifySessionNearExpiry,
+  readVerifySessionToken,
+  verifyVerifySessionToken,
+} from '@/lib/api/verifySession';
 import { DeviceSessionPostSchema } from '@/lib/moderation/schemas';
 import { moderateText } from '@/lib/moderation/text';
 import {
@@ -32,10 +44,25 @@ export async function GET(req: NextRequest) {
     const identityRes = await resolveIdentityForRequest({ req, ip });
     if (!identityRes.ok) return identityRes.response;
 
+    // Sliding renewal: re-issue a half-spent credential so a returning device never
+    // falls back to the Turnstile widget. Rides the reconcile call the client already makes.
+    const presented = verifyVerifySessionToken(readVerifySessionToken(req), {
+      deviceId: identityRes.identity.deviceId,
+    });
+    const renewed =
+      presented && isVerifySessionNearExpiry(presented)
+        ? createVerifySessionToken({
+            deviceId: identityRes.identity.deviceId,
+            ipHash: await hashClientIp(ip),
+          })
+        : null;
+
     const res = NextResponse.json(
       {
         ...serializePublicDeviceIdentity(identityRes.identity),
         invalidatedDevSession: Boolean(identityRes.invalidatedDevSession),
+        verifySessionToken: renewed?.token,
+        verifySessionExpiresAt: renewed?.expiresAt,
       },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
@@ -81,8 +108,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Optional Turnstile exchange: a verified token unlocks a short-lived verify session
-    // that every posting endpoint accepts instead of burning a fresh challenge.
+    // Optional Turnstile exchange: a verified token unlocks the durable, device-bound
+    // credential that every posting endpoint accepts instead of a fresh challenge.
     const turnstileToken =
       typeof schemaCheck.data.turnstileToken === 'string'
         ? schemaCheck.data.turnstileToken.trim()
@@ -97,8 +124,40 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const candidateUsername =
+    let candidateUsername =
       typeof schemaCheck.data.username === 'string' ? schemaCheck.data.username : null;
+
+    // Handle restore (opt-in, behind HANDLE_RESTORE_ENABLED): typing the public handle
+    // carries that identity here. The handle is printed on reports, so it is a bearer
+    // code — a fresh human verification is still required before it is claimed.
+    const restoreHandle =
+      typeof schemaCheck.data.restoreHandle === 'string'
+        ? normalizeHandle(schemaCheck.data.restoreHandle)
+        : '';
+    if (restoreHandle) {
+      if (isTurnstileEnabled() && !turnstileToken) {
+        return NextResponse.json(
+          {
+            error: 'Human verification is required before restoring a handle.',
+            turnstileRequired: true,
+          },
+          { status: 403 }
+        );
+      }
+      const decision = evaluateHandleRestore({
+        rawHandle: restoreHandle,
+        isRestoreEnabled: isHandleRestoreEnabled(),
+        ownerDeviceIds: await findHandleOwnerDeviceIds(restoreHandle),
+      });
+      if (!decision.ok) {
+        const status = decision.reason === 'restore_disabled' ? 403 : 422;
+        return NextResponse.json(
+          { error: decision.reason, handleRestore: decision.reason },
+          { status }
+        );
+      }
+      candidateUsername = decision.handle;
+    }
 
     const identityRes = await resolveIdentityForRequest({
       req,

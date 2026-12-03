@@ -6,7 +6,6 @@ import { IssueCategory, AgencyId, UrbanReport } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { LocationMapPicker } from './LocationMapPicker';
-import { UsernamePromptDialog } from './UsernamePromptDialog';
 import { SubmissionGate } from './SubmissionGate';
 import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { PhotoUploadSection } from './upload/PhotoUploadSection';
@@ -55,10 +54,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     existingReports,
     onUpvoteExistingReport,
   });
-  const gate = useSubmissionGate({
-    action: 'create_report',
-    onAliasConfirmed: (confirmedAlias) => form.setReporterName(confirmedAlias),
-  });
+  const gate = useSubmissionGate({ action: 'create_report' });
 
   // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
   // Gates the map/detected-address readout and all AI-derived description cards.
@@ -95,18 +91,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       maxWidthClass="sm:max-w-xl"
       backdropClassName="bg-stone-950/60"
       panelClassName="overflow-hidden"
-      closeOnEscape={!form.aliasPromptMode}
-      extraOverlay={
-        <UsernamePromptDialog
-          isOpen={Boolean(form.aliasPromptMode)}
-          actionLabel={
-            form.aliasPromptMode?.type === 'upvote_existing' ? 'Confirm Same Issue' : 'Post Report'
-          }
-          initialValue={form.reporterName}
-          onConfirm={form.handleAliasPromptConfirm}
-          onCancel={() => form.setAliasPromptMode(null)}
-        />
-      }
     >
       {/* Header */}
       <ModalHeader onClose={form.handleModalClose} className="px-5 py-4">

@@ -8,7 +8,7 @@ interface ModalShellProps {
   isOpen: boolean;
   onClose?: () => void;
   children: React.ReactNode;
-  /** Optional sibling modal (e.g., UsernamePromptDialog) rendered outside the backdrop click zone */
+  /** Optional sibling modal (e.g., a confirmation sheet) rendered outside the backdrop click zone */
   extraOverlay?: React.ReactNode;
   zIndexClass?: string;
   backdropClassName?: string;

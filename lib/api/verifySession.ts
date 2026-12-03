@@ -4,14 +4,16 @@
  * A Turnstile token can only be verified once, so the gate exchanges it for this
  * device-bound HMAC session at `/api/device/session`. Every posting endpoint then
  * accepts this session instead of burning a fresh challenge per request.
+ *
+ * The credential is durable (see `DEVICE_VERIFY_TTL_MS`) and slides forward on the
+ * session reconcile, so a verified device keeps submitting without a new challenge.
  */
 import type { NextRequest } from 'next/server';
+import { DEVICE_VERIFY_RENEW_WINDOW_MS, DEVICE_VERIFY_TTL_MS } from '@/lib/constants';
 import { signPayload, verifyPayload } from './hmacTokens';
 
 export const VERIFY_SESSION_HEADER = 'x-civicreporter-verify-session';
 export const DEVICE_ID_HEADER = 'x-civicreporter-device-id';
-
-const VERIFY_SESSION_TTL_MS = 30 * 60_000;
 
 export interface VerifySessionPayload {
   scope: string;
@@ -24,13 +26,18 @@ export function createVerifySessionToken(params: {
   deviceId: string;
   ipHash?: string;
 }): { token: string; expiresAt: number } {
-  const expiresAt = Date.now() + VERIFY_SESSION_TTL_MS;
+  const expiresAt = Date.now() + DEVICE_VERIFY_TTL_MS;
   const token = signPayload('verify_session', {
     deviceId: params.deviceId,
     ipHash: params.ipHash || '',
     exp: expiresAt,
   });
   return { token, expiresAt };
+}
+
+/** True once more than half of the credential's lifetime is spent. */
+export function isVerifySessionNearExpiry(payload: { exp: number }): boolean {
+  return payload.exp - Date.now() <= DEVICE_VERIFY_RENEW_WINDOW_MS;
 }
 
 export function verifyVerifySessionToken(

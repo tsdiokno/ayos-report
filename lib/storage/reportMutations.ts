@@ -1,5 +1,4 @@
 import { ClientInteractionState, NormalizedDatabaseState, ReportRecord, UrbanReport } from '../types';
-import { ALIAS_REQUIRED_MESSAGE } from '../constants';
 import { hydrateUrbanReport, normalizeFixProofRecord, normalizeReportRecord } from '../db/migrations';
 import {
   bindDeviceUsernameOnSubmit,
@@ -188,14 +187,6 @@ export async function toggleUpvote(
 
   const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;
   const cleanUser = sanitizeUsername(candidateUsername);
-  if (nextVerified && !devSnap?.username && !cleanUser) {
-    return {
-      ok: false,
-      field: 'username',
-      code: 'TOO_SHORT',
-      error: ALIAS_REQUIRED_MESSAGE,
-    };
-  }
 
   const nextVerifiedIds = nextVerified
     ? Array.from(new Set([...client.verifiedReportIds, reportId]))
@@ -306,17 +297,8 @@ export async function voteReportFixed(params: {
 
   const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;
   const cleanUser = sanitizeUsername(contributorAlias);
+  // The device handle is the submitter name; no alias prompt can block a fix vote.
   const effectiveAlias = sanitizeUsername(devSnap?.username || cleanUser);
-  if (!effectiveAlias) {
-    return {
-      success: false,
-      isLikelyFixed: false,
-      newScore: 0,
-      field: 'username',
-      code: 'TOO_SHORT',
-      error: ALIAS_REQUIRED_MESSAGE,
-    };
-  }
 
   const now = new Date().toISOString();
   const nextFixedIds = Array.from(new Set([...client.fixedVoteReportIds, reportId]));
@@ -457,15 +439,9 @@ export async function addReport(
 
   const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;
   const cleanUser = sanitizeUsername(candidateUsername || newReport.anonymousAlias);
-  const lockedOrCandidate = sanitizeUsername(devSnap?.username || cleanUser);
-  if (!lockedOrCandidate) {
-    return {
-      ok: false,
-      field: 'username',
-      code: 'TOO_SHORT',
-      error: ALIAS_REQUIRED_MESSAGE,
-    };
-  }
+  // Never block a report on a missing name: the server derives the device handle.
+  const lockedOrCandidate =
+    sanitizeUsername(devSnap?.username || cleanUser) || newReport.anonymousAlias;
   const authoritativeReport: ReportRecord = {
     ...normalized,
     id: uniqueLocalId,

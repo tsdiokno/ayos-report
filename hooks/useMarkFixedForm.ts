@@ -8,6 +8,7 @@ import {
   FixPhotoGeoInference,
 } from '@/lib/fixVerification';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
+import { sanitizeUsername } from '@/lib/security';
 import { moderateText } from '@/lib/moderation/text';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
 import { isWithinPhilippines } from '@/lib/phBounds';
@@ -17,14 +18,12 @@ import { resolveLocationAcquisition } from '@/lib/photoLocationSource';
 import { isMobileCaptureDevice } from '@/lib/installPlatform';
 import { isClientTurnstileEnabled, isTurnstileMissingInProd } from '@/components/TurnstileWidget';
 import {
-  ALIAS_INVALID_MESSAGE,
   PHOTO_UPLOAD_FAILED_MESSAGE,
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
 import type { CompressionResult } from '@/lib/imageCompressor';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
-import { resolveEffectiveAlias, validateSubmitterAlias } from '@/lib/aliasGate';
 import {
   deleteUnsubmittedDraftPhoto,
   DraftR2UploadMeta,
@@ -70,7 +69,7 @@ interface UseMarkFixedFormOptions {
 }
 
 export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedFormOptions) {
-  const { username: lockedUsername, isLocked: isUsernameLocked } = useDeviceIdentity();
+  const { username: lockedUsername } = useDeviceIdentity();
   const systemStatus = useSystemStatus();
 
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
@@ -89,13 +88,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     captureMeta: PhotoCaptureMeta;
   } | null>(null);
   const [notes, setNotes] = useState('');
-  const [contributorAlias, setContributorAlias] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [errorTechnicalDetail, setErrorTechnicalDetail] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
-  const [isAliasPromptOpen, setIsAliasPromptOpen] = useState(false);
   const [flaggedFixMetaStatus, setFlaggedFixMetaStatus] = useState<PhotoMetadataStatus | null>(null);
   const [flaggedFixCoords, setFlaggedFixCoords] = useState<{ lat: number; lng: number } | undefined>(
     undefined
@@ -147,13 +144,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     clipCheckedRef.current = false;
     fixArtifactRef.current = null;
     setNotes('');
-    setContributorAlias('');
     setIsSubmitting(false);
     setErrorMessage('');
     setErrorTechnicalDetail('');
     setFieldErrors({});
     setTerminalBlockMessage('');
-    setIsAliasPromptOpen(false);
     setFlaggedFixMetaStatus(null);
     setFlaggedFixCoords(undefined);
     setHasUserPinnedFixInPh(false);
@@ -388,27 +383,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     onExtractingChange: setIsInferringGeo,
   });
 
-  const executeFixSubmission = async (aliasOverride?: string) => {
+  const executeFixSubmission = async () => {
     setErrorMessage('');
     setFieldErrors({});
     const hasPhoto = Boolean(photoDataUrl);
-    const effectiveAlias = resolveEffectiveAlias({
-      isUsernameLocked,
-      lockedUsername,
-      aliasOverride,
-      inputAlias: contributorAlias,
-    });
-    const aliasCheck = validateSubmitterAlias({
-      isUsernameLocked,
-      rawAlias: effectiveAlias,
-      requireNonEmptyPrompt: false,
-    });
-    if (!aliasCheck.ok) {
-      const msg = aliasCheck.message || ALIAS_INVALID_MESSAGE;
-      setFieldErrors({ username: msg });
-      setErrorMessage(msg);
-      return;
-    }
+    // The device handle names the proof; there is nothing to ask the citizen.
+    const effectiveAlias = sanitizeUsername(lockedUsername) || '';
 
     setIsSubmitting(true);
     try {
@@ -450,7 +430,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         photoClearanceToken: hasPhoto ? activeDraft?.photoClearanceToken : undefined,
         draftDeleteToken: hasPhoto ? activeDraft?.draftDeleteToken : undefined,
         notes: notes.trim() || undefined,
-        contributorAlias: effectiveAlias,
+        contributorAlias: effectiveAlias || undefined,
       });
 
       if (!res.success) {
@@ -534,35 +514,16 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       return;
     }
 
-    const aliasValidation = validateSubmitterAlias({
-      isUsernameLocked,
-      rawAlias: contributorAlias,
-      requireNonEmptyPrompt: true,
-      enforceNonAnonymous: true,
-    });
-    if (!aliasValidation.ok) {
-      if (aliasValidation.promptRequired) {
-        setIsAliasPromptOpen(true);
-        return;
-      }
-      setFieldErrors({ username: aliasValidation.message });
-      setErrorMessage(aliasValidation.message);
-      return;
-    }
-
     await executeFixSubmission();
   };
 
   return {
     systemStatus,
-    isUsernameLocked,
     photoDataUrl,
     isInferringGeo,
     isModeratingPhoto: photoPipeline.isModeratingPhoto,
     notes,
     setNotes,
-    contributorAlias,
-    setContributorAlias,
     isCompressing: photoPipeline.isCompressing,
     isSubmitting,
     errorMessage,
@@ -571,8 +532,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     fieldErrors,
     setFieldErrors,
     terminalBlockMessage,
-    isAliasPromptOpen,
-    setIsAliasPromptOpen,
     flaggedFixMetaStatus,
     flaggedFixCoords,
     hasUserPinnedFixInPh,

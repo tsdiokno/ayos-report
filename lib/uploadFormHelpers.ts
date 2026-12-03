@@ -164,7 +164,6 @@ export type ValidationGateStage =
   | 'stage3_ai'
   | 'pre_submit_location'
   | 'pre_submit_text'
-  | 'pre_submit_alias'
   | 'pre_submit_turnstile'
   | 'pre_submit_capacity'
   | 'server_submit';
@@ -176,7 +175,6 @@ const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage3_ai: 'Photo Check',
   pre_submit_location: 'Pre-Submit · Location Gate',
   pre_submit_text: 'Pre-Submit · Description Check',
-  pre_submit_alias: 'Pre-Submit · Alias Check',
   pre_submit_turnstile: 'Pre-Submit · Human Verification',
   pre_submit_capacity: 'Pre-Submit · System Capacity Gate',
   server_submit: 'Server · Submission Check',

@@ -9,7 +9,7 @@ import {
   enforceVerifySession,
   enforceVerifiedSubmission,
 } from '@/lib/api/verifySessionGate';
-import { evaluateSubmissionGate } from '@/lib/aliasGate';
+import { evaluateSubmissionGate } from '@/lib/submissionGate';
 import { makeJsonPostRequest } from './helpers/testFactories';
 
 const DEVICE_ID = 'device-abc123';
@@ -26,54 +26,34 @@ function setTurnstileConfigured(configured: boolean) {
 }
 
 describe('submission gate resolution', () => {
-  it('asks for the alias first for a brand-new device', () => {
+  it('asks for human verification on a device that has not verified yet', () => {
     const result = evaluateSubmissionGate({
-      isUsernameLocked: false,
-      alias: '',
-      isAliasConfirmed: false,
-      isTurnstileSatisfied: false,
+      handle: 'bayani-482913',
+      isVerified: false,
       isClientTurnstileEnabled: true,
       isTurnstileMissingInProd: false,
     });
-    expect(result.state).toBe('alias');
+    expect(result.state).toBe('verifying');
+    expect(result.handle).toBe('bayani-482913');
   });
 
-  it('asks for human verification once the alias is confirmed', () => {
+  it('never asks for an alias: a verified device goes straight to ready', () => {
     const result = evaluateSubmissionGate({
-      isUsernameLocked: false,
-      alias: 'QC_Commuter',
-      isAliasConfirmed: true,
-      isTurnstileSatisfied: false,
+      handle: 'bayani-482913',
+      isVerified: true,
       isClientTurnstileEnabled: true,
       isTurnstileMissingInProd: false,
     });
-    expect(result.state).toBe('turnstile');
-    expect(result.alias).toBe('QC_Commuter');
+    expect(result.state).toBe('ready');
+    expect(result.handle).toBe('bayani-482913');
   });
 
-  it('skips the alias step for an already tethered device', () => {
-    const result = evaluateSubmissionGate({
-      isUsernameLocked: true,
-      lockedUsername: 'ManilaRider',
-      alias: '',
-      isAliasConfirmed: false,
-      isTurnstileSatisfied: false,
-      isClientTurnstileEnabled: true,
-      isTurnstileMissingInProd: false,
-    });
-    expect(result.state).toBe('turnstile');
-    expect(result.alias).toBe('ManilaRider');
-  });
-
-  it('opens only when the verify session is present', () => {
+  it('opens immediately when human verification is not configured (local dev)', () => {
     expect(
       evaluateSubmissionGate({
-        isUsernameLocked: true,
-        lockedUsername: 'ManilaRider',
-        alias: '',
-        isAliasConfirmed: false,
-        isTurnstileSatisfied: true,
-        isClientTurnstileEnabled: true,
+        handle: 'bayani-482913',
+        isVerified: false,
+        isClientTurnstileEnabled: false,
         isTurnstileMissingInProd: false,
       }).state
     ).toBe('ready');
@@ -81,29 +61,13 @@ describe('submission gate resolution', () => {
 
   it('blocks when Turnstile is not configured for a hosted build', () => {
     const result = evaluateSubmissionGate({
-      isUsernameLocked: true,
-      lockedUsername: 'ManilaRider',
-      alias: '',
-      isAliasConfirmed: false,
-      isTurnstileSatisfied: true,
+      handle: 'bayani-482913',
+      isVerified: true,
       isClientTurnstileEnabled: false,
       isTurnstileMissingInProd: true,
     });
     expect(result.state).toBe('blocked');
     expect(result.message).toContain('temporarily disabled');
-  });
-
-  it('rejects an alias that validation blocks', () => {
-    const result = evaluateSubmissionGate({
-      isUsernameLocked: false,
-      alias: 'a',
-      isAliasConfirmed: true,
-      isTurnstileSatisfied: true,
-      isClientTurnstileEnabled: false,
-      isTurnstileMissingInProd: false,
-    });
-    expect(result.state).toBe('alias');
-    expect(result.message).toBeTruthy();
   });
 });
 

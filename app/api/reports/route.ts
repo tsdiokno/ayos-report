@@ -148,15 +148,6 @@ export async function POST(req: NextRequest) {
     });
     if (!identityRes.ok) return identityRes.response;
 
-    if (!identityRes.identity.username) {
-      return buildModeration422Response({
-        ok: false,
-        field: 'username',
-        code: 'TOO_SHORT',
-        message: 'A submitter username or alias (at least 2 characters) is required.',
-      });
-    }
-
     const resolvedR2Key = validated.r2Key || extractR2MediaKey(validatedImage) || undefined;
     const probeBlock = await enforceCloudflareCsamRouteProbe({
       key: resolvedR2Key,

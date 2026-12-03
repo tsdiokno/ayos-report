@@ -29,6 +29,11 @@ export {
   toggleServerVerification,
   recordServerFix,
 };
+export {
+  findHandleOwnerDeviceIds,
+  readServerHandleState,
+  writeServerHandleState,
+} from './serverHandleState';
 
 export async function getServerDatabaseSnapshot(): Promise<{
   schemaVersion: number;

@@ -11,6 +11,9 @@ export interface StoredIdbDeviceRecord {
   publicKey?: CryptoKey;
   username: string | null;
   lockedAt: string | null;
+  /** Durable human-verification credential, mirrored so localStorage loss is recoverable. */
+  verifyToken?: string | null;
+  verifyExpiresAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -21,6 +24,8 @@ interface LocalDeviceMeta {
   username?: string | null;
   lockedAt?: string | null;
   publicKeyJwk?: JsonWebKey | null;
+  verifyToken?: string | null;
+  verifyExpiresAt?: number | null;
 }
 
 const IDB_NAME = 'civicreporter_device_auth_db';
@@ -72,6 +77,8 @@ export function writeLocalMeta(meta: {
   username: string | null;
   lockedAt: string | null;
   publicKeyJwk: JsonWebKey | null;
+  verifyToken?: string | null;
+  verifyExpiresAt?: number | null;
 }): void {
   if (typeof window === 'undefined') return;
   try {

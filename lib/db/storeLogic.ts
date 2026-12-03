@@ -1,4 +1,5 @@
 // Shared pure validation, normalization, resolution, and device-identity rules across server stores.
+import crypto from 'node:crypto';
 import {
   DB_SCHEMA_VERSION,
   DeviceIdentityRecord,
@@ -11,6 +12,7 @@ import {
   isDummyReportId,
   isProductionModeRuntime,
 } from '../demoConfig';
+import { buildHandleProbeSequence, deriveHandleCandidate } from '../pseudonymHandle';
 import { normalizeReportIdInput } from '../reportId';
 import { computeResolutionStatus } from '../resolutionLogic';
 import {
@@ -284,10 +286,38 @@ export function prepareDeviceIdentityContext(
   };
 }
 
+/**
+ * First `word-nnnnnn` candidate for a device. Deterministic from the device key hash,
+ * so the handle never depends on randomness or on when the device registered.
+ */
+export function deriveDeviceHandleCandidate(deviceId: string): string {
+  const seed = crypto.createHash('sha256').update(`civicreporter.handle.v1|${deviceId}`).digest();
+  return deriveHandleCandidate(new Uint8Array(seed));
+}
+
+/**
+ * Resolves a collision-free handle using the deterministic carry sequence: the word and
+ * the shape never change, only the numeric block steps forward. Never random, never a
+ * suffix, so a handle stays dictatable and restorable.
+ */
+export async function resolveUniqueDeviceHandle(params: {
+  deviceId: string;
+  isHandleTaken: (handle: string) => boolean | Promise<boolean>;
+}): Promise<string> {
+  const probes = buildHandleProbeSequence(deriveDeviceHandleCandidate(params.deviceId));
+  for (const probe of probes) {
+    if (!(await params.isHandleTaken(probe))) return probe;
+  }
+  // 640k space per word with a 24-deep carry: unreachable in practice. Keeping the last
+  // probe preserves the documented format instead of inventing a random suffix.
+  return probes[probes.length - 1] || deriveDeviceHandleCandidate(params.deviceId);
+}
+
 export function resolveExistingDeviceIdentity(
   existing: DeviceIdentityRecord,
   params: ResolveDeviceIdentityParams,
-  ctx: DeviceResolutionContext
+  ctx: DeviceResolutionContext,
+  fallbackHandle: string
 ):
   | { ok: false; status: 401 | 403; error: string }
   | {
@@ -327,7 +357,9 @@ export function resolveExistingDeviceIdentity(
   let justLockedUsername = false;
 
   if (!nextUser) {
-    const incomingUser = ctx.cookieUser || ctx.candidate;
+    // A device registered before handles existed adopts its derived handle now, so the
+    // identity is never nameless and every write route can stop rejecting on null.
+    const incomingUser = ctx.cookieUser || ctx.candidate || fallbackHandle;
     if (incomingUser) {
       nextUser = incomingUser;
       nextLockedAt = (ctx.cookieUser && params.cookieIdentity?.lockedAt) || ctx.now;
@@ -365,7 +397,8 @@ export function resolveExistingDeviceIdentity(
 
 export function prepareNewDeviceIdentity(
   params: ResolveDeviceIdentityParams,
-  ctx: DeviceResolutionContext
+  ctx: DeviceResolutionContext,
+  fallbackHandle: string
 ):
   | { ok: false; status: 429; error: string; retryAfterSeconds: number }
   | { ok: true; result: Extract<ResolveDeviceIdentityResult, { ok: true }> } {
@@ -383,7 +416,9 @@ export function prepareNewDeviceIdentity(
   }
 
   const effectiveUser =
-    (ctx.invalidatedDevSession ? ctx.candidate : ctx.cookieUser || ctx.candidate) || null;
+    (ctx.invalidatedDevSession ? ctx.candidate : ctx.cookieUser || ctx.candidate) ||
+    fallbackHandle ||
+    null;
   const effectiveLockedAt = effectiveUser
     ? (!ctx.invalidatedDevSession && ctx.cookieUser && params.cookieIdentity?.lockedAt) || ctx.now
     : null;

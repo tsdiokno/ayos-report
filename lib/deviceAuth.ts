@@ -1,6 +1,7 @@
 import { sanitizeUsername } from './security';
 import { isProdEnv } from './demoConfig';
 import { bytesToBase64Url } from './utils';
+import { getVerifySessionHeaders, getVerifySessionToken, setVerifySessionToken } from './verifySession';
 import {
   clearLocalMeta,
   createFreshDeviceRecord,
@@ -159,6 +160,8 @@ async function commitDeviceIdentityUpdate(params: {
     username: params.username,
     lockedAt: params.lockedAt,
     publicKeyJwk: memoryKeyRecord.publicKeyJwk,
+    verifyToken: memoryKeyRecord.verifyToken ?? null,
+    verifyExpiresAt: memoryKeyRecord.verifyExpiresAt ?? null,
   });
   const nextSnap: DeviceIdentitySnapshot = {
     deviceId: memoryKeyRecord.deviceId,
@@ -171,6 +174,29 @@ async function commitDeviceIdentityUpdate(params: {
   return nextSnap;
 }
 
+/**
+ * Mirrors the durable human-verification credential into IndexedDB and the local
+ * meta record, so a cleared `localStorage` (or a cleared cookie) can still restore
+ * the very same device verification.
+ */
+async function persistVerifyCredential(token: string, expiresAt?: number): Promise<void> {
+  const record = memoryKeyRecord;
+  if (!record) return;
+  record.verifyToken = token;
+  record.verifyExpiresAt = expiresAt ?? null;
+  memoryKeyRecord = record;
+  await writeIdbRecord(record);
+  writeLocalMeta({
+    envMode: record.envMode || (isProdEnv() ? 'production' : 'demo'),
+    deviceId: record.deviceId,
+    username: record.username,
+    lockedAt: record.lockedAt,
+    publicKeyJwk: record.publicKeyJwk,
+    verifyToken: token,
+    verifyExpiresAt: expiresAt ?? null,
+  });
+}
+
 export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT;
   if (initPromise) return initPromise;
@@ -180,6 +206,16 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
     const envMode = isProd ? 'production' : 'demo';
     const meta = readLocalMeta();
     let record = memoryKeyRecord || (await readIdbRecord());
+
+    // Restore the durable verification credential from whichever storage layer survived.
+    // localStorage is the primary carrier; IndexedDB and the local meta mirror are backups.
+    if (!getVerifySessionToken()) {
+      const mirrorToken = record?.verifyToken || meta?.verifyToken || '';
+      const mirrorExpiresAt = record?.verifyExpiresAt ?? meta?.verifyExpiresAt ?? undefined;
+      if (mirrorToken) {
+        setVerifySessionToken({ token: mirrorToken, expiresAt: mirrorExpiresAt ?? undefined });
+      }
+    }
 
     // Auto-reset stale dev/untagged IndexedDB identity in production so old dev aliases never leak
     let staleDevWiped = false;
@@ -219,6 +255,8 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       username: record.username,
       lockedAt: record.lockedAt,
       publicKeyJwk: record.publicKeyJwk,
+      verifyToken: record.verifyToken ?? null,
+      verifyExpiresAt: record.verifyExpiresAt ?? null,
     });
 
     setSnapshot({
@@ -229,12 +267,14 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       initialized: true,
     });
 
-    // Reconcile silently with HttpOnly cookie / server device registry
+    // Reconcile silently with HttpOnly cookie / server device registry. The durable
+    // verification credential rides along so a cleared cookie heals itself here, and a
+    // half-spent credential is slid forward without an extra request.
     try {
       const headers = await getSignedDeviceHeaders('GET', '/api/device/session');
       const res = await fetch('/api/device/session', {
         method: 'GET',
-        headers,
+        headers: { ...headers, ...getVerifySessionHeaders() },
         credentials: 'same-origin',
         cache: 'no-store',
       });
@@ -244,7 +284,17 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
           username?: string | null;
           lockedAt?: string | null;
           invalidatedDevSession?: boolean;
+          verifySessionToken?: string;
+          verifySessionExpiresAt?: number;
         };
+
+        if (data.verifySessionToken) {
+          setVerifySessionToken({
+            token: data.verifySessionToken,
+            expiresAt: data.verifySessionExpiresAt,
+          });
+          await persistVerifyCredential(data.verifySessionToken, data.verifySessionExpiresAt);
+        }
 
         if (isProd && data.invalidatedDevSession) {
           recoveredUsername = '';

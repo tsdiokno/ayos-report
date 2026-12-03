@@ -113,15 +113,6 @@ export async function POST(
           }
         );
       }
-
-      if (!identityRes.identity.username) {
-        return buildModeration422Response({
-          ok: false,
-          field: 'username',
-          code: 'TOO_SHORT',
-          message: 'A username or alias (at least 2 characters) is required before confirming.',
-        });
-      }
     }
 
     const updated = await toggleServerVerification({

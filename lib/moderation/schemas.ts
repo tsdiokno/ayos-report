@@ -136,6 +136,8 @@ export const DeviceSessionPostSchema = z.object({
   clientId: SafeIdSchema.optional(),
   username: z.string().trim().max(64).optional(),
   turnstileToken: z.string().trim().max(4096).optional(),
+  /** Opt-in: type an existing handle (`word-nnnnnn`) to carry that identity here. */
+  restoreHandle: z.string().trim().max(64).optional(),
 });
 
 export const AnalyzePhotoRequestSchema = z

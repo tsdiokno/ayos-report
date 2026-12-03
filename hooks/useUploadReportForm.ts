@@ -30,7 +30,6 @@ import { isTurnstileMissingInProd, isClientTurnstileEnabled } from '@/components
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import {
-  ALIAS_INVALID_MESSAGE,
   AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
   DEFAULT_PH_COORDS,
   PHOTO_UPLOAD_FAILED_MESSAGE,
@@ -38,7 +37,6 @@ import {
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
-import { resolveEffectiveAlias, validateSubmitterAlias } from '@/lib/aliasGate';
 import {
   buildNewReportPayload,
   computeImageFingerprint,
@@ -116,7 +114,7 @@ export function useUploadReportForm({
   existingReports,
   onUpvoteExistingReport,
 }: UseUploadReportFormOptions) {
-  const { username: lockedUsername, isLocked: isUsernameLocked } = useDeviceIdentity();
+  const { username: lockedUsername } = useDeviceIdentity();
   const systemStatus = useSystemStatus();
   const initialPresetMeta = getInitialLocationMeta();
   const defaultInitialCoords = initialPresetMeta.coordinates || { ...DEFAULT_PH_COORDS };
@@ -149,7 +147,6 @@ export function useUploadReportForm({
   );
   const [isEditingCategory, setIsEditingCategory] = useState(false);
 
-  const [reporterName, setReporterName] = useState('');
   const [dismissedSimilar, setDismissedSimilar] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [validationFailure, setValidationFailure] = useState<{
@@ -162,9 +159,6 @@ export function useUploadReportForm({
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isConfirmingExisting, setIsConfirmingExisting] = useState(false);
-  const [aliasPromptMode, setAliasPromptMode] = useState<
-    null | { type: 'post_report' } | { type: 'upvote_existing'; reportId: string }
-  >(null);
 
   // Strict single-photo state
   const [imageDataUrl, setImageDataUrl] = useState<string>(
@@ -484,7 +478,6 @@ export function useUploadReportForm({
     setRoadType(undefined);
     setVisualEnvironment(resetTriage?.visualEnvironment || 'unknown');
     setVisualContextEvidence(resetTriage?.visualContextEvidence || '');
-    setReporterName('');
     setIsSevere(false);
     setDismissedSimilar(false);
     setSubmitError('');
@@ -492,7 +485,6 @@ export function useUploadReportForm({
     setFieldErrors({});
     setTerminalBlockMessage('');
     setIsSubmitting(false);
-    setAliasPromptMode(null);
     setImageDataUrl(IS_DUMMY_MODE_ENABLED ? DEFAULT_PRESET_URL : '');
     setPrimaryBlob(null);
     setModerationImageDataUrl('');
@@ -1165,29 +1157,12 @@ export function useUploadReportForm({
     });
   };
 
-  const executeReportSubmission = async (aliasOverride?: string) => {
+  const executeReportSubmission = async () => {
     clearValidationErrors();
     setFieldErrors({});
 
-    const chosenUsername = resolveEffectiveAlias({
-      isUsernameLocked,
-      lockedUsername,
-      aliasOverride,
-      inputAlias: reporterName,
-    });
-    const aliasCheck = validateSubmitterAlias({
-      isUsernameLocked,
-      rawAlias: chosenUsername,
-      requireNonEmptyPrompt: false,
-    });
-    if (!aliasCheck.ok) {
-      reportValidationFailure({
-        stage: 'pre_submit_alias',
-        rawMessage: aliasCheck.message || ALIAS_INVALID_MESSAGE,
-        field: 'username',
-      });
-      return;
-    }
+    // The device handle names the submission; there is nothing to ask the citizen.
+    const chosenUsername = sanitizeUsername(lockedUsername) || '';
 
     setIsSubmitting(true);
     try {
@@ -1349,25 +1324,6 @@ export function useUploadReportForm({
       return;
     }
 
-    const aliasValidation = validateSubmitterAlias({
-      isUsernameLocked,
-      rawAlias: reporterName,
-      requireNonEmptyPrompt: true,
-      enforceNonAnonymous: true,
-    });
-    if (!aliasValidation.ok) {
-      if (aliasValidation.promptRequired) {
-        setAliasPromptMode({ type: 'post_report' });
-        return;
-      }
-      reportValidationFailure({
-        stage: 'pre_submit_alias',
-        rawMessage: aliasValidation.message,
-        field: 'username',
-      });
-      return;
-    }
-
     await executeReportSubmission();
   };
 
@@ -1406,40 +1362,19 @@ export function useUploadReportForm({
     }
   };
 
-  const handleAliasPromptConfirm = async (confirmedUsername: string) => {
-    const mode = aliasPromptMode;
-    setAliasPromptMode(null);
-    setReporterName(confirmedUsername);
-
-    if (mode?.type === 'post_report') {
-      await executeReportSubmission(confirmedUsername);
-    } else if (mode?.type === 'upvote_existing' && onUpvoteExistingReport) {
-      await confirmSameIssueWithReport(mode.reportId, confirmedUsername);
-    }
-  };
-
   const handleUpvoteExisting = async (reportId: string) => {
     if (!onUpvoteExistingReport || isConfirmingExisting) return;
-    if (!isUsernameLocked && !sanitizeUsername(reporterName)) {
-      setAliasPromptMode({ type: 'upvote_existing', reportId });
-      return;
-    }
-    const chosen =
-      (isUsernameLocked && lockedUsername) || sanitizeUsername(reporterName) || undefined;
-    await confirmSameIssueWithReport(reportId, chosen);
+    await confirmSameIssueWithReport(reportId, sanitizeUsername(lockedUsername) || undefined);
   };
 
   return {
     systemStatus,
     lockedUsername,
-    isUsernameLocked,
     submittedReport,
     submittedAsExisting,
     description,
     aiSuggestedDescription,
     isEditingDescription,
-    reporterName,
-    setReporterName,
     category,
     aiSuggestedCategory,
     isEditingCategory,
@@ -1454,8 +1389,6 @@ export function useUploadReportForm({
     terminalBlockMessage,
     isSubmitting,
     isConfirmingExisting,
-    aliasPromptMode,
-    setAliasPromptMode,
     imageDataUrl,
     imageSizeKb,
     /** Local preview (object URL → compressed frame) so the photo mounts immediately. */
@@ -1503,7 +1436,6 @@ export function useUploadReportForm({
     handlePresetSelect,
     handleFileChange,
     handleSubmit,
-    handleAliasPromptConfirm,
     handleUpvoteExisting,
     isLocationPermissionOpen,
     handleLocationPermissionAllow,

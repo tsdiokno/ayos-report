@@ -53,6 +53,7 @@ const InstallAppModal = dynamic(
 );
 import { useExploreFilters } from '@/hooks/useExploreFilters';
 import { useFilterPresets } from '@/hooks/useFilterPresets';
+import { useHandleStateSync } from '@/hooks/useHandleStateSync';
 import { useInstallBanner } from '@/hooks/useInstallBanner';
 import { useSystemStatus } from '@/hooks/useSystemStatus';
 import type { VoteFixedPayload } from '@/hooks/useMarkFixedForm';
@@ -95,6 +96,9 @@ export default function HomePage() {
   const explore = useExploreFilters(reports);
   const filterPresets = useFilterPresets();
   const installBanner = useInstallBanner();
+  // Mirrors this handle's presets/activity/bookmarks to the server so a restored handle
+  // can carry them to another device (see lib/pseudonymHandle.ts).
+  useHandleStateSync();
 
   const handleUpvote = (
     reportId: string,

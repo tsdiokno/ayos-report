@@ -1,14 +1,19 @@
 /**
- * Client-side submission verify session cache.
+ * Client-side device verification credential cache.
  *
- * The submission gate exchanges a Turnstile token for this short-lived, device-bound
- * HMAC session at `/api/device/session`. Posting endpoints accept the session instead of
- * a fresh challenge, so it is sent as a header on every upload/analysis/write call.
+ * The submission gate exchanges a Turnstile token for this device-bound HMAC
+ * credential at `/api/device/session`. Posting endpoints accept the credential
+ * instead of a fresh challenge, so it is sent as a header on every
+ * upload/analysis/write call.
  *
- * Kept in `sessionStorage` so it survives a modal remount but not a new tab, and mirrored
- * in memory so private-mode storage failures stay non-fatal.
+ * It lives in `localStorage` (not `sessionStorage`) on purpose: verification is a
+ * durable property of the device, so it must survive a tab close, a browser
+ * restart, and a cleared HttpOnly cookie. The memory copy keeps private-mode
+ * storage failures non-fatal, and `lib/deviceAuthStorage.ts` mirrors it into
+ * IndexedDB so either storage layer can restore the other.
  */
 export const VERIFY_SESSION_STORAGE_KEY = 'civicreporter.verifySession.v1';
+const LEGACY_VERIFY_SESSION_STORAGE_KEY = 'civicreporter.verifySession.v1.session';
 export const VERIFY_SESSION_HEADER = 'x-civicreporter-verify-session';
 
 interface StoredVerifySession {
@@ -41,7 +46,16 @@ function isFresh(session: StoredVerifySession | null): session is StoredVerifySe
 function readStored(): StoredVerifySession | null {
   if (typeof window === 'undefined') return null;
   try {
-    return parseStored(window.sessionStorage.getItem(VERIFY_SESSION_STORAGE_KEY));
+    const durable = parseStored(window.localStorage.getItem(VERIFY_SESSION_STORAGE_KEY));
+    if (durable) return durable;
+    // Promote a session minted before durability shipped, then drop the old key.
+    const legacy = parseStored(window.sessionStorage.getItem(LEGACY_VERIFY_SESSION_STORAGE_KEY));
+    if (legacy) {
+      window.localStorage.setItem(VERIFY_SESSION_STORAGE_KEY, JSON.stringify(legacy));
+      window.sessionStorage.removeItem(LEGACY_VERIFY_SESSION_STORAGE_KEY);
+      return legacy;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -51,10 +65,11 @@ function writeStored(session: StoredVerifySession | null): void {
   if (typeof window === 'undefined') return;
   try {
     if (session) {
-      window.sessionStorage.setItem(VERIFY_SESSION_STORAGE_KEY, JSON.stringify(session));
+      window.localStorage.setItem(VERIFY_SESSION_STORAGE_KEY, JSON.stringify(session));
     } else {
-      window.sessionStorage.removeItem(VERIFY_SESSION_STORAGE_KEY);
+      window.localStorage.removeItem(VERIFY_SESSION_STORAGE_KEY);
     }
+    window.sessionStorage.removeItem(LEGACY_VERIFY_SESSION_STORAGE_KEY);
   } catch {
     // Storage unavailable: memory cache still covers the current page.
   }

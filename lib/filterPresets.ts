@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { PH_REGIONS } from '@/lib/phLocations';
+import { HANDLE_STATE_MAX_PRESETS } from '@/lib/constants';
 import { STORAGE_KEY_FILTER_PRESETS_V1 } from '@/lib/storage/localCache';
+import {
+  isNamespacedKeyFor,
+  readNamespacedItem,
+  writeNamespacedItem,
+} from '@/lib/storage/stateNamespace';
 
 export const FILTER_PRESET_LABEL_MAX_LENGTH = 120;
 const FILTER_PRESET_STORE_VERSION = 1;
@@ -134,11 +140,7 @@ let cachedPresets: FilterPreset[] = EMPTY_PRESETS;
 
 function readPresetsRaw(): string | null {
   if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage.getItem(STORAGE_KEY_FILTER_PRESETS_V1);
-  } catch {
-    return null;
-  }
+  return readNamespacedItem(STORAGE_KEY_FILTER_PRESETS_V1);
 }
 
 /** Validates the envelope, then each preset on its own so one corrupt entry is dropped alone. */
@@ -163,7 +165,11 @@ function notifyPresetListeners(): void {
 export function subscribeFilterPresets(callback: () => void): () => void {
   presetListeners.add(callback);
   const handleStorageEvent = (event: StorageEvent) => {
-    if (event.key === null || event.key === STORAGE_KEY_FILTER_PRESETS_V1) {
+    if (
+      event.key === null ||
+      event.key === STORAGE_KEY_FILTER_PRESETS_V1 ||
+      isNamespacedKeyFor(event.key, STORAGE_KEY_FILTER_PRESETS_V1)
+    ) {
       callback();
     }
   };
@@ -195,14 +201,35 @@ export function getFilterPresetsServerSnapshot(): FilterPreset[] {
 function writeFilterPresets(presets: FilterPreset[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(
+    writeNamespacedItem(
       STORAGE_KEY_FILTER_PRESETS_V1,
-      JSON.stringify({ schemaVersion: FILTER_PRESET_STORE_VERSION, presets })
+      JSON.stringify({
+        schemaVersion: FILTER_PRESET_STORE_VERSION,
+        presets: presets.slice(0, HANDLE_STATE_MAX_PRESETS),
+      })
     );
   } catch (err) {
     console.error('Error saving filter presets to localStorage:', err);
   }
   notifyPresetListeners();
+}
+
+/**
+ * Applies a snapshot merged from the server (handle restore) or a carried-over bucket.
+ * Entries are validated individually so one corrupt preset cannot drop the rest.
+ */
+export function applyFilterPresetSnapshot(presets: unknown): FilterPreset[] {
+  if (!Array.isArray(presets)) return getFilterPresetsSnapshot();
+  const validated = presets.flatMap((entry) => {
+    const parsed = filterPresetSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+  const deduped = validated.filter(
+    (preset, index) => validated.findIndex((candidate) => candidate.id === preset.id) === index
+  );
+  const capped = deduped.slice(0, HANDLE_STATE_MAX_PRESETS);
+  writeFilterPresets(capped);
+  return capped;
 }
 
 function createPresetId(): string {

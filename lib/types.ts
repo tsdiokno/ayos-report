@@ -241,8 +241,28 @@ export interface NormalizedDatabaseState {
   verificationsByReport: Record<string, string[]>;
   fixVotesByReport: Record<string, string[]>;
   deviceIdentities?: Record<string, DeviceIdentityRecord>;
+  /** Handle-scoped session snapshot carried across a restore (`word-nnnnnn` → state). */
+  handleStates?: Record<string, HandleStateRecord>;
   systemConfig?: Partial<SystemConfigLimits>;
   ipSubmissions?: IpSubmissionEntry[];
+}
+
+/**
+ * Server-side mirror of one handle's session state (presets, activity, interaction ids).
+ * Keyed by the normalized handle; `deviceId` records the last writer for audit trails.
+ */
+export interface HandleStateRecord {
+  handle: string;
+  handleNormalized: string;
+  deviceId: string;
+  filterPresets: unknown[];
+  activityEvents: unknown[];
+  verifiedReportIds: string[];
+  fixedVoteReportIds: string[];
+  savedReportIds: string[];
+  authoredReportIds: string[];
+  restoreCount: number;
+  updatedAt: string;
 }
 
 /**

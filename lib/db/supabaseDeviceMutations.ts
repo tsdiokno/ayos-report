@@ -7,11 +7,13 @@ import {
   isUndefinedColumnError,
 } from './supabaseMappers';
 import {
+  deriveDeviceHandleCandidate,
   prepareDeviceIdentityContext,
   prepareNewDeviceIdentity,
   ResolveDeviceIdentityParams,
   ResolveDeviceIdentityResult,
   resolveExistingDeviceIdentity,
+  resolveUniqueDeviceHandle,
 } from './storeLogic';
 
 export async function resolveOrRegisterSupabaseDeviceIdentity(
@@ -22,6 +24,23 @@ export async function resolveOrRegisterSupabaseDeviceIdentity(
   const { ctx } = prepared;
 
   const supabase = getSupabaseClient();
+
+  /** Deterministic handle claim, probed against the indexed `username_normalized` column. */
+  const resolveFallbackHandle = () =>
+    resolveUniqueDeviceHandle({
+      deviceId: ctx.deviceId,
+      isHandleTaken: async (handle) => {
+        const { data, error } = await supabase
+          .from('device_identities')
+          .select('device_id')
+          .eq('username_normalized', handle)
+          .limit(1);
+        // A failed probe must never block registration; treat it as "not taken".
+        if (error) return false;
+        return Boolean(data && data.length > 0);
+      },
+    });
+
   const { data: existingRow, error: fetchErr } = await supabase
     .from('device_identities')
     .select('*')
@@ -30,7 +49,8 @@ export async function resolveOrRegisterSupabaseDeviceIdentity(
 
   if (fetchErr) {
     if (isMissingDeviceTableError(fetchErr)) {
-      const effectiveUser = ctx.cookieUser || ctx.candidate || null;
+      const effectiveUser =
+        ctx.cookieUser || ctx.candidate || deriveDeviceHandleCandidate(ctx.deviceId);
       const effectiveLockedAt = effectiveUser
         ? (ctx.cookieUser && params.cookieIdentity?.lockedAt) || ctx.now
         : null;
@@ -64,7 +84,8 @@ export async function resolveOrRegisterSupabaseDeviceIdentity(
     const resolved = resolveExistingDeviceIdentity(
       fromDbDeviceRow(activeExistingRow),
       params,
-      ctx
+      ctx,
+      activeExistingRow.username ? '' : await resolveFallbackHandle()
     );
     if (!resolved.ok) return resolved;
 
@@ -89,7 +110,13 @@ export async function resolveOrRegisterSupabaseDeviceIdentity(
     return resolved.result;
   }
 
-  const created = prepareNewDeviceIdentity(params, ctx);
+  const created = prepareNewDeviceIdentity(
+    params,
+    ctx,
+    !(ctx.invalidatedDevSession ? ctx.candidate : ctx.cookieUser || ctx.candidate)
+      ? await resolveFallbackHandle()
+      : ''
+  );
   if (!created.ok) return created;
 
   const { identity } = created.result;

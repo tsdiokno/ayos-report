@@ -13,6 +13,7 @@
     "binding": "AI"
   },
   "vars": {
-    "CF_WORKERS": "1"
+    "CF_WORKERS": "1",
+    "HANDLE_RESTORE_ENABLED": "false"
   }
 }

@@ -94,13 +94,94 @@ export const API_RATE_LIMITS = {
   PER_REPORT_BURST: { max: 3, retryAfterSeconds: 1800 },
 } as const;
 
-export const ALIAS_PLACEHOLDER = 'e.g., QC_Commuter';
-export const ALIAS_REQUIRED_MESSAGE =
-  'A username or alias (at least 2 characters) is required.';
-export const ALIAS_INVALID_MESSAGE =
-  'Please enter a valid name or alias (at least 2 characters).';
-export const ALIAS_NON_ANON_INVALID_MESSAGE =
-  'Please enter a valid name or alias (at least 2 characters, not "Anonymous").';
+/**
+ * Human verification is a durable, device-bound credential rather than a 30-minute
+ * session. It slides forward on every `/api/device/session` reconcile.
+ */
+export const DEVICE_VERIFY_TTL_MS = 30 * 24 * 60 * 60_000;
+/** Renew once more than half of the credential's lifetime is spent. */
+export const DEVICE_VERIFY_RENEW_WINDOW_MS = DEVICE_VERIFY_TTL_MS / 2;
+
+/**
+ * Derived pseudonym handles (`word-nnnnnn`) are the account-less account:
+ * a public submitter name that doubles as the recovery handle.
+ * Curated so a word can never read as a slur, a real person, an agency, or a place.
+ */
+export const PSEUDONYM_HANDLE_WORDS = [
+  'bayani',
+  'kalsada',
+  'tulay',
+  'ilaw',
+  'bantay',
+  'gabay',
+  'liwanag',
+  'sirena',
+  'tawid',
+  'aklat',
+  'hardin',
+  'ilog',
+  'kalasag',
+  'kandila',
+  'kubo',
+  'luntian',
+  'palay',
+  'sapa',
+  'sinag',
+  'ulap',
+  'watawat',
+  'dilaw',
+  'asul',
+  'berde',
+  'puti',
+  'bakal',
+  'kahoy',
+  'bato',
+  'damo',
+  'dahon',
+  'parola',
+  'kalapati',
+  'agila',
+  'kulisap',
+  'langgam',
+  'bubuyog',
+  'paruparo',
+  'alon',
+  'agos',
+  'batis',
+  'bukal',
+  'lawa',
+  'dagat',
+  'langit',
+  'tala',
+  'buwan',
+  'umaga',
+  'tanawin',
+  'baybay',
+  'buhangin',
+  'daungan',
+  'kalye',
+  'eskinita',
+  'plaza',
+  'palengke',
+  'sakayan',
+  'tren',
+  'dyip',
+  'gulong',
+  'kaibigan',
+  'tugtog',
+  'sayaw',
+  'tawa',
+  'bituin',
+] as const;
+
+/** `word-nnnnnn` → the numeric block is a fixed 6-digit, zero-padded group. */
+export const PSEUDONYM_HANDLE_NUMBER_MODULO = 1_000_000;
+/** Deterministic carry probes (never random) before a handle claim is retried later. */
+export const PSEUDONYM_HANDLE_MAX_PROBES = 24;
+/** Caps for the carried-over session snapshot (`handle_states`). */
+export const HANDLE_STATE_MAX_PRESETS = 50;
+export const HANDLE_STATE_MAX_ID_SET = 500;
+
 export const TERMINAL_BLOCK_FALLBACK_MESSAGE =
   'This submission cannot be accepted due to safety policy restrictions.';
 export const AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE =
