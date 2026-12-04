@@ -32,14 +32,20 @@ export const IMAGE_UPLOAD_QUALITY_LADDER = [0.55, 0.45] as const;
 export const MAX_PRESIGN_IMAGE_BYTES = 200 * 1024; // Hard upload cap per image
 
 // Bounded vision-analysis frame (sent to /api/gemini/analyze-photo and reused
-// as the moderation frame at submit). Far smaller than the uploaded photo.
-export const IMAGE_ANALYSIS_MAX_PX = 448;
+// as the moderation frame at submit). Analysis input only: the uploaded photo
+// keeps its own IMAGE_UPLOAD_* budget and is the only thing R2 stores or the UI
+// displays.
+//
+// 384 px is deliberate. Gemini bills 258 tokens when BOTH dimensions are <= 384
+// pixels and tiles anything larger (258 tokens per ~768 px tile, roughly 4x the
+// cost at 448 px), so this keeps every photo check in the flat 258-token band.
+export const IMAGE_ANALYSIS_MAX_PX = 384;
 export const IMAGE_ANALYSIS_TARGET_BYTES = 40 * 1024;
 export const IMAGE_ANALYSIS_HARD_MAX_BYTES = 46 * 1024;
 // Hard cap on the serialized data URL: keeps the analyze-photo request body
 // well under API_BODY_LIMITS.ANALYZE_PHOTO_BYTES.
 export const IMAGE_ANALYSIS_MAX_DATA_URL_CHARS = 64 * 1024;
-export const IMAGE_ANALYSIS_SCALE_LADDER = [448, 384, 320, 256] as const;
+export const IMAGE_ANALYSIS_SCALE_LADDER = [384, 320, 256] as const;
 export const IMAGE_ANALYSIS_QUALITY_LADDER = [0.6, 0.45] as const;
 
 // HEIC/HEIF pixel decoding (client-only, lazy). EXIF is read without decoding, so this
@@ -209,6 +215,15 @@ export const GEMINI_VISION_MODEL =
 // model is slower and more likely to 503 than the model it is supposed to rescue.
 export const GEMINI_VISION_FALLBACK_MODEL =
   (process.env.GEMINI_VISION_FALLBACK_MODEL || '').trim() || GEMINI_VISION_MODEL;
+
+// Optional token cap for the input image (Gemini 4/3 per-content-item `media_resolution`).
+// Blank keeps the model default (1120 tokens per image on Gemini 4/3); "medium" caps it at
+// 560 and "low" at 280. Opt-in on purpose: a model that rejects the field would turn every
+// photo check into a fail-open skip. The 384 px analysis frame already bounds the content.
+// Read as a raw string here so this module stays free of the server-only Gemini SDK.
+export const GEMINI_VISION_MEDIA_RESOLUTION = (process.env.GEMINI_VISION_MEDIA_RESOLUTION || '')
+  .trim()
+  .toLowerCase();
 
 // One wall-clock budget for the whole vision ladder (server side). Every attempt is
 // aborted when its slice expires, so the Worker never keeps paying for a hung request.

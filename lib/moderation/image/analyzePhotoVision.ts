@@ -11,7 +11,7 @@
  *
  * Select it with `IMAGE_VISION_PROVIDER="gemini"` (the default).
  */
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, PartMediaResolutionLevel, ThinkingLevel, Type } from '@google/genai';
 import {
   AnalyzePhotoSafetySpamStatuses,
   AnalyzePhotoVisualEnvironments,
@@ -19,6 +19,7 @@ import {
 import { ISSUE_CATEGORIES, type IssueCategory, type VisualRoadEnvironment } from '@/lib/types';
 import {
   GEMINI_VISION_FALLBACK_MODEL,
+  GEMINI_VISION_MEDIA_RESOLUTION,
   GEMINI_VISION_MODEL,
   VISION_ATTEMPT_BACKOFF_MS,
   VISION_HTTP_BACKSTOP_EXTRA_MS,
@@ -104,6 +105,25 @@ function visionHttpOptions(timeoutMs: number) {
   };
 }
 
+/**
+ * Optional token cap for the input image, read from `GEMINI_VISION_MEDIA_RESOLUTION`.
+ * Unset is the default so a model that rejects the field can never turn every photo check
+ * into a fail-open skip; `medium` (560 tokens) and `low` (280) are the budget presets.
+ * Sent per content item, so the text prompt is unaffected.
+ */
+function visionMediaResolution(): { level: PartMediaResolutionLevel } | undefined {
+  switch (GEMINI_VISION_MEDIA_RESOLUTION) {
+    case 'low':
+      return { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_LOW };
+    case 'medium':
+      return { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_MEDIUM };
+    case 'high':
+      return { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH };
+    default:
+      return undefined;
+  }
+}
+
 export async function runSingleCallVisionAnalysis(params: {
   mimeType: string;
   base64: string;
@@ -116,6 +136,9 @@ export async function runSingleCallVisionAnalysis(params: {
   try {
     const ai = new GoogleGenAI({ apiKey });
     const systemInstruction = buildVisionSystemInstruction();
+    // Optional token cap for the image part (see `visionMediaResolution`). Unset keeps the
+    // model default; the 384 px analysis frame already bounds the image content.
+    const mediaResolution = visionMediaResolution();
 
     let raw: VisionRawResponse;
     try {
@@ -124,7 +147,11 @@ export async function runSingleCallVisionAnalysis(params: {
           model: step.model,
           contents: {
             parts: [
-              { inlineData: { mimeType: params.mimeType, data: params.base64 } },
+              {
+                inlineData: { mimeType: params.mimeType, data: params.base64 },
+                // Same image token budget as the frame the client already bounded.
+                ...(mediaResolution ? { mediaResolution } : {}),
+              },
               { text: VISION_USER_PROMPT },
             ],
           },

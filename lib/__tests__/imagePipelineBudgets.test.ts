@@ -3,6 +3,8 @@ import {
   API_BODY_LIMITS,
   IMAGE_ANALYSIS_HARD_MAX_BYTES,
   IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
+  IMAGE_ANALYSIS_MAX_PX,
+  IMAGE_ANALYSIS_SCALE_LADDER,
   IMAGE_ANALYSIS_TARGET_BYTES,
   IMAGE_UPLOAD_HARD_MAX_BYTES,
   IMAGE_UPLOAD_TARGET_BYTES,
@@ -81,5 +83,23 @@ describe('image budget invariants (413 regression guards)', () => {
     // Each field must also pass the per-image data URL validator individually.
     expect(primaryDataUrlChars).toBeLessThan(MAX_IMAGE_DATA_URL_LENGTH);
     expect(IMAGE_ANALYSIS_MAX_DATA_URL_CHARS).toBeLessThan(MAX_IMAGE_DATA_URL_LENGTH);
+  });
+
+  it('keeps the analysis frame inside the Gemini flat-token band', () => {
+    // Gemini bills 258 tokens when BOTH dimensions are <= 384 px and tiles anything larger
+    // (258 tokens per tile, roughly 4x the cost at 448 px). The frame must stay under the
+    // cliff, and no ladder step may exceed it.
+    expect(IMAGE_ANALYSIS_MAX_PX).toBeLessThanOrEqual(384);
+    expect(Math.max(...IMAGE_ANALYSIS_SCALE_LADDER)).toBeLessThanOrEqual(IMAGE_ANALYSIS_MAX_PX);
+  });
+
+  it('keeps the AI frame far smaller than the photo R2 stores and the app displays', () => {
+    // The frame is analysis input only. The stored/displayed artifact keeps its own
+    // IMAGE_UPLOAD_* budget, so the frame must stay materially smaller in bytes and in
+    // serialized chars — a downscaled frame must never become the stored image.
+    expect(IMAGE_ANALYSIS_HARD_MAX_BYTES * 3).toBeLessThanOrEqual(IMAGE_UPLOAD_HARD_MAX_BYTES);
+    const frameChars = Math.ceil((IMAGE_ANALYSIS_HARD_MAX_BYTES * 4) / 3) + 32;
+    const storedChars = Math.ceil((IMAGE_UPLOAD_HARD_MAX_BYTES * 4) / 3);
+    expect(frameChars * 3).toBeLessThanOrEqual(storedChars);
   });
 });
