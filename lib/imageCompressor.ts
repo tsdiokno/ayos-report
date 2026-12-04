@@ -1,5 +1,7 @@
 import {
+  IMAGE_ANALYSIS_CROP_ABOVE_ASPECT,
   IMAGE_ANALYSIS_HARD_MAX_BYTES,
+  IMAGE_ANALYSIS_MAX_ASPECT_RATIO,
   IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
   IMAGE_ANALYSIS_MAX_PX,
   IMAGE_ANALYSIS_QUALITY_LADDER,
@@ -12,7 +14,14 @@ import {
   IMAGE_UPLOAD_SCALE_LADDER,
   IMAGE_UPLOAD_TARGET_BYTES,
 } from './constants';
-import { buildEncodePlan, fitsBudget, type ImageEncodeFormat } from './imageBudget';
+import {
+  assertArtifactWithinBudget,
+  buildEncodePlan,
+  computeAnalysisFrame,
+  fitsBudget,
+  type AnalysisFrameOptions,
+  type ImageEncodeFormat,
+} from './imageBudget';
 
 /**
  * In-browser WebP image compressor optimized for low-data Philippine mobile networks
@@ -35,38 +44,50 @@ export interface CompressionResult {
   savedPercent: number;
   width: number;
   height: number;
+  /**
+   * Geometry of the bounded analysis frame. `cropped` records that the long axis was
+   * trimmed to the aspect clamp (extreme panoramas only); nothing gates on it.
+   */
+  analysisFrame: { cropped: boolean };
 }
 
+/**
+ * Draws one encode step. Geometry comes from `computeAnalysisFrame`, so a step can crop a
+ * pathological panorama symmetrically before resizing: the crop window is expressed in
+ * source pixels, which keeps the discarded pixels out of the resample.
+ */
 function drawResizedCanvas(
   img: HTMLImageElement,
-  maxDimension: number
-): HTMLCanvasElement {
-  let width = img.width;
-  let height = img.height;
-
-  if (width > height) {
-    if (width > maxDimension) {
-      height = Math.round((height * maxDimension) / width);
-      width = maxDimension;
-    }
-  } else {
-    if (height > maxDimension) {
-      width = Math.round((width * maxDimension) / height);
-      height = maxDimension;
-    }
-  }
+  maxDimension: number,
+  frame?: AnalysisFrameOptions
+): { canvas: HTMLCanvasElement; cropped: boolean } {
+  const plan = computeAnalysisFrame(
+    { width: img.width, height: img.height },
+    maxDimension,
+    frame
+  );
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, width);
-  canvas.height = Math.max(1, height);
+  canvas.width = plan.width;
+  canvas.height = plan.height;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas context not available');
   }
 
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas;
+  ctx.drawImage(
+    img,
+    plan.sourceX,
+    plan.sourceY,
+    plan.sourceWidth,
+    plan.sourceHeight,
+    0,
+    0,
+    plan.width,
+    plan.height
+  );
+  return { canvas, cropped: plan.cropped };
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -104,6 +125,8 @@ interface BudgetedEncodeOptions {
   hardMaxBytes: number;
   /** Optional cap on the serialized data URL length. */
   maxChars?: number;
+  /** Optional geometry clamp (analysis frames only; the stored photo keeps its full frame). */
+  frame?: AnalysisFrameOptions;
 }
 
 interface BudgetedEncodeResult {
@@ -113,6 +136,7 @@ interface BudgetedEncodeResult {
   width: number;
   height: number;
   withinTarget: boolean;
+  cropped: boolean;
 }
 
 /**
@@ -129,7 +153,7 @@ async function encodeWithinBudget(
   let webpSupported = true;
 
   for (const step of plan) {
-    const canvas = drawResizedCanvas(img, step.scale);
+    const { canvas, cropped } = drawResizedCanvas(img, step.scale, options.frame);
     const formats: ImageEncodeFormat[] = webpSupported
       ? ['image/webp', 'image/jpeg']
       : ['image/jpeg'];
@@ -150,6 +174,7 @@ async function encodeWithinBudget(
         width: canvas.width,
         height: canvas.height,
         withinTarget: attempt.blob.size <= options.targetBytes,
+        cropped,
       };
 
       const fitsHard = fitsBudget(
@@ -215,6 +240,7 @@ export async function compressImage(
 
   // Bounded analysis/moderation frame. Always non-empty: the upload pipeline and the
   // analyze-photo route rely on it instead of ever shipping the full-size photo.
+  // The aspect clamp applies here only: the stored/displayed photo keeps its full frame.
   const analysisScales = IMAGE_ANALYSIS_SCALE_LADDER.filter(
     (scale) => scale <= IMAGE_ANALYSIS_MAX_PX
   );
@@ -224,7 +250,21 @@ export async function compressImage(
     targetBytes: IMAGE_ANALYSIS_TARGET_BYTES,
     hardMaxBytes: IMAGE_ANALYSIS_HARD_MAX_BYTES,
     maxChars: IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
+    frame: {
+      maxAspectRatio: IMAGE_ANALYSIS_MAX_ASPECT_RATIO,
+      cropAboveAspectRatio: IMAGE_ANALYSIS_CROP_ABOVE_ASPECT,
+    },
   });
+
+  // Enforcement point for the flat-token invariant the geometry relies on: Gemini tiles
+  // anything above 384 px on either axis (258 tokens per tile), so an over-cap frame is
+  // billed 4-40x. The compressor bounds it by construction; this turns a future resize
+  // regression into a loud, testable failure instead of a silent token bill.
+  assertArtifactWithinBudget(
+    'analysis frame',
+    { width: moderation.width, height: moderation.height },
+    { maxDimension: IMAGE_ANALYSIS_MAX_PX }
+  );
 
   const compressedSizeBytes = primary.blob.size;
   const originalSizeBytes = options.originalSizeBytes ?? file.size;
@@ -246,6 +286,7 @@ export async function compressImage(
     savedPercent,
     width: primary.width,
     height: primary.height,
+    analysisFrame: { cropped: moderation.cropped },
   };
 }
 

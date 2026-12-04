@@ -63,11 +63,18 @@ async function resolveImagePartsFromParams(params: {
 }): Promise<{
   targetDataUrl: string | null;
   parsedParts: { mimeType: string; base64: string; bytes: Buffer } | null;
+  /**
+   * Bounded analysis frame only. The relevance/category/description call must never see the
+   * display image (up to 1200 px): Gemini tiles anything above 384 px on either axis, which
+   * bills 4-40x per photo. Absent means "skip the vision call", never "use the big image".
+   */
+  visionParts: { mimeType: string; base64: string; bytes: Buffer } | null;
   candidateBuffers: Array<{ bytes: Buffer; mimeType: string }>;
 }> {
   const safeDisplay = validateSafeUploadedImage(params.imageDataUrl);
   const safeMod = validateSafeUploadedImage(params.moderationImageDataUrl);
   const dataUrls = [safeMod, safeDisplay].filter((u): u is string => Boolean(u && u.startsWith('data:image/')));
+  const visionParts = safeMod?.startsWith('data:image/') ? parseDataUrlParts(safeMod) : null;
 
   const candidateBuffers: Array<{ bytes: Buffer; mimeType: string }> = [];
   let parsedParts: { mimeType: string; base64: string; bytes: Buffer } | null = null;
@@ -94,7 +101,7 @@ async function resolveImagePartsFromParams(params: {
     }
   }
 
-  return { targetDataUrl, parsedParts, candidateBuffers };
+  return { targetDataUrl, parsedParts, visionParts, candidateBuffers };
 }
 
 export async function moderateServerImage(params: {
@@ -108,7 +115,8 @@ export async function moderateServerImage(params: {
   uploaderDeviceId?: string | null;
   uploaderAlias?: string | null;
 }): Promise<GatekeeperResult> {
-  const { targetDataUrl, parsedParts, candidateBuffers } = await resolveImagePartsFromParams(params);
+  const { targetDataUrl, parsedParts, visionParts, candidateBuffers } =
+    await resolveImagePartsFromParams(params);
   if (!parsedParts && candidateBuffers.length === 0) {
     return { ok: true };
   }
@@ -207,10 +215,12 @@ export async function moderateServerImage(params: {
     }
   }
 
-  // Relevance/category/description: delegated to the manually selected provider.
+  // Relevance/category/description: delegated to the manually selected provider, on the
+  // bounded analysis frame only. A missing frame skips the call (fail-open) instead of
+  // silently analysing the full-size display photo.
   // Any non-rejection outcome (including `skipped`) fails open.
-  if ((!params.clientClipChecked || params.requireAiAntiSpam) && parsedParts) {
-    const outcome = await resolveVisionProvider().analyze(parsedParts);
+  if ((!params.clientClipChecked || params.requireAiAntiSpam) && visionParts) {
+    const outcome = await resolveVisionProvider().analyze(visionParts);
     if (outcome.status === 'rejected') return outcome.rejection;
   }
 

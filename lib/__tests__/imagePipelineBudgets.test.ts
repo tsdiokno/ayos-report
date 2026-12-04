@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   API_BODY_LIMITS,
+  IMAGE_ANALYSIS_CROP_ABOVE_ASPECT,
   IMAGE_ANALYSIS_HARD_MAX_BYTES,
+  IMAGE_ANALYSIS_MAX_ASPECT_RATIO,
   IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
   IMAGE_ANALYSIS_MAX_PX,
   IMAGE_ANALYSIS_SCALE_LADDER,
@@ -13,8 +15,10 @@ import {
 import {
   assertArtifactWithinBudget,
   buildEncodePlan,
+  computeAnalysisFrame,
   estimateDataUrlBytes,
   fitsBudget,
+  fitsMaxDimension,
   ImageBudgetError,
 } from '@/lib/imageBudget';
 import { MAX_IMAGE_DATA_URL_LENGTH } from '@/lib/security';
@@ -101,5 +105,113 @@ describe('image budget invariants (413 regression guards)', () => {
     const frameChars = Math.ceil((IMAGE_ANALYSIS_HARD_MAX_BYTES * 4) / 3) + 32;
     const storedChars = Math.ceil((IMAGE_UPLOAD_HARD_MAX_BYTES * 4) / 3);
     expect(frameChars * 3).toBeLessThanOrEqual(storedChars);
+  });
+});
+
+describe('analysis frame geometry', () => {
+  const frame = (width: number, height: number) =>
+    computeAnalysisFrame(
+      { width, height },
+      IMAGE_ANALYSIS_MAX_PX,
+      {
+        maxAspectRatio: IMAGE_ANALYSIS_MAX_ASPECT_RATIO,
+        cropAboveAspectRatio: IMAGE_ANALYSIS_CROP_ABOVE_ASPECT,
+      }
+    );
+
+  it('scales the longest side and never upscales', () => {
+    expect(frame(4032, 3024)).toMatchObject({ width: 384, height: 288, cropped: false });
+    expect(frame(3024, 4032)).toMatchObject({ width: 288, height: 384, cropped: false });
+    expect(frame(1920, 1080)).toMatchObject({ width: 384, height: 216, cropped: false });
+    expect(frame(1200, 1200)).toMatchObject({ width: 384, height: 384, cropped: false });
+    // Smaller than the cap: keep the original pixels.
+    expect(frame(100, 50)).toMatchObject({ width: 100, height: 50, cropped: false });
+  });
+
+  it('never produces a frame above the flat-token cap on either axis', () => {
+    // Anything above 384 px on one axis makes Gemini tile the image (258 tokens per tile)
+    // instead of billing the flat 258, so a 384x5000-style frame must be impossible.
+    const shapes: Array<[number, number]> = [
+      [4032, 3024],
+      [1920, 1080],
+      [3000, 3000],
+      [385, 384],
+      [4000, 1000],
+      [12000, 1000],
+      [1000, 12000],
+      [384, 5000],
+      [5000, 384],
+      [12000, 2],
+      [1170, 20000],
+    ];
+    for (const [width, height] of shapes) {
+      const out = frame(width, height);
+      expect(out.width).toBeLessThanOrEqual(IMAGE_ANALYSIS_MAX_PX);
+      expect(out.height).toBeLessThanOrEqual(IMAGE_ANALYSIS_MAX_PX);
+      expect(out.width).toBeGreaterThan(0);
+      expect(out.height).toBeGreaterThan(0);
+    }
+  });
+
+  it('leaves shapes at or below the crop trigger untouched', () => {
+    // A tightly cropped desktop photo of a long kerb or gutter is a legitimate report.
+    expect(frame(4000, 1000)).toMatchObject({ width: 384, height: 96, cropped: false });
+    expect(frame(3840, 1000)).toMatchObject({ width: 384, height: 100, cropped: false });
+    expect(frame(1200, 400)).toMatchObject({ width: 384, height: 128, cropped: false });
+  });
+
+  it('center-crops only above the trigger so a panorama keeps a legible short side', () => {
+    const pano = frame(12000, 1000); // 12:1 => 3:1, 32 px tall becomes 128 px tall
+    expect(pano).toMatchObject({ width: 384, height: 128, cropped: true });
+    expect(pano.sourceWidth).toBe(3000);
+    expect(pano.sourceHeight).toBe(1000);
+    expect(pano.sourceX).toBe(4500);
+    expect(pano.sourceY).toBe(0);
+
+    const tall = frame(1000, 12000);
+    expect(tall).toMatchObject({ width: 128, height: 384, cropped: true });
+    expect(tall.sourceHeight).toBe(3000);
+    expect(tall.sourceY).toBe(4500);
+
+    // The clamp itself: no output ratio ever exceeds the configured maximum.
+    const extreme = frame(12000, 500);
+    expect(Math.max(extreme.width, extreme.height) / Math.min(extreme.width, extreme.height)).toBe(
+      IMAGE_ANALYSIS_MAX_ASPECT_RATIO
+    );
+  });
+
+  it('never crops a frame it is not downscaling', () => {
+    const tinyPano = frame(320, 40);
+    expect(tinyPano).toMatchObject({ width: 320, height: 40, cropped: false });
+    expect(tinyPano.sourceWidth).toBe(320);
+  });
+});
+
+describe('analysis frame pixel ceiling', () => {
+  it('treats unmeasured dimensions as fitting', () => {
+    expect(fitsMaxDimension({}, IMAGE_ANALYSIS_MAX_PX)).toBe(true);
+    expect(fitsMaxDimension({ width: 384 }, IMAGE_ANALYSIS_MAX_PX)).toBe(true);
+    expect(fitsMaxDimension({ width: 385 }, IMAGE_ANALYSIS_MAX_PX)).toBe(false);
+  });
+
+  it('throws when a measured frame exceeds the cap', () => {
+    expect(() =>
+      assertArtifactWithinBudget(
+        'analysis frame',
+        { width: 384, height: 384 },
+        { maxDimension: IMAGE_ANALYSIS_MAX_PX }
+      )
+    ).not.toThrow();
+    expect(() =>
+      assertArtifactWithinBudget(
+        'analysis frame',
+        { width: 384, height: 5000 },
+        { maxDimension: IMAGE_ANALYSIS_MAX_PX }
+      )
+    ).toThrow(ImageBudgetError);
+    // No pixel ceiling in the budget: dimensions are never checked.
+    expect(() =>
+      assertArtifactWithinBudget('analysis frame', { width: 5000 }, { maxChars: 10 })
+    ).not.toThrow();
   });
 });

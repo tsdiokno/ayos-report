@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { enforceVerifySession } from '@/lib/api/verifySessionGate';
-import { TERMINAL_BLOCK_FALLBACK_MESSAGE, API_BODY_LIMITS } from '@/lib/constants';
+import {
+  TERMINAL_BLOCK_FALLBACK_MESSAGE,
+  API_BODY_LIMITS,
+  IMAGE_ANALYSIS_MAX_PX,
+} from '@/lib/constants';
 import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
 import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
 import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
@@ -20,6 +24,7 @@ import {
   hasLocalCsamHashBlocklist,
   isLocalCsamHashMatch,
 } from '@/lib/moderation/image/serverImageModeration';
+import { frameExceedsPixelCap } from '@/lib/moderation/image/frameDimensions';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
 import { buildModeration422Response } from '@/lib/moderation/serverResponse';
 import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
@@ -146,28 +151,30 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let parsedImage = imageDataUrl ? parseDataUrlParts(imageDataUrl) : null;
-    // The bounded analysis frame is what Gemini sees, but the local CSAM blocklist
-    // must be checked against the actual stored artifact (the R2 object) when present:
-    // a downscaled re-encode can never match a known-image hash.
+    const parsedImage = imageDataUrl ? parseDataUrlParts(imageDataUrl) : null;
+    // The vision call only ever sees the bounded analysis frame. The stored R2 artifact is
+    // fetched solely for the local CSAM hash check (a downscaled re-encode can never match a
+    // known-image hash) and is never promoted to the analysis image: the stored photo is up
+    // to 1200 px, which leaves the 384 px flat-token band and bills 4-40x per photo.
     let artifactBytes: Buffer | null = null;
-    // Only spend a subrequest on the stored artifact when it is actually needed: as a
-    // fallback image source, or when a local hash blocklist is configured to check.
-    if (r2Key && (!imageDataUrl || hasLocalCsamHashBlocklist())) {
+    if (r2Key && hasLocalCsamHashBlocklist()) {
       const r2Res = await getR2Object(r2Key).catch(() => null);
       if (r2Res && r2Res.ok) {
         const bytes = Buffer.from(await r2Res.arrayBuffer());
-        if (bytes.byteLength > 0) {
-          artifactBytes = bytes;
-          if (!parsedImage) {
-            parsedImage = {
-              mimeType: r2Res.headers.get('content-type') || 'image/webp',
-              base64: bytes.toString('base64'),
-              bytes,
-            };
-          }
-        }
+        if (bytes.byteLength > 0) artifactBytes = bytes;
       }
+    }
+
+    if (!imageDataUrl) {
+      // No bounded frame: fail open and retryable so the photo, its preview, and the R2 draft
+      // survive for "Check photo again" instead of paying for a full-size analysis.
+      return NextResponse.json({
+        ok: false,
+        skipped: true,
+        retryable: true,
+        retryReason: 'upstream',
+        diagnostic: 'analyze-photo skipped: no bounded analysis frame supplied',
+      });
     }
 
     if (!parsedImage) {
@@ -197,6 +204,22 @@ export async function POST(req: NextRequest) {
           terminal: true,
         },
         { status: 451, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
+    }
+
+    // Boundary-level enforcement of the 384 px cap the compressor guarantees on the client.
+    // Kept after the local CSAM hash check so blocklist matching always runs first.
+    // Header-only read: no decode, no subrequest, and an unreadable header fails open.
+    if (frameExceedsPixelCap(parsedImage.bytes, parsedImage.mimeType, IMAGE_ANALYSIS_MAX_PX)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          skipped: true,
+          retryable: false,
+          error: 'The photo analysis frame is larger than the allowed size.',
+          diagnostic: `analyze-photo HTTP 400 (frame exceeds ${IMAGE_ANALYSIS_MAX_PX} px)`,
+        },
+        { status: 400 }
       );
     }
 

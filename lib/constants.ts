@@ -47,6 +47,15 @@ export const IMAGE_ANALYSIS_HARD_MAX_BYTES = 46 * 1024;
 export const IMAGE_ANALYSIS_MAX_DATA_URL_CHARS = 64 * 1024;
 export const IMAGE_ANALYSIS_SCALE_LADDER = [384, 320, 256] as const;
 export const IMAGE_ANALYSIS_QUALITY_LADDER = [0.6, 0.45] as const;
+// Analysis-frame aspect clamp. Longest-side scaling alone turns a 12:1 panorama into a
+// sliver (384x32), which the model can no longer read, so above the trigger the long axis
+// is trimmed symmetrically until the frame is 3:1 (12:1 => 384x128). Both axes stay under
+// 384 px, so the frame never leaves the flat 258-token band: the same photo costs the same
+// tokens with or without the trim, and only the analysis frame is cropped (never the stored
+// or displayed photo). Nothing at or below the trigger is touched — a tightly cropped
+// desktop photo of a long kerb, gutter, or wall is a legitimate report.
+export const IMAGE_ANALYSIS_CROP_ABOVE_ASPECT = 4;
+export const IMAGE_ANALYSIS_MAX_ASPECT_RATIO = 3;
 
 // HEIC/HEIF pixel decoding (client-only, lazy). EXIF is read without decoding, so this
 // only exists so the citizen never converts the file by hand: Safari decodes HEIC

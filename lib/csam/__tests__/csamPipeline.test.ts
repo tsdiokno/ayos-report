@@ -362,10 +362,14 @@ describe('Cloudflare CSAM 451 scan, anti-spam waterfall, takedown & PH legal art
 
     const csamProbeToken = createCsamProbeClearanceToken({ key: r2Key });
     const draftDeleteToken = createDraftDeleteToken({ key: r2Key });
+    // The route only ever analyses the bounded frame, so the spam verdict is reached from the
+    // frame the client compresses (never from the stored photo).
+    const frameBytes = Buffer.from('bounded-analysis-frame');
     const analyzeRes = await analyzePhotoPost(
       makeJsonPostRequest(
         'http://localhost:3000/api/gemini/analyze-photo',
         {
+          imageDataUrl: `data:image/webp;base64,${frameBytes.toString('base64')}`,
           r2Key,
           csamProbeToken,
           draftDeleteToken,
@@ -389,6 +393,21 @@ describe('Cloudflare CSAM 451 scan, anti-spam waterfall, takedown & PH legal art
     );
     const listJson = await listRes.json();
     expect(listJson.incidents).toHaveLength(0);
+
+    // The stored artifact is never promoted to the analysis image: a request that carries
+    // only the R2 key fails open (retryable skip) instead of paying for a 1200 px analysis.
+    const r2OnlyRes = await analyzePhotoPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/gemini/analyze-photo',
+        { r2Key, csamProbeToken, draftDeleteToken },
+        { 'x-forwarded-for': '127.0.20.6' }
+      )
+    );
+    expect(r2OnlyRes.status).toBe(200);
+    const r2OnlyJson = await r2OnlyRes.json();
+    expect(r2OnlyJson.ok).toBe(false);
+    expect(r2OnlyJson.skipped).toBe(true);
+    expect(r2OnlyJson.retryable).toBe(true);
   });
 
   it('blocks /cdn/quarantine/* with 403 and triggers 451 takedown if R2 upstream returns 451', async () => {
