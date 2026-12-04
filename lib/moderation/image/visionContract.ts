@@ -95,9 +95,17 @@ export function visionConfigError(
   };
 }
 
-/** Uniform wording for an empty completion across providers. */
-export function visionEmptyResponse(providerLabel: string): VisionAnalysisOutcome {
-  return { status: 'skipped', diagnostic: `${providerLabel} returned an empty response` };
+/**
+ * Uniform wording for an empty completion across providers. `detail` carries a short
+ * provider-supplied hint (result keys, finish reason, token count) so a repeat failure is
+ * diagnosable from the banner and the bug report without forking the diagnostic grammar.
+ */
+export function visionEmptyResponse(
+  providerLabel: string,
+  detail?: string
+): VisionAnalysisOutcome {
+  const suffix = detail ? ` (${detail})` : '';
+  return { status: 'skipped', diagnostic: `${providerLabel} returned an empty response${suffix}` };
 }
 
 const SAFETY_SPAM_STATUS_GUIDE = `- "valid_civic_issue": real outdoor street, road, utility pole, drainage, sidewalk, garbage pile, transit facility, bridge, pollution, or public infrastructure hazard/fix scene (allow vehicles or bystanders in background).
@@ -147,19 +155,30 @@ function buildVisionJsonContract(): string {
 - visualContextEvidence: string (3-8 words or empty)`;
 }
 
+/**
+ * The full prompt (system instruction + JSON contract) as one string. Prompt-only
+ * transports use this instead of a message list: Workers AI carries the image in a
+ * top-level `image` field, so its user turn stays plain text.
+ */
+export function buildVisionPromptText(): string {
+  return `${buildVisionSystemInstruction()}\n\n${buildVisionJsonContract()}`;
+}
+
 function toVisionDataUrl(input: { mimeType: string; base64: string }): string {
   return `data:${input.mimeType};base64,${input.base64}`;
 }
 
 /**
- * Chat-style message payload shared by the prompt-only providers (OpenRouter,
- * Workers AI). Gemini uses the native SDK parts instead of this shape.
+ * Chat-style message payload for OpenRouter, which takes the image as an `image_url`
+ * content part. Workers AI does NOT use this shape: its models publish `prompt` + a
+ * top-level `image` field and drop `image_url` parts, which reads as an empty completion.
+ * Gemini uses the native SDK parts instead of either shape.
  */
 export function buildVisionMessages(input: { mimeType: string; base64: string }) {
   return [
     {
       role: 'system' as const,
-      content: `${buildVisionSystemInstruction()}\n\n${buildVisionJsonContract()}`,
+      content: buildVisionPromptText(),
     },
     {
       role: 'user' as const,

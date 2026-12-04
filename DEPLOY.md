@@ -170,6 +170,8 @@ WORKERS_AI_VISION_MODEL=""
    Blank `WORKERS_AI_VISION_MODEL` uses `@cf/meta/llama-3.2-11b-vision-instruct`.
 3. **Capacity:** 10,000 Neurons/day on Workers Free ≈ **700–800 photo scans/day**, comfortably above `MAX_DAILY_REPORTS=250`. The model page states **Zero data retention**. It has no JSON mode, so replies are parsed tolerantly and fail open.
 4. `pnpm dev` needs `wrangler login` for Workers AI (inference is remote even locally). Without it, analysis reports `skipped` and fails open.
+5. The request sends the image in the **top-level `image` field** (data URL) with plain-string message content. Workers AI vision models publish `prompt` + `image`, not OpenAI-style `image_url` content parts — a parts-only body renders an empty user turn and returns `Workers AI returned an empty response`.
+6. Troubleshooting `Workers AI returned an empty response`: re-run step 1 for the same account (`5016` = licence not accepted), then confirm `WORKERS_AI_VISION_MODEL` names a chat vision model. Every empty completion logs its result keys, finish reason, and token count (`pnpm exec wrangler tail`). `3036` (daily neuron allocation), `5035` (Paid-plan-only model), and `5007` (unknown model id) are reported as non-retryable, so the client stops re-checking until you fix the configuration or the daily quota resets.
 
 ### Option 4 — OpenAI (moderation axis, always on)
 

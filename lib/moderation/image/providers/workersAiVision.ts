@@ -7,16 +7,26 @@
  * the Workers runtime (and `next dev` via the OpenNext dev proxy), so any other
  * context reports a non-retryable configuration error and the caller fails open.
  *
+ * The image travels in the TOP-LEVEL `image` field as a data URL, with plain-string
+ * message content. Workers AI vision models publish `prompt` + `image` in their input
+ * schema, not OpenAI-style `image_url` content parts: a parts-only body renders an
+ * empty user turn and the model answers with `{ response: "" }`. Do not "modernize"
+ * this back into `image_url` parts without re-testing the configured model.
+ *
  * Failures are normalized into `UpstreamApiError` so diagnostics match the Gemini
  * provider. Workers AI exposes no content-filter flag: a policy refusal comes back
  * as an empty or unusable completion and is reported as `skipped` (fail-open).
+ * Account-level conditions (licence not accepted, Paid-plan-only model, daily neuron
+ * allocation used up, unknown model id) are reported as non-retryable so the client
+ * does not burn its automatic re-check on something that cannot clear.
  */
 import { WORKERS_AI_VISION_MODEL_DEFAULT } from '@/lib/constants';
 import { UpstreamApiError } from '@/lib/upstreamRetry';
 import {
-  buildVisionMessages,
+  buildVisionPromptText,
   parseVisionResponse,
   skipFromError,
+  VISION_USER_PROMPT,
   visionConfigError,
   visionEmptyResponse,
   type VisionAnalysisOutcome,
@@ -24,6 +34,7 @@ import {
 } from '../visionContract';
 
 const WORKERS_AI_TIMEOUT_MS = 10_000;
+const MAX_EMPTY_DETAIL_LENGTH = 120;
 
 /** Read at call time so a variable change applies without a rebuild. */
 function getModel(): string {
@@ -49,16 +60,128 @@ async function getWorkersAiBinding(): Promise<WorkersAiBinding | null> {
   }
 }
 
-/** Workers AI text generation returns `{ response }`; chat-shaped replies use `choices`. */
-function extractResponseText(result: unknown): string {
+/**
+ * Request body for a Workers AI vision model. The image is a top-level data URL and the
+ * messages stay plain strings: that is what the published `prompt`/`image` schema accepts.
+ */
+export function buildWorkersAiPayload(input: { mimeType: string; base64: string }) {
+  return {
+    messages: [
+      { role: 'system' as const, content: buildVisionPromptText() },
+      { role: 'user' as const, content: VISION_USER_PROMPT },
+    ],
+    image: `data:${input.mimeType};base64,${input.base64}`,
+    temperature: 0.1,
+    max_tokens: 400,
+  };
+}
+
+/** Some chat models answer with an array of parts instead of a plain string. */
+function textFromContent(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => {
+      const text = (part as { text?: unknown } | null)?.text;
+      return typeof text === 'string' ? text : '';
+    })
+    .join('');
+}
+
+/**
+ * Workers AI text generation returns `{ response }`; chat-shaped replies use `choices`.
+ * An array-of-parts `content` and a nested `result`/`data` envelope are unwrapped too, so
+ * a transport change can never be mistaken for an empty completion.
+ */
+export function extractResponseText(result: unknown, depth = 0): string {
+  if (typeof result === 'string') return result;
   if (!result || typeof result !== 'object') return '';
   const shaped = result as {
     response?: unknown;
     choices?: Array<{ message?: { content?: unknown } }>;
+    result?: unknown;
+    data?: unknown;
   };
-  if (typeof shaped.response === 'string') return shaped.response;
-  const content = shaped.choices?.[0]?.message?.content;
-  return typeof content === 'string' ? content : '';
+
+  const direct = [shaped.response, textFromContent(shaped.choices?.[0]?.message?.content)];
+  for (const candidate of direct) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate;
+  }
+
+  if (depth < 2) {
+    for (const nested of [shaped.result, shaped.data]) {
+      if (!nested || nested === result) continue;
+      const text = extractResponseText(nested, depth + 1);
+      if (text.trim()) return text;
+    }
+  }
+  return '';
+}
+
+/**
+ * Bug-report hint for an empty completion: result keys and finish reason only. Never
+ * echoes the prompt, the image bytes, or any model text.
+ */
+export function describeEmptyResult(result: unknown): string {
+  if (!result || typeof result !== 'object') {
+    return `result ${result === null ? 'null' : typeof result}`;
+  }
+  const shaped = result as {
+    choices?: Array<{ finish_reason?: unknown }>;
+    usage?: Record<string, unknown>;
+  };
+
+  const parts: string[] = [];
+  const keys = Object.keys(shaped);
+  if (keys.length > 0) parts.push(`keys=${keys.join(',')}`);
+
+  const finish = shaped.choices?.[0]?.finish_reason;
+  if (typeof finish === 'string' && finish) parts.push(`finish=${finish}`);
+
+  const usage = shaped.usage;
+  if (usage && typeof usage === 'object') {
+    const out = usage.completion_tokens ?? usage.output_tokens;
+    if (typeof out === 'number') parts.push(`tokens_out=${out}`);
+  }
+
+  return parts.join('; ').slice(0, MAX_EMPTY_DETAIL_LENGTH) || 'no usable text';
+}
+
+/**
+ * Account-level failures that cannot clear on their own, mapped to non-retryable
+ * outcomes. Returns `null` for transient failures so the caller keeps the shared
+ * retryable `skipped` path. Codes come from the Workers AI error table.
+ */
+function classifyAccountError(err: unknown, model: string): VisionAnalysisOutcome | null {
+  const shaped = err as { code?: unknown; status?: unknown } | null;
+  const code =
+    typeof shaped?.code === 'number'
+      ? shaped.code
+      : typeof shaped?.status === 'number'
+        ? shaped.status
+        : undefined;
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const normalized = message.toLowerCase();
+
+  if (code === 5016 || normalized.includes('agreed to llama')) {
+    return visionConfigError(
+      'Workers AI',
+      'Meta license not accepted for this model; run the one-time "agree" request in DEPLOY.md Step 3.1'
+    );
+  }
+  if (code === 5035 || normalized.includes('workers paid plan')) {
+    return visionConfigError('Workers AI', `model "${model}" requires a Workers Paid plan`);
+  }
+  if (code === 3036 || normalized.includes('daily free allocation')) {
+    return visionConfigError(
+      'Workers AI',
+      'daily free neuron allocation exhausted; photo checks resume after the daily reset'
+    );
+  }
+  if (code === 5007 || normalized.includes('no such model')) {
+    return visionConfigError('Workers AI', `unknown model "${model}"; check WORKERS_AI_VISION_MODEL`);
+  }
+  return null;
 }
 
 /** Normalizes any thrown failure into the shared diagnostic grammar. */
@@ -86,6 +209,7 @@ export const workersAiVisionProvider: VisionProvider = {
   },
 
   async analyze(input): Promise<VisionAnalysisOutcome> {
+    const model = getModel();
     const binding = await getWorkersAiBinding();
     if (!binding) {
       return visionConfigError('Workers AI', 'binding "AI" is not available in this runtime');
@@ -99,11 +223,7 @@ export const workersAiVisionProvider: VisionProvider = {
       });
 
       const inferencePromise = binding
-        .run(getModel(), {
-          temperature: 0.1,
-          max_tokens: 300,
-          messages: buildVisionMessages(input),
-        })
+        .run(model, buildWorkersAiPayload(input))
         .catch((err: unknown) => {
           upstream.error = err;
           return null;
@@ -122,9 +242,18 @@ export const workersAiVisionProvider: VisionProvider = {
       }
 
       const text = extractResponseText(result);
-      if (!text.trim()) return visionEmptyResponse('Workers AI');
+      if (!text.trim()) {
+        // Keys and finish reason only: never the prompt, the image, or any model text.
+        const detail = describeEmptyResult(result);
+        console.warn('Workers AI returned an empty result (fail-open):', detail);
+        return visionEmptyResponse('Workers AI', detail);
+      }
       return parseVisionResponse(text);
     } catch (err) {
+      // Licence, plan, quota, and unknown-model failures cannot clear on their own:
+      // report them once instead of burning the client's automatic re-check.
+      const accountOutcome = classifyAccountError(err, model);
+      if (accountOutcome) return accountOutcome;
       const normalized = toUpstreamError(err);
       console.warn('Workers AI vision skipped (fail-open):', normalized.message);
       return skipFromError(normalized);
