@@ -24,6 +24,7 @@ import { moderateText } from './moderation/text';
 import type { ModerationField } from './moderation/types';
 import { describeUpstreamError } from './upstreamRetry';
 import { getVerifySessionHeaders } from './verifySession';
+import { getSignedDeviceHeaders } from './deviceAuth';
 import type { VisionProviderId } from './moderation/image/visionContract';
 
 export const NEUTRAL_INITIAL_META: PhotoLocationMetadata = {
@@ -476,9 +477,18 @@ export async function requestPhotoAnalysis(
   });
 
   try {
+    // The analyze route's verify gate resolves the device from the signed device-id
+    // header (`DEVICE_ID_HEADER`), so the credential alone is not enough. Without these
+    // headers every analysis is rejected and the pipeline silently degrades to
+    // "unavailable" instead of describing the photo.
+    const signedHeaders = await getSignedDeviceHeaders('POST', '/api/gemini/analyze-photo');
     const res = await fetch('/api/gemini/analyze-photo', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getVerifySessionHeaders() },
+      headers: {
+        'Content-Type': 'application/json',
+        ...signedHeaders,
+        ...getVerifySessionHeaders(),
+      },
       signal: controller.signal,
       body: JSON.stringify(payload),
     });

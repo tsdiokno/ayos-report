@@ -146,7 +146,12 @@ export async function readJsonBodyWithLimit<T = Record<string, unknown>>(
   }
 }
 
-const TURNSTILE_VERIFY_ENDPOINT = 'https://challenges.cloudflare.com/turnstile/siteverify';
+/**
+ * Cloudflare's server-side validation endpoint. The `/v0/` segment is mandatory: the
+ * path without it answers HTTP 404 for every request, which the caller below can only
+ * report as a generic verification outage. Never "simplify" this URL.
+ */
+const TURNSTILE_VERIFY_ENDPOINT = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_TIMEOUT_MS = 5000;
 
 /**
@@ -230,6 +235,13 @@ export async function verifyTurnstileToken(
     });
 
     if (!res.ok) {
+      // Keep the upstream reason in the server log. A mis-set secret answers HTTP 400
+      // `invalid-input-secret`, which is otherwise indistinguishable from an outage once
+      // the citizen only sees the generic 503 message.
+      const detail = await res.text().catch(() => '');
+      console.warn(
+        `Turnstile siteverify HTTP ${res.status}: ${detail.slice(0, 200) || 'empty body'}`
+      );
       return {
         ok: false,
         status: 503,
