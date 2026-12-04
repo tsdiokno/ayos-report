@@ -7,22 +7,37 @@
  * `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. A missing credential is a
  * non-retryable configuration error; transport and provider failures are
  * normalized into `UpstreamApiError` so diagnostics match the Gemini provider.
+ *
+ * This file is ONLY the transport. The bounded attempt ladder, prompt, JSON contract,
+ * finalizer, and diagnostic grammar are shared through `visionContract.ts`, so a slow or
+ * failed first slice is retried instead of surfacing as a failed photo check.
  */
-import { UpstreamApiError } from '@/lib/upstreamRetry';
+import {
+  OPENROUTER_STEP_TIMEOUTS_MS,
+  VISION_ATTEMPT_BACKOFF_MS,
+  VISION_TOTAL_BUDGET_MS,
+} from '@/lib/constants';
+import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import { mapStatusToRejection } from '../rejectionMessages';
 import {
   buildVisionMessages,
-  parseVisionResponse,
+  buildVisionSteps,
+  finalizeVisionResponse,
   skipFromError,
   visionConfigError,
-  visionEmptyResponse,
   type VisionAnalysisOutcome,
   type VisionProvider,
+  type VisionRawResponse,
 } from '../visionContract';
 
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
-const OPENROUTER_TIMEOUT_MS = 10_000;
 const MAX_ERROR_MESSAGE_LENGTH = 160;
+
+/**
+ * Slice plan for the shared ladder. Built once: it carries no configuration, and the
+ * per-step timeout is the only thing the transport needs from it.
+ */
+const OPENROUTER_PLAN = OPENROUTER_STEP_TIMEOUTS_MS.map((timeoutMs) => ({ timeoutMs }));
 
 interface OpenRouterContentPart {
   type?: string;
@@ -37,6 +52,9 @@ interface OpenRouterChatCompletion {
     };
   }>;
   error?: { code?: number | string; message?: string };
+  /** Serving upstream and resolved model, echoed by OpenRouter. Diagnostic only. */
+  provider?: string;
+  model?: string;
 }
 
 function getApiKey(): string {
@@ -77,19 +95,111 @@ function extractContentText(payload: OpenRouterChatCompletion): string {
   return '';
 }
 
-/** Normalizes any thrown failure into the shared diagnostic grammar. */
+/**
+ * Bug-report hint for an empty completion: the serving upstream, the resolved model, and
+ * the finish reason only. Never echoes the prompt, the image bytes, or any model text.
+ */
+function describeEmptyReply(payload: OpenRouterChatCompletion, finishReason: string): string {
+  const parts: string[] = [];
+  if (payload.provider) parts.push(`provider=${truncate(payload.provider)}`);
+  if (payload.model) parts.push(`model=${truncate(payload.model)}`);
+  if (finishReason) parts.push(`finish=${finishReason}`);
+  return parts.join('; ') || 'no usable text';
+}
+
+/**
+ * Normalizes any thrown failure into the shared diagnostic grammar. The ladder already
+ * reports the real attempt count, so an `UpstreamApiError` passes through untouched.
+ */
 function toUpstreamError(err: unknown): UpstreamApiError {
   if (err instanceof UpstreamApiError) return err;
   const aborted = (err as { name?: string } | null)?.name === 'AbortError';
   return new UpstreamApiError({
     provider: 'OpenRouter',
     attempts: 1,
-    message: aborted
-      ? `timed out after ${OPENROUTER_TIMEOUT_MS}ms`
-      : err instanceof Error
-        ? err.message
-        : String(err),
+    message: aborted ? 'attempt timed out' : err instanceof Error ? err.message : String(err),
   });
+}
+
+/**
+ * Whether another slice is worth spending. A transport failure or attempt timeout carries
+ * no status and is retried, as is a 5xx/408. A 429 is NOT: an OpenRouter rate limit is
+ * key-wide (50 requests/day on a free key, `DEPLOY.md` Step 3.1), so a second call would
+ * spend quota to fail again. Any other 4xx is a request/config problem and will not heal.
+ */
+function isRetryableOpenRouterError(err: unknown): boolean {
+  const status = err instanceof UpstreamApiError ? err.status : undefined;
+  if (status === undefined) return true;
+  return status === 408 || status >= 500;
+}
+
+/**
+ * One bounded attempt. Transport-level problems THROW so the ladder can retry them; a
+ * content filter is returned as a terminal rejection because retrying it is pointless.
+ */
+async function requestOpenRouter(params: {
+  apiKey: string;
+  body: string;
+  signal: AbortSignal;
+}): Promise<VisionRawResponse> {
+  const res = await fetch(OPENROUTER_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.apiKey}`,
+    },
+    body: params.body,
+    signal: params.signal,
+    cache: 'no-store',
+  });
+  const rawBody = await res.text();
+
+  if (!res.ok) {
+    // `attempts` is replaced by the ladder's real count when the failure surfaces.
+    throw new UpstreamApiError({
+      provider: 'OpenRouter',
+      status: res.status,
+      attempts: 1,
+      message: describeOpenRouterError(rawBody, res.status),
+    });
+  }
+
+  let payload: OpenRouterChatCompletion;
+  try {
+    payload = JSON.parse(rawBody) as OpenRouterChatCompletion;
+  } catch {
+    throw new UpstreamApiError({
+      provider: 'OpenRouter',
+      attempts: 1,
+      message: 'OpenRouter returned a non-JSON response',
+    });
+  }
+
+  if (payload.error) {
+    throw new UpstreamApiError({
+      provider: 'OpenRouter',
+      status: typeof payload.error.code === 'number' ? payload.error.code : undefined,
+      attempts: 1,
+      message: truncate(payload.error.message || 'OpenRouter returned an error payload'),
+    });
+  }
+
+  // Parity with Gemini's SAFETY/PROHIBITED_CONTENT block: a provider-side content filter is
+  // a terminal rejection, not a transient "check again" failure.
+  const finishReason = String(payload.choices?.[0]?.finish_reason || '').toLowerCase();
+  const text = extractContentText(payload);
+  if (!text.trim()) {
+    console.warn(
+      'OpenRouter returned an empty completion (fail-open):',
+      describeEmptyReply(payload, finishReason)
+    );
+  }
+
+  return {
+    text,
+    terminalRejection:
+      finishReason === 'content_filter' ? mapStatusToRejection('unsafe_or_explicit') : undefined,
+  };
 }
 
 export const openRouterVisionProvider: VisionProvider = {
@@ -105,71 +215,35 @@ export const openRouterVisionProvider: VisionProvider = {
     if (!apiKey) return visionConfigError('OpenRouter', 'OPENROUTER_API_KEY is not configured');
     if (!model) return visionConfigError('OpenRouter', 'OPENROUTER_MODEL is not configured');
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), OPENROUTER_TIMEOUT_MS);
+    // Serialized once, outside the ladder: the body carries the whole analysis frame.
+    const body = JSON.stringify({
+      model,
+      temperature: 0.1,
+      max_tokens: 300,
+      // Fastest measured upstream rather than the cheapest: a check that misses its slice
+      // is a failed check, so throughput is the only routing metric that matters here.
+      provider: { sort: 'throughput' },
+      messages: buildVisionMessages(input),
+    });
+
     try {
-      const res = await fetch(OPENROUTER_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          max_tokens: 300,
-          messages: buildVisionMessages(input),
-        }),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      const rawBody = await res.text();
-
-      if (!res.ok) {
-        throw new UpstreamApiError({
-          provider: 'OpenRouter',
-          status: res.status,
-          attempts: 1,
-          message: describeOpenRouterError(rawBody, res.status),
-        });
-      }
-
-      let payload: OpenRouterChatCompletion;
-      try {
-        payload = JSON.parse(rawBody) as OpenRouterChatCompletion;
-      } catch {
-        throw new UpstreamApiError({
-          provider: 'OpenRouter',
-          attempts: 1,
-          message: 'OpenRouter returned a non-JSON response',
-        });
-      }
-
-      if (payload.error) {
-        throw new UpstreamApiError({
-          provider: 'OpenRouter',
-          status: typeof payload.error.code === 'number' ? payload.error.code : undefined,
-          attempts: 1,
-          message: truncate(payload.error.message || 'OpenRouter returned an error payload'),
-        });
-      }
-
-      // Parity with Gemini's SAFETY/PROHIBITED_CONTENT block: a provider-side content
-      // filter is a terminal rejection, not a transient "check again" failure.
-      const finishReason = String(payload.choices?.[0]?.finish_reason || '').toLowerCase();
-      if (finishReason === 'content_filter') {
-        return { status: 'rejected', rejection: mapStatusToRejection('unsafe_or_explicit') };
-      }
-
-      const text = extractContentText(payload);
-      if (!text.trim()) return visionEmptyResponse('OpenRouter');
-      return parseVisionResponse(text);
+      const outcome = await withUpstreamDeadline(
+        'OpenRouter',
+        buildVisionSteps('OpenRouter', OPENROUTER_PLAN, (_step, signal) =>
+          requestOpenRouter({ apiKey, body, signal })
+        ),
+        {
+          totalBudgetMs: VISION_TOTAL_BUDGET_MS,
+          backoffMs: VISION_ATTEMPT_BACKOFF_MS,
+          jitter: true,
+          isRetryable: isRetryableOpenRouterError,
+        }
+      );
+      return finalizeVisionResponse('OpenRouter', outcome.result);
     } catch (err) {
       const normalized = toUpstreamError(err);
       console.warn('OpenRouter vision skipped (fail-open):', normalized.message);
       return skipFromError(normalized);
-    } finally {
-      clearTimeout(timeout);
     }
   },
 };

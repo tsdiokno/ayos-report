@@ -14,7 +14,11 @@ import {
 } from '@/lib/moderation/schemas';
 import { sanitizeText } from '@/lib/security';
 import { ISSUE_CATEGORIES, type IssueCategory, type VisualRoadEnvironment } from '@/lib/types';
-import { describeUpstreamError, UpstreamApiError } from '@/lib/upstreamRetry';
+import {
+  describeUpstreamError,
+  UpstreamApiError,
+  type UpstreamDeadlineStep,
+} from '@/lib/upstreamRetry';
 import { mapStatusToRejection, type VisionRejection } from './rejectionMessages';
 
 /** Confidence required before a non-civic verdict is allowed to reject a photo. */
@@ -106,6 +110,51 @@ export function visionEmptyResponse(
 ): VisionAnalysisOutcome {
   const suffix = detail ? ` (${detail})` : '';
   return { status: 'skipped', diagnostic: `${providerLabel} returned an empty response${suffix}` };
+}
+
+/**
+ * Normalized reply for ONE bounded attempt. Every provider answers the same combined
+ * prompt, so only the transport differs: the attempt ladder below and the finalizer after
+ * it are shared, which is what keeps the diagnostic grammar and the taxonomy identical.
+ */
+export interface VisionRawResponse {
+  text: string;
+  /** Provider-side content filter (Gemini SAFETY, OpenRouter `content_filter`). */
+  terminalRejection?: VisionRejection;
+}
+
+/**
+ * Bounded attempt ladder for a network provider. Each step owns a slice of the shared
+ * `VISION_TOTAL_BUDGET_MS` and receives an abort signal that fires when its slice expires,
+ * so a hung upstream is actually cancelled instead of lingering in the isolate.
+ */
+export function buildVisionSteps<T extends { timeoutMs: number }>(
+  providerLabel: string,
+  plan: readonly T[],
+  run: (step: T, signal: AbortSignal) => Promise<VisionRawResponse>
+): UpstreamDeadlineStep<VisionRawResponse>[] {
+  return plan.map((step, index) => ({
+    label: `${providerLabel} attempt ${index + 1}`,
+    provider: providerLabel,
+    timeoutMs: step.timeoutMs,
+    run: (signal) => run(step, signal),
+  }));
+}
+
+/**
+ * Single shared tail of every provider: terminal safety rejection, then empty completion,
+ * then the tolerant JSON parser. Never throws, so no provider can fork the taxonomy.
+ */
+export function finalizeVisionResponse(
+  providerLabel: string,
+  raw: VisionRawResponse
+): VisionAnalysisOutcome {
+  if (raw.terminalRejection) {
+    return { status: 'rejected', rejection: raw.terminalRejection };
+  }
+  const rawText = raw.text || '';
+  if (!rawText.trim()) return visionEmptyResponse(providerLabel);
+  return parseVisionResponse(rawText);
 }
 
 const SAFETY_SPAM_STATUS_GUIDE = `- "valid_civic_issue": real outdoor street, road, utility pole, drainage, sidewalk, garbage pile, transit facility, bridge, pollution, or public infrastructure hazard/fix scene (allow vehicles or bystanders in background).

@@ -540,6 +540,24 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
     base64: Buffer.from('parity-frame').toString('base64'),
     bytes: Buffer.from('parity-frame'),
   };
+  const openRouterValidReply = JSON.stringify({
+    choices: [
+      {
+        finish_reason: 'stop',
+        message: {
+          content: JSON.stringify({
+            safetyAndSpamStatus: 'valid_civic_issue',
+            spamConfidence: 0.93,
+            rejectionReason: '',
+            category: 'roads_potholes',
+            description: 'Deep pothole widening across the outer lane',
+            visualEnvironment: 'residential_side_street',
+            visualContextEvidence: 'Cracked asphalt beside the curb',
+          }),
+        },
+      },
+    ],
+  });
 
   installEnvGuard(
     ['GEMINI_API_KEY', 'IMAGE_VISION_PROVIDER', 'OPENROUTER_API_KEY', 'OPENROUTER_MODEL'],
@@ -634,6 +652,107 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
     if (gemini.status === 'skipped' && openRouter.status === 'skipped') {
       expect(gemini.diagnostic).toBe(openRouter.diagnostic);
       expect(gemini.diagnostic).toContain('no JSON object');
+    }
+  });
+
+  it('retries a transient OpenRouter 503 and succeeds on the next slice', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () => JSON.stringify({ error: { message: 'upstream overloaded' } }),
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => openRouterValidReply });
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const outcome = await resolveVisionProvider().analyze(input);
+
+    expect(outcome.status).toBe('valid');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    // Every attempt is abortable by the shared ladder, so a hung slice cannot linger.
+    const secondCall = fetchSpy.mock.calls[1] as [string, { body: string; signal: AbortSignal }];
+    expect(secondCall[1].signal).toBeInstanceOf(AbortSignal);
+    expect(secondCall[1].body).toContain('test/vision-model');
+  });
+
+  it('reports the attempt count when every OpenRouter slice fails', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({ error: { message: 'upstream overloaded' } }),
+    });
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const outcome = await resolveVisionProvider().analyze(input);
+
+    expect(outcome.status).toBe('skipped');
+    if (outcome.status === 'skipped') {
+      expect(outcome.diagnostic).toBe('OpenRouter HTTP 503 after 2 attempts');
+      expect(outcome.retryable).toBeUndefined();
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry an OpenRouter 429 because the rate limit is key-wide', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({ error: { message: 'rate limited' } }),
+    });
+    global.fetch = fetchSpy as unknown as typeof fetch;
+
+    const outcome = await resolveVisionProvider().analyze(input);
+
+    expect(outcome.status).toBe('skipped');
+    if (outcome.status === 'skipped') {
+      expect(outcome.diagnostic).toBe('OpenRouter HTTP 429 after 1 attempt');
+    }
+    // Retrying would spend the daily request quota to fail again.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the timeout slice and attempt count when every OpenRouter attempt hangs', async () => {
+    process.env.IMAGE_VISION_PROVIDER = 'openrouter';
+    process.env.OPENROUTER_API_KEY = 'sk-or-test';
+    process.env.OPENROUTER_MODEL = 'test/vision-model';
+
+    vi.useFakeTimers();
+    try {
+      const fetchSpy = vi.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => {
+              const err = new Error('The operation was aborted.');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          })
+      );
+      global.fetch = fetchSpy as unknown as typeof fetch;
+
+      const pending = resolveVisionProvider().analyze(input);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const outcome = await pending;
+
+      expect(outcome.status).toBe('skipped');
+      if (outcome.status === 'skipped') {
+        expect(outcome.diagnostic).toBe(
+          'OpenRouter network error after 2 attempts (attempt timed out after 4000ms)'
+        );
+      }
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

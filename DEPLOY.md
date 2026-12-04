@@ -135,7 +135,7 @@ pnpm exec wrangler secret put GEMINI_API_KEY
 
 1. Create a key at [openrouter.ai/keys](https://openrouter.ai/keys).
 2. In **Settings → Privacy**, review the free-model training/logging setting. Many `:free` models route to providers that train on prompts — turn that off (or accept it) before pointing user photos at them.
-3. Pick a vision-capable model slug from [openrouter.ai/models](https://openrouter.ai/models) (filter by image input). There is deliberately no default.
+3. Pick a vision-capable model slug from [openrouter.ai/models](https://openrouter.ai/models) (filter by image input). There is deliberately no default. Prefer a **fast, non-reasoning** model: the photo check has a fixed latency budget (step 6).
 4. Store the key, then set the variables:
 
 ```bash
@@ -148,6 +148,7 @@ OPENROUTER_MODEL="<vendor>/<model-slug>"
 ```
 
 5. ⚠️ **Capacity:** free models are capped at **50 requests/day** account-wide, or **1,000/day** after a one-time ≥10 credit purchase. `MAX_DAILY_REPORTS` defaults to `250`, so OpenRouter free is a **comparison/testing** provider, not a production default.
+6. **Latency budget:** one photo check spends at most `VISION_TOTAL_BUDGET_MS` (12 s) across two abortable attempts (`OPENROUTER_STEP_TIMEOUTS_MS` = 7 s + 4 s), and requests are routed with `provider.sort: "throughput"` so the fastest measured upstream answers instead of the cheapest. A reasoning model spends `max_tokens` on hidden tokens and misses its slice, which surfaces in the upload modal as *Couldn't check your photo* with the technical detail `openrouter: OpenRouter network error after 2 attempts (...)`. A 429 is **not** retried (the limit is key-wide), so a key at its daily cap fails immediately by design.
 
 ### Option 3 — Cloudflare Workers AI
 

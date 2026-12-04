@@ -3,11 +3,11 @@
  * spam/safety status AND anti-spam directive in ONE request) with a bounded Gemini
  * model ladder.
  *
- * The transport and retry depth are Gemini-specific: the primary vision model twice,
- * then the fallback vision model, every attempt abortable inside one wall-clock budget.
- * The prompt, JSON contract, response interpretation, rejection mapping, and diagnostic
- * grammar are shared with every other selectable provider through `visionContract.ts`,
- * so switching provider never changes what counts as a valid civic photo.
+ * The model plan and transport are Gemini-specific: the primary vision model twice, then
+ * the fallback vision model. The attempt ladder itself (`buildVisionSteps`), the prompt,
+ * the JSON contract, the finalizer, and the diagnostic grammar are shared with every other
+ * selectable provider through `visionContract.ts`, so switching provider never changes what
+ * counts as a valid civic photo and only one code path can drift.
  *
  * Select it with `IMAGE_VISION_PROVIDER="gemini"` (the default).
  */
@@ -26,29 +26,21 @@ import {
   VISION_STEP_TIMEOUTS_MS,
   VISION_TOTAL_BUDGET_MS,
 } from '@/lib/constants';
-import { withUpstreamDeadline, type UpstreamDeadlineStep } from '@/lib/upstreamRetry';
+import { withUpstreamDeadline } from '@/lib/upstreamRetry';
 import { mapStatusToRejection } from './rejectionMessages';
 import {
   VISION_USER_PROMPT,
+  buildVisionSteps,
   buildVisionSystemInstruction,
   describeVisionFailure,
-  parseVisionResponse,
+  finalizeVisionResponse,
   visionConfigError,
-  visionEmptyResponse,
   type VisionAnalysisOutcome,
   type VisionProvider,
+  type VisionRawResponse,
 } from './visionContract';
 
 type GenerateContentResult = Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>;
-
-/**
- * Normalized per-attempt result. Every provider answers the same combined prompt, so the
- * post-processing only ever sees the response text plus a provider-level safety block flag.
- */
-interface VisionRawResponse {
-  text: string;
-  blocked: boolean;
-}
 
 interface VisionModelStep {
   model: string;
@@ -80,17 +72,6 @@ function buildVisionModelLadder(): VisionModelStep[] {
   return VISION_STEP_TIMEOUTS_MS.map((timeoutMs, index) => ({
     model: index === lastIndex ? fallback : primary,
     timeoutMs,
-  }));
-}
-
-function buildVisionDeadlineSteps(
-  run: (step: VisionModelStep, signal: AbortSignal) => Promise<VisionRawResponse>
-): UpstreamDeadlineStep<VisionRawResponse>[] {
-  return buildVisionModelLadder().map((step) => ({
-    label: step.model,
-    provider: 'Gemini',
-    timeoutMs: step.timeoutMs,
-    run: (signal) => run(step, signal),
   }));
 }
 
@@ -142,7 +123,7 @@ export async function runSingleCallVisionAnalysis(params: {
 
     let raw: VisionRawResponse;
     try {
-      const steps = buildVisionDeadlineSteps(async (step, signal) => {
+      const steps = buildVisionSteps('Gemini', buildVisionModelLadder(), async (step, signal) => {
         const response = await ai.models.generateContent({
           model: step.model,
           contents: {
@@ -180,7 +161,12 @@ export async function runSingleCallVisionAnalysis(params: {
             httpOptions: visionHttpOptions(step.timeoutMs),
           },
         });
-        return { text: response.text ?? '', blocked: isGeminiSafetyBlock(response) };
+        return {
+          text: response.text ?? '',
+          terminalRejection: isGeminiSafetyBlock(response)
+            ? mapStatusToRejection('unsafe_or_explicit')
+            : undefined,
+        };
       });
 
       const outcome = await withUpstreamDeadline('Gemini', steps, {
@@ -197,16 +183,7 @@ export async function runSingleCallVisionAnalysis(params: {
       return { status: 'skipped', diagnostic: describeVisionFailure(err) };
     }
 
-    if (raw.blocked) {
-      return {
-        status: 'rejected',
-        rejection: mapStatusToRejection('unsafe_or_explicit'),
-      };
-    }
-
-    const rawText = raw.text || '';
-    if (!rawText.trim()) return visionEmptyResponse('Gemini');
-    return parseVisionResponse(rawText);
+    return finalizeVisionResponse('Gemini', raw);
   } catch (err) {
     console.warn('Photo analysis failed open:', err);
     return { status: 'skipped', diagnostic: describeVisionFailure(err) };
@@ -214,8 +191,9 @@ export async function runSingleCallVisionAnalysis(params: {
 }
 
 /**
- * Registry entry for the Gemini vision provider. The ladder above is Gemini-specific;
- * prompt, contract, interpretation, and rejection mapping come from `visionContract`.
+ * Registry entry for the Gemini vision provider. The model plan above is Gemini-specific;
+ * the ladder runner, prompt, contract, finalizer, and rejection mapping come from
+ * `visionContract`.
  */
 export const geminiVisionProvider: VisionProvider = {
   id: 'gemini',

@@ -239,6 +239,10 @@ export const GEMINI_VISION_MEDIA_RESOLUTION = (process.env.GEMINI_VISION_MEDIA_R
 export const VISION_TOTAL_BUDGET_MS = 12_000;
 // Per-attempt slices: two tries on the primary vision model, then the fallback model.
 export const VISION_STEP_TIMEOUTS_MS = [4_000, 3_000, 2_500] as const;
+// OpenRouter draws on third-party upstreams that queue under load and answers in one
+// non-streamed body, so its first slice gets most of the budget and one full re-try is
+// still reserved (7s + ~0.5s backoff + 4s = ~11.5s, inside the 14s client attempt).
+export const OPENROUTER_STEP_TIMEOUTS_MS = [7_000, 4_000] as const;
 export const VISION_ATTEMPT_BACKOFF_MS = 350;
 // Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
