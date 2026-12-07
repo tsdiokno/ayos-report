@@ -100,6 +100,9 @@ export const SHARE_CARD_IMAGE_TIMEOUT_MS = 8_000;
 // Short social-friendly summary; long enough for `#id title — N neighbors confirmed it.`
 export const SHARE_TEXT_MAX_CHARS = 180;
 export const SHARE_STATUS_RESET_MS = 2_500;
+// A card share copies the caption, and the citizen lands in another app while the sheet is open,
+// so that confirmation must still be on screen when they come back to read it.
+export const SHARE_CAPTION_RESET_MS = 8_000;
 
 export const DEFAULT_SYSTEM_LIMITS = {
   maxDailyReports: 250,

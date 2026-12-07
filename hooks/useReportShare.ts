@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePublicAssetUrl } from '@/lib/assetUrl';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import {
+  SHARE_CAPTION_RESET_MS,
   SHARE_CARD_FONT_READY_TIMEOUT_MS,
   SHARE_CARD_IMAGE_TIMEOUT_MS,
   SHARE_CARD_MAX_SOURCE_BYTES,
@@ -48,6 +49,7 @@ export type ReportShareStatus =
   | 'preparing'
   | 'sharing'
   | 'shared'
+  | 'caption_copied'
   | 'downloaded'
   | 'copied'
   | 'retry'
@@ -473,14 +475,19 @@ export function useReportShare(report: UrbanReport, imageUrl?: string): UseRepor
     try {
       setStatus('sharing');
       if (file && supportsFileShare(shareNavigator, [file])) {
-        // No `url` member alongside `files`: with both present the sharesheet hands the targets
-        // `text` + `url`, and Facebook/Telegram/WhatsApp post a link preview instead of the
-        // attached card. The permalink rides at the end of `text` instead.
-        await shareApi({
-          files: [file],
-          title: payload.title,
-          text: buildReportShareMessage(payload),
-        });
+        // `files` only — no `title`/`text`/`url`. Facebook's receiver converts any payload
+        // containing a URL into a link-preview post and discards `files`, and a photo upload
+        // ignores a pre-filled caption anyway, so the card travels alone. The caption and
+        // permalink go to the clipboard instead, ready to paste into the post box.
+        // Started but never awaited here: the write must stay inside the tap gesture, and
+        // awaiting it before `shareApi` would spend the activation window this call needs.
+        const messageCopied = copyTextToClipboard(buildReportShareMessage(payload)).catch(
+          () => false
+        );
+        await shareApi({ files: [file] });
+        // The sheet has closed, so the write has settled: report what really happened.
+        flash((await messageCopied) ? 'caption_copied' : 'shared', SHARE_CAPTION_RESET_MS);
+        return;
       } else if (!file) {
         // Rasterisation failed, but the report text and permalink are still worth sharing; the
         // permalink is the `url` member here because a link share renders a rich preview.

@@ -16,6 +16,8 @@ interface ShareReportButtonProps {
 
 interface ShareStatusPresentation {
   label: string;
+  /** Secondary text shown beside the label on wider viewports. */
+  hint?: string;
   ariaLabel: string;
   icon: React.ReactNode;
   positive: boolean;
@@ -41,6 +43,14 @@ function describeShareStatus(status: ReportShareStatus): ShareStatusPresentation
       return {
         label: 'Shared!',
         ariaLabel: 'Report shared',
+        icon: <Check className="w-3.5 h-3.5 stroke-[2.5]" />,
+        positive: true,
+      };
+    case 'caption_copied':
+      return {
+        label: 'Caption copied',
+        hint: ' — paste in your post',
+        ariaLabel: 'Share image sent. Caption and link copied — paste them into your post.',
         icon: <Check className="w-3.5 h-3.5 stroke-[2.5]" />,
         positive: true,
       };
@@ -121,7 +131,12 @@ export const ShareReportButton: React.FC<ShareReportButtonProps> = ({
       className={className}
     >
       {presentation.icon}
-      <span aria-live="polite">{presentation.label}</span>
+      <span aria-live="polite">
+        {presentation.label}
+        {presentation.hint ? (
+          <span className="hidden sm:inline font-medium opacity-80">{presentation.hint}</span>
+        ) : null}
+      </span>
     </Button>
   );
 };

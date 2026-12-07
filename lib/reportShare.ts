@@ -79,13 +79,13 @@ export function buildReportSharePayload(report: UrbanReport, origin?: string): R
 }
 
 /**
- * The message body a share target receives: the summary plus the permalink.
+ * The social summary plus the permalink, composed once for every clipboard path.
  *
- * The permalink must ride inside `text`, never as a separate `url` member next to `files`.
- * A file share reaches Android as one send intent carrying the card as the media stream and
- * `text` + `url` as the text payload; Facebook, Telegram, Messenger, and WhatsApp read the
- * text, find the link, and post a preview — the attached card is dropped. Keeping the
- * permalink in the caption leaves the file as the primary payload while the link travels.
+ * A card share never puts this text in the share payload: Facebook's receiver converts any
+ * payload containing a URL into a link-preview post and discards `files`, and photo uploads
+ * ignore pre-filled captions anyway. So the file travels alone and this message is copied to
+ * the clipboard for the citizen to paste into the post box. A link-only share sends `text` +
+ * `url` natively instead.
  */
 export function buildReportShareMessage(payload: ReportSharePayload): string {
   const text = payload.text.trim();
