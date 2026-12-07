@@ -15,6 +15,7 @@ import {
   GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MODEL,
   GEMINI_VISION_THINKING_LEVEL,
+  VISION_MAX_OUTPUT_TOKENS,
 } from '@/lib/constants';
 import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import {
@@ -321,6 +322,97 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
       expect(generateContentMock).toHaveBeenCalledTimes(2);
     } finally {
       warnSpy.mockRestore();
+    }
+  });
+
+  it('spends the fallback slice when the primary reply is truncated mid-object', async () => {
+    // A thinking model that runs out of output tokens stops before the JSON object closes, and
+    // the shared parser can only report that as "no JSON object". The next slice is a real
+    // second chance, so the ladder must not end the check on attempt one.
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      generateContentMock.mockResolvedValueOnce({
+        text: '{"safetyAndSpamStatus":"valid_civic_issue","spamConfidence":0.9,"categ',
+        candidates: [{ finishReason: 'MAX_TOKENS' }],
+        usageMetadata: { thoughtsTokenCount: 620, candidatesTokenCount: 800 },
+      });
+      generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-i').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('valid');
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+      expect(generateContentMock.mock.calls[1][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('names the finish reason when every attempt is truncated', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      generateContentMock.mockResolvedValue({
+        text: '{"safetyAndSpamStatus":"valid_civic_issue","spamConfidence":0.9,"categ',
+        candidates: [{ finishReason: 'MAX_TOKENS' }],
+        usageMetadata: { thoughtsTokenCount: 780, candidatesTokenCount: 800 },
+      });
+
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-j').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('skipped');
+      if (outcome.status === 'skipped') {
+        // Same user-facing wording as before, now with the reason it happened.
+        expect(outcome.diagnostic).toContain('no JSON object');
+        expect(outcome.diagnostic).toContain('finish=MAX_TOKENS');
+        expect(outcome.diagnostic).toContain('thoughts=780');
+        // Still retryable: the photo and its R2 draft survive for "Check photo again".
+        expect(outcome.retryable).not.toBe(false);
+      }
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('rejects an image the provider blocked instead of retrying it as an outage', async () => {
+    generateContentMock.mockResolvedValue({
+      text: undefined,
+      candidates: [{ finishReason: 'IMAGE_SAFETY' }],
+    });
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-k').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('rejected');
+    if (outcome.status === 'rejected') {
+      expect(outcome.rejection.code).toBe('NSFW_OR_EXPLICIT');
+    }
+    // A block is terminal: no second attempt, no "try again" loop.
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the raised output cap on every attempt', async () => {
+    generateContentMock.mockRejectedValueOnce(statusError(503));
+    generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+    await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-l').toString('base64'),
+    });
+
+    // Thoughts share maxOutputTokens, so the cap must clear a thinking burst plus the JSON.
+    expect(VISION_MAX_OUTPUT_TOKENS).toBeGreaterThanOrEqual(512);
+    for (const call of generateContentMock.mock.calls) {
+      expect(call[0].config.maxOutputTokens).toBe(VISION_MAX_OUTPUT_TOKENS);
     }
   });
 });

@@ -24,6 +24,7 @@ import {
   buildVisionMessages,
   buildVisionSteps,
   finalizeVisionResponse,
+  hasUsableVisionPayload,
   logVisionAttempt,
   skipFromError,
   visionConfigError,
@@ -99,8 +100,9 @@ function extractContentText(payload: OpenRouterChatCompletion): string {
 }
 
 /**
- * Bug-report hint for an empty completion: the serving upstream, the resolved model, and
- * the finish reason only. Never echoes the prompt, the image bytes, or any model text.
+ * Bug-report hint for an unusable reply (empty completion or a JSON object cut off mid-way):
+ * the serving upstream, the resolved model, and the finish reason only. Never echoes the
+ * prompt, the image bytes, or any model text.
  */
 function describeEmptyReply(payload: OpenRouterChatCompletion, finishReason: string): string {
   const parts: string[] = [];
@@ -191,18 +193,15 @@ async function requestOpenRouter(params: {
   // a terminal rejection, not a transient "check again" failure.
   const finishReason = String(payload.choices?.[0]?.finish_reason || '').toLowerCase();
   const text = extractContentText(payload);
-  if (!text.trim()) {
-    console.warn(
-      'OpenRouter returned an empty completion (fail-open):',
-      describeEmptyReply(payload, finishReason)
-    );
+  const terminalRejection =
+    finishReason === 'content_filter' ? mapStatusToRejection('unsafe_or_explicit') : undefined;
+  const raw: VisionRawResponse = { text, terminalRejection };
+  // Built only when the shared parser cannot use the reply; the ladder retries that reply on
+  // its next slice and the finalizer appends this hint to the diagnostic.
+  if (!terminalRejection && !hasUsableVisionPayload(text)) {
+    raw.replyDetail = describeEmptyReply(payload, finishReason);
   }
-
-  return {
-    text,
-    terminalRejection:
-      finishReason === 'content_filter' ? mapStatusToRejection('unsafe_or_explicit') : undefined,
-  };
+  return raw;
 }
 
 export const openRouterVisionProvider: VisionProvider = {
@@ -229,12 +228,30 @@ export const openRouterVisionProvider: VisionProvider = {
       messages: buildVisionMessages(input),
     });
 
+    // Last reply the shared parser could not use. Kept so an exhausted ladder reports the
+    // serving upstream and finish reason instead of a bare transport error.
+    let unusableReply: VisionRawResponse | undefined;
     try {
       const outcome = await withUpstreamDeadline(
         'OpenRouter',
-        buildVisionSteps('OpenRouter', OPENROUTER_PLAN, (_step, signal) =>
-          requestOpenRouter({ apiKey, body, signal })
-        ),
+        buildVisionSteps('OpenRouter', OPENROUTER_PLAN, async (_step, signal) => {
+          // Only the last attempt decides the diagnostic (see the Gemini ladder).
+          unusableReply = undefined;
+          const raw = await requestOpenRouter({ apiKey, body, signal });
+          if (raw.terminalRejection || hasUsableVisionPayload(raw.text)) return raw;
+          // Same rule as Gemini: a truncated or empty completion spends the next slice
+          // instead of ending the check, and the detail rides along to the diagnostic.
+          unusableReply = raw;
+          console.warn(
+            '[vision] provider=OpenRouter returned an unusable reply; retrying on the next ladder step:',
+            raw.replyDetail
+          );
+          throw new UpstreamApiError({
+            provider: 'OpenRouter',
+            attempts: 1,
+            message: 'unusable reply',
+          });
+        }),
         {
           totalBudgetMs: VISION_TOTAL_BUDGET_MS,
           minAttemptMs: VISION_MIN_ATTEMPT_MS,
@@ -246,6 +263,7 @@ export const openRouterVisionProvider: VisionProvider = {
       );
       return finalizeVisionResponse('OpenRouter', outcome.result);
     } catch (err) {
+      if (unusableReply) return finalizeVisionResponse('OpenRouter', unusableReply);
       const normalized = toUpstreamError(err);
       console.warn('OpenRouter vision skipped (fail-open):', normalized.message);
       return skipFromError(normalized);

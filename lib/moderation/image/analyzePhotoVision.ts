@@ -25,12 +25,13 @@ import {
   GEMINI_VISION_THINKING_LEVEL,
   VISION_ATTEMPT_BACKOFF_MS,
   VISION_HTTP_BACKSTOP_EXTRA_MS,
+  VISION_MAX_OUTPUT_TOKENS,
   VISION_MIN_ATTEMPT_MS,
   VISION_OPTIONAL_CONFIG_RETRY_TTL_MS,
   VISION_STEP_TIMEOUTS_MS,
   VISION_TOTAL_BUDGET_MS,
 } from '@/lib/constants';
-import { withUpstreamDeadline } from '@/lib/upstreamRetry';
+import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import { mapStatusToRejection } from './rejectionMessages';
 import {
   VISION_USER_PROMPT,
@@ -38,6 +39,7 @@ import {
   buildVisionSystemInstruction,
   describeVisionFailure,
   finalizeVisionResponse,
+  hasUsableVisionPayload,
   logVisionAttempt,
   visionConfigError,
   type VisionAnalysisOutcome,
@@ -52,15 +54,51 @@ interface VisionModelStep {
   timeoutMs: number;
 }
 
+/**
+ * Output-side blocks that mean "this photo is not allowed", not "try again". The finish-reason
+ * enum adds image-specific variants (`IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`) on top of the
+ * generic ones, and the same values appear as `promptFeedback.blockReason`. Leaving them
+ * unmapped turned a provider refusal into an empty reply, which the caller reports as a
+ * retryable outage and the citizen then retries forever. Softer outcomes (`BLOCKLIST`, `SPII`,
+ * `RECITATION`, `LANGUAGE`, `OTHER`) stay retryable on purpose: they can hit a legitimate
+ * street photo (a visible face, a sign) and must not be turned into a rejection.
+ */
+const TERMINAL_VISION_BLOCK_REASONS = new Set([
+  'SAFETY',
+  'PROHIBITED_CONTENT',
+  'IMAGE_SAFETY',
+  'IMAGE_PROHIBITED_CONTENT',
+]);
+
 function isGeminiSafetyBlock(response: GenerateContentResult): boolean {
   const blockReason = String(response.promptFeedback?.blockReason || '').toUpperCase();
   const finishReason = String(response.candidates?.[0]?.finishReason || '').toUpperCase();
   return (
-    blockReason === 'SAFETY' ||
-    blockReason === 'PROHIBITED_CONTENT' ||
-    finishReason === 'SAFETY' ||
-    finishReason === 'PROHIBITED_CONTENT'
+    TERMINAL_VISION_BLOCK_REASONS.has(blockReason) ||
+    TERMINAL_VISION_BLOCK_REASONS.has(finishReason)
   );
+}
+
+/**
+ * Bug-report hint for an unusable reply: finish reason, prompt block reason, candidate count,
+ * and token counts only. Never echoes the prompt, the image bytes, or any model text, so this
+ * can ride along in the banner and the `wrangler tail` line safely.
+ */
+function describeReplyDetail(response: GenerateContentResult): string {
+  const parts: string[] = [];
+  const finishReason = String(response.candidates?.[0]?.finishReason || '');
+  if (finishReason) parts.push(`finish=${finishReason}`);
+  const blockReason = String(response.promptFeedback?.blockReason || '');
+  if (blockReason) parts.push(`block=${blockReason}`);
+  parts.push(`candidates=${response.candidates?.length ?? 0}`);
+  const usage = response.usageMetadata;
+  if (typeof usage?.thoughtsTokenCount === 'number') {
+    parts.push(`thoughts=${usage.thoughtsTokenCount}`);
+  }
+  if (typeof usage?.candidatesTokenCount === 'number') {
+    parts.push(`out=${usage.candidatesTokenCount}`);
+  }
+  return parts.join('; ');
 }
 
 /**
@@ -174,7 +212,9 @@ function buildVisionRequest(params: VisionRequestParams) {
         ? { thinkingConfig: { thinkingLevel: optionalConfig.thinkingLevel } }
         : {}),
       responseMimeType: 'application/json',
-      maxOutputTokens: 250,
+      // Thoughts share this cap, so it must clear a thinking burst before the JSON object is
+      // written; a cap sized for the JSON alone truncates the reply mid-object.
+      maxOutputTokens: VISION_MAX_OUTPUT_TOKENS,
       responseSchema: {
         type: Type.OBJECT,
         properties: {
@@ -198,12 +238,17 @@ function buildVisionRequest(params: VisionRequestParams) {
 }
 
 function toVisionRawResponse(response: GenerateContentResult): VisionRawResponse {
-  return {
-    text: response.text ?? '',
-    terminalRejection: isGeminiSafetyBlock(response)
-      ? mapStatusToRejection('unsafe_or_explicit')
-      : undefined,
-  };
+  const text = response.text ?? '';
+  const terminalRejection = isGeminiSafetyBlock(response)
+    ? mapStatusToRejection('unsafe_or_explicit')
+    : undefined;
+  const raw: VisionRawResponse = { text, terminalRejection };
+  // Built only for an unusable reply: that is the only path that reads it (the finalizer
+  // appends it to "no JSON object" / "empty response").
+  if (!terminalRejection && !hasUsableVisionPayload(text)) {
+    raw.replyDetail = describeReplyDetail(response);
+  }
+  return raw;
 }
 
 /** When this isolate last saw the optional config rejected (0 = never). */
@@ -272,9 +317,15 @@ export async function runSingleCallVisionAnalysis(params: {
     };
 
     let raw: VisionRawResponse;
+    // Last reply the shared parser could not use (truncated or empty JSON object). Kept so an
+    // exhausted ladder reports the finish reason instead of a bare transport error.
+    let unusableReply: VisionRawResponse | undefined;
     try {
-      const steps = buildVisionSteps('Gemini', buildVisionModelLadder(), (step, signal) =>
-        requestVisionAnalysis({
+      const steps = buildVisionSteps('Gemini', buildVisionModelLadder(), async (step, signal) => {
+        // Only the last attempt decides the diagnostic, so the marker never outlives its slice:
+        // a transport failure on the retry must be reported as one, not as the earlier reply.
+        unusableReply = undefined;
+        const attempt = await requestVisionAnalysis({
           ai,
           model: step.model,
           mimeType: params.mimeType,
@@ -283,8 +334,22 @@ export async function runSingleCallVisionAnalysis(params: {
           timeoutMs: step.timeoutMs,
           signal,
           optionalConfig,
-        })
-      );
+        });
+        if (attempt.terminalRejection || hasUsableVisionPayload(attempt.text)) return attempt;
+        // A truncated or empty completion is what a starved output budget looks like, and the
+        // next slice (the fallback model) is a real second chance. Thrown with no status so the
+        // shared ladder classifies it as transient instead of ending the check on attempt one.
+        unusableReply = attempt;
+        console.warn(
+          '[vision] provider=Gemini returned an unusable reply; retrying on the next ladder step:',
+          attempt.replyDetail
+        );
+        throw new UpstreamApiError({
+          provider: 'Gemini',
+          attempts: 1,
+          message: 'unusable reply',
+        });
+      });
 
       const outcome = await withUpstreamDeadline('Gemini', steps, {
         totalBudgetMs: VISION_TOTAL_BUDGET_MS,
@@ -295,6 +360,10 @@ export async function runSingleCallVisionAnalysis(params: {
       });
       raw = outcome.result;
     } catch (err) {
+      // An unusable reply every attempt answers through the shared finalizer, so the banner and
+      // the bug report keep the "no JSON object"/"empty response" wording plus the finish
+      // reason, and the client still gets a retryable outcome ("Check photo again").
+      if (unusableReply) return finalizeVisionResponse('Gemini', unusableReply);
       // Every attempt inside the budget failed (503/504/timeout/network). The client keeps
       // the photo and its R2 draft, so "Check photo again" can re-run the ladder; nothing
       // fails open and no clearance token is issued.

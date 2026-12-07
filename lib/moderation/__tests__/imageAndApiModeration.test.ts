@@ -632,7 +632,8 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
 
   it('reports malformed responses identically across providers', async () => {
     process.env.GEMINI_API_KEY = 'gem-test';
-    generateContentMock.mockResolvedValueOnce({ text: 'not-json' });
+    // An unusable reply is retried on the next ladder slice, so both slices answer malformed.
+    generateContentMock.mockResolvedValue({ text: 'not-json' });
     const gemini = await runSingleCallVisionAnalysis({
       mimeType: input.mimeType,
       base64: input.base64,
@@ -650,8 +651,14 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
     expect(gemini.status).toBe('skipped');
     expect(openRouter.status).toBe('skipped');
     if (gemini.status === 'skipped' && openRouter.status === 'skipped') {
-      expect(gemini.diagnostic).toBe(openRouter.diagnostic);
-      expect(gemini.diagnostic).toContain('no JSON object');
+      // The verdict phrase is shared; the trailing " (…)" hint is provider-supplied (finish
+      // reason, token counts, serving model), exactly like the empty-response path. Both
+      // providers must still say the same thing about what went wrong.
+      const shared = 'Vision provider returned no JSON object';
+      expect(gemini.diagnostic).toContain(shared);
+      expect(openRouter.diagnostic).toContain(shared);
+      expect(gemini.diagnostic).toMatch(/^Vision provider returned no JSON object \(.+\)$/);
+      expect(openRouter.diagnostic).toMatch(/^Vision provider returned no JSON object \(.+\)$/);
     }
   });
 

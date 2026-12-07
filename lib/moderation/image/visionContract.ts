@@ -121,8 +121,18 @@ export function visionEmptyResponse(
   providerLabel: string,
   detail?: string
 ): VisionAnalysisOutcome {
-  const suffix = detail ? ` (${detail})` : '';
-  return { status: 'skipped', diagnostic: `${providerLabel} returned an empty response${suffix}` };
+  return {
+    status: 'skipped',
+    diagnostic: `${providerLabel} returned an empty response${diagnosticSuffix(detail)}`,
+  };
+}
+
+/**
+ * One shared suffix for provider-supplied reply hints, so every diagnostic that can name a
+ * finish reason or token count reads the same way.
+ */
+function diagnosticSuffix(detail?: string): string {
+  return detail ? ` (${detail})` : '';
 }
 
 /**
@@ -134,6 +144,12 @@ export interface VisionRawResponse {
   text: string;
   /** Provider-side content filter (Gemini SAFETY, OpenRouter `content_filter`). */
   terminalRejection?: VisionRejection;
+  /**
+   * Bug-report hint for an unusable reply (finish reason, token counts, serving model).
+   * Built by the provider only when the reply has no usable JSON object, and appended to the
+   * diagnostic by the finalizer. Never carries the prompt, the image, or model text.
+   */
+  replyDetail?: string;
 }
 
 /**
@@ -188,8 +204,8 @@ export function finalizeVisionResponse(
     return { status: 'rejected', rejection: raw.terminalRejection };
   }
   const rawText = raw.text || '';
-  if (!rawText.trim()) return visionEmptyResponse(providerLabel);
-  return parseVisionResponse(rawText);
+  if (!rawText.trim()) return visionEmptyResponse(providerLabel, raw.replyDetail);
+  return parseVisionResponse(rawText, raw.replyDetail);
 }
 
 const SAFETY_SPAM_STATUS_GUIDE = `- "valid_civic_issue": real outdoor street, road, utility pole, drainage, sidewalk, garbage pile, transit facility, bridge, pollution, or public infrastructure hazard/fix scene (allow vehicles or bystanders in background).
@@ -293,6 +309,16 @@ function extractJsonObject(raw: string): string {
 }
 
 /**
+ * True when the reply carries a usable JSON object. Providers use it to spend the ladder's
+ * next slice instead of ending the check on the first attempt: a truncated completion
+ * (object opened, never closed) and an empty reply are the same starvation symptom, and the
+ * fallback model is a real second chance.
+ */
+export function hasUsableVisionPayload(raw: string | undefined): boolean {
+  return Boolean(raw && extractJsonObject(raw));
+}
+
+/**
  * Normalizes provider-specific quirks before zod validation. Gemini's `responseSchema`
  * already constrains enums, but a free model can emit `""` for an unset enum or a 0-100
  * confidence; both would otherwise fail validation and be reported as an upstream failure
@@ -315,17 +341,23 @@ function normalizeVisionPayload(value: unknown): unknown {
  * Normalizes any provider's raw text into a validated outcome, or a `skipped`
  * diagnostic when the response is unusable. Never throws.
  */
-export function parseVisionResponse(raw: string): VisionAnalysisOutcome {
+export function parseVisionResponse(raw: string, replyDetail?: string): VisionAnalysisOutcome {
   const candidate = extractJsonObject(raw);
   if (!candidate) {
-    return { status: 'skipped', diagnostic: 'Vision provider returned no JSON object' };
+    return {
+      status: 'skipped',
+      diagnostic: `Vision provider returned no JSON object${diagnosticSuffix(replyDetail)}`,
+    };
   }
 
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(candidate);
   } catch {
-    return { status: 'skipped', diagnostic: 'Vision provider returned unparseable JSON' };
+    return {
+      status: 'skipped',
+      diagnostic: `Vision provider returned unparseable JSON${diagnosticSuffix(replyDetail)}`,
+    };
   }
 
   return interpretVisionPayload(parsedJson);

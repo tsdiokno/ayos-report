@@ -261,6 +261,22 @@ export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
 export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || '')
   .trim()
   .toLowerCase();
+// Output token cap for ONE vision attempt. Gemini documents that `maxOutputTokens` applies to
+// the combined total of thought tokens and visible output, so a cap sized for the JSON alone
+// truncates the reply as soon as the model thinks: the object stops before its closing brace
+// and the shared parser reports "no JSON object". The classification JSON is ~120 tokens and
+// only generated tokens are billed, so headroom is nearly free; the cap must simply clear a
+// thinking burst. Override with GEMINI_VISION_MAX_OUTPUT_TOKENS.
+const VISION_MAX_OUTPUT_TOKENS_DEFAULT = 800;
+const VISION_MAX_OUTPUT_TOKENS_CEILING = 2_048;
+const visionMaxOutputTokensOverride = Number.parseInt(
+  (process.env.GEMINI_VISION_MAX_OUTPUT_TOKENS || '').trim(),
+  10
+);
+export const VISION_MAX_OUTPUT_TOKENS =
+  Number.isFinite(visionMaxOutputTokensOverride) && visionMaxOutputTokensOverride > 0
+    ? Math.min(visionMaxOutputTokensOverride, VISION_MAX_OUTPUT_TOKENS_CEILING)
+    : VISION_MAX_OUTPUT_TOKENS_DEFAULT;
 // How long a Worker isolate remembers that the vision model rejected the optional request
 // config (`thinkingConfig.thinkingLevel` and the per-part `mediaResolution`). Those two are
 // the only capability-dependent fields in the request — the prompt, JSON schema, and image
