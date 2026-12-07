@@ -10,9 +10,11 @@ vi.mock('@google/genai', async (importOriginal) => {
   return { ...actual, GoogleGenAI: MockGoogleGenAI };
 });
 
+import { ThinkingLevel } from '@google/genai';
 import {
   GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MODEL,
+  GEMINI_VISION_THINKING_LEVEL,
 } from '@/lib/constants';
 import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import {
@@ -164,8 +166,7 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     expect(firstCall.config.httpOptions.retryOptions).toEqual({ attempts: 1 });
   });
 
-  it('falls back to the configured light vision fallback model after 504s', async () => {
-    generateContentMock.mockRejectedValueOnce(statusError(504));
+  it('falls back to the configured light vision fallback model after a 504', async () => {
     generateContentMock.mockRejectedValueOnce(statusError(504));
     generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
 
@@ -175,8 +176,9 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     });
 
     expect(outcome.status).toBe('valid');
-    expect(generateContentMock).toHaveBeenCalledTimes(3);
-    expect(generateContentMock.mock.calls[2][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
+    // Two full slices: the primary vision model, then the fallback vision model.
+    expect(generateContentMock).toHaveBeenCalledTimes(2);
+    expect(generateContentMock.mock.calls[1][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
   });
 
   it('reports the attempt count in the diagnostic when every attempt fails', async () => {
@@ -189,9 +191,41 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
 
     expect(outcome.status).toBe('skipped');
     if (outcome.status === 'skipped') {
-      expect(outcome.diagnostic).toContain('after 3 attempts');
+      expect(outcome.diagnostic).toContain('after 2 attempts');
       expect(outcome.diagnostic).toContain('503');
     }
-    expect(generateContentMock).toHaveBeenCalledTimes(3);
+    expect(generateContentMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs every attempt at the lowest thinking level and reports its latency', async () => {
+    // The thinking level is read from GEMINI_VISION_THINKING_LEVEL at module load; blank
+    // means the fastest level, since a classification call has nothing to reason about.
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      generateContentMock.mockRejectedValueOnce(statusError(503));
+      generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-d').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('valid');
+      if (!GEMINI_VISION_THINKING_LEVEL) {
+        expect(generateContentMock.mock.calls[0][0].config.thinkingConfig).toEqual({
+          thinkingLevel: ThinkingLevel.MINIMAL,
+        });
+      }
+
+      // One latency line per attempt, which is what the slices are tuned from.
+      const visionLines = infoSpy.mock.calls
+        .map((call) => call.map(String).join(' '))
+        .filter((line) => line.includes('[vision]'));
+      expect(visionLines).toHaveLength(2);
+      expect(visionLines[0]).toContain('provider=Gemini');
+      expect(visionLines[0]).toContain('latencyMs=');
+    } finally {
+      infoSpy.mockRestore();
+    }
   });
 });

@@ -747,7 +747,7 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
       expect(outcome.status).toBe('skipped');
       if (outcome.status === 'skipped') {
         expect(outcome.diagnostic).toBe(
-          'OpenRouter network error after 2 attempts (attempt timed out after 4000ms)'
+          'OpenRouter network error after 2 attempts (attempt timed out after 12000ms)'
         );
       }
       expect(fetchSpy).toHaveBeenCalledTimes(2);

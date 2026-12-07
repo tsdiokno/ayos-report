@@ -17,6 +17,7 @@ import { ISSUE_CATEGORIES, type IssueCategory, type VisualRoadEnvironment } from
 import {
   describeUpstreamError,
   UpstreamApiError,
+  type UpstreamAttemptReport,
   type UpstreamDeadlineStep,
 } from '@/lib/upstreamRetry';
 import { mapStatusToRejection, type VisionRejection } from './rejectionMessages';
@@ -126,19 +127,41 @@ export interface VisionRawResponse {
 /**
  * Bounded attempt ladder for a network provider. Each step owns a slice of the shared
  * `VISION_TOTAL_BUDGET_MS` and receives an abort signal that fires when its slice expires,
- * so a hung upstream is actually cancelled instead of lingering in the isolate.
+ * so a hung upstream is actually cancelled instead of lingering in the isolate. A step that
+ * carries a `model` is labelled with it, so attempt logs (and the diagnostics that name the
+ * ladder) identify the model that was actually tried; a plan without model ids is labelled
+ * with the provider.
  */
-export function buildVisionSteps<T extends { timeoutMs: number }>(
+export function buildVisionSteps<T extends { timeoutMs: number; model?: string }>(
   providerLabel: string,
   plan: readonly T[],
   run: (step: T, signal: AbortSignal) => Promise<VisionRawResponse>
 ): UpstreamDeadlineStep<VisionRawResponse>[] {
-  return plan.map((step, index) => ({
-    label: `${providerLabel} attempt ${index + 1}`,
+  return plan.map((step) => ({
+    label: step.model ?? providerLabel,
     provider: providerLabel,
     timeoutMs: step.timeoutMs,
     run: (signal) => run(step, signal),
   }));
+}
+
+/**
+ * One structured log line per ladder attempt. `latencyMs` is the number to tune the slices
+ * from (set each timeout around 2-3x the observed p95), `sliceMs` is what the attempt was
+ * allowed, and `outcome`/`status` separate our own deadline from a real upstream failure.
+ * Cost is one string per attempt, and nothing here can throw into the ladder.
+ */
+export function logVisionAttempt(providerLabel: string, report: UpstreamAttemptReport): void {
+  const parts = [
+    `provider=${providerLabel}`,
+    `label=${report.label}`,
+    `attempt=${report.attempt}`,
+    `latencyMs=${report.durationMs}`,
+    `sliceMs=${report.sliceMs}`,
+    `outcome=${report.outcome}`,
+  ];
+  if (report.status !== undefined) parts.push(`status=${report.status}`);
+  console.info('[vision]', parts.join(' '));
 }
 
 /**

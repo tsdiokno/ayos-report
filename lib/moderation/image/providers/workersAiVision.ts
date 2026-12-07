@@ -20,10 +20,11 @@
  * allocation used up, unknown model id) are reported as non-retryable so the client
  * does not burn its automatic re-check on something that cannot clear.
  */
-import { WORKERS_AI_VISION_MODEL_DEFAULT } from '@/lib/constants';
+import { WORKERS_AI_VISION_MODEL_DEFAULT, WORKERS_AI_VISION_TIMEOUT_MS } from '@/lib/constants';
 import { UpstreamApiError } from '@/lib/upstreamRetry';
 import {
   buildVisionPromptText,
+  logVisionAttempt,
   parseVisionResponse,
   skipFromError,
   VISION_USER_PROMPT,
@@ -33,7 +34,6 @@ import {
   type VisionProvider,
 } from '../visionContract';
 
-const WORKERS_AI_TIMEOUT_MS = 10_000;
 const MAX_EMPTY_DETAIL_LENGTH = 120;
 
 /** Read at call time so a variable change applies without a rebuild. */
@@ -192,7 +192,7 @@ function toUpstreamError(err: unknown): UpstreamApiError {
     provider: 'Workers AI',
     attempts: 1,
     message: aborted
-      ? `timed out after ${WORKERS_AI_TIMEOUT_MS}ms`
+      ? `timed out after ${WORKERS_AI_VISION_TIMEOUT_MS}ms`
       : err instanceof Error
         ? err.message
         : String(err),
@@ -217,9 +217,11 @@ export const workersAiVisionProvider: VisionProvider = {
 
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     const upstream: { error?: unknown } = {};
+    const startedAt = Date.now();
+    let attemptOutcome: 'ok' | 'error' | 'timeout' = 'error';
     try {
       const timeoutPromise = new Promise<null>((resolve) => {
-        timeoutId = setTimeout(() => resolve(null), WORKERS_AI_TIMEOUT_MS);
+        timeoutId = setTimeout(() => resolve(null), WORKERS_AI_VISION_TIMEOUT_MS);
       });
 
       const inferencePromise = binding
@@ -231,15 +233,19 @@ export const workersAiVisionProvider: VisionProvider = {
 
       const result = await Promise.race([inferencePromise, timeoutPromise]);
       if (!result) {
+        // A raced timer, not a transport error: `env.AI.run` takes no AbortSignal, so the
+        // inference keeps running and only this handler gives up.
+        if (!upstream.error) attemptOutcome = 'timeout';
         throw (
           upstream.error ??
           new UpstreamApiError({
             provider: 'Workers AI',
             attempts: 1,
-            message: `timed out after ${WORKERS_AI_TIMEOUT_MS}ms`,
+            message: `timed out after ${WORKERS_AI_VISION_TIMEOUT_MS}ms`,
           })
         );
       }
+      attemptOutcome = 'ok';
 
       const text = extractResponseText(result);
       if (!text.trim()) {
@@ -259,6 +265,15 @@ export const workersAiVisionProvider: VisionProvider = {
       return skipFromError(normalized);
     } finally {
       if (timeoutId) clearTimeout(timeoutId);
+      // Same latency line as the network ladders, so the Workers AI branch is measured on
+      // the same scale even though it runs one attempt.
+      logVisionAttempt('Workers AI', {
+        label: model,
+        attempt: 1,
+        durationMs: Date.now() - startedAt,
+        sliceMs: WORKERS_AI_VISION_TIMEOUT_MS,
+        outcome: attemptOutcome,
+      });
     }
   },
 };

@@ -115,19 +115,44 @@ export interface UpstreamDeadlineStep<T> {
   run: (signal: AbortSignal) => Promise<T>;
 }
 
+/** Outcome of one bounded attempt. `label` is the step label (usually the model id). */
+export interface UpstreamAttemptReport {
+  label: string;
+  /** 1-based attempt counter across the whole ladder. */
+  attempt: number;
+  /** Wall-clock latency of this attempt, in milliseconds. */
+  durationMs: number;
+  /** The slice this attempt was allowed to use, in milliseconds. */
+  sliceMs: number;
+  /** `timeout` means our own deadline aborted it; `error` means the upstream threw. */
+  outcome: 'ok' | 'error' | 'timeout';
+  /** HTTP status when the transport exposed one. */
+  status?: number;
+}
+
 export interface UpstreamDeadlineOptions {
   /** Hard cap for the whole ladder, including backoff. */
   totalBudgetMs: number;
-  /** Never start an attempt with less time than this remaining. Default 1200. */
+  /**
+   * Never start an attempt with less time than this remaining. Default 1200. A caller that
+   * needs a full generation should raise it, so a slow first try cannot shrink the retry
+   * to a doomed sliver and a timed-out attempt is only retried when a full try still fits.
+   */
   minAttemptMs?: number;
-  /** Base backoff between attempts. Default 350. */
+  /** Base backoff between attempts, doubled per step. Default 350. */
   backoffMs?: number;
-  /** Adds up to 50% of `backoffMs` jitter. Default true. */
+  /** Adds up to 50% of the step backoff as jitter. Default true. */
   jitter?: boolean;
   /** Caller cancellation (modal closed, new photo). Rethrows an AbortError. */
   callerSignal?: AbortSignal;
   /** Whether an error is worth another attempt. Default `isTransientUpstreamError`. */
   isRetryable?: (err: unknown) => boolean;
+  /**
+   * Called once per started attempt with its measured latency. This is the only place a
+   * ladder is timed, so provider logs (and the p95 the slices are tuned from) have a
+   * single source instead of a stopwatch per provider.
+   */
+  onAttempt?: (report: UpstreamAttemptReport) => void;
 }
 
 export interface UpstreamDeadlineResult<T> {
@@ -186,6 +211,10 @@ export async function withUpstreamDeadline<T>(
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attemptTimedOut = false;
+    // Per-attempt deadline. Deliberately a controller + timer rather than a bare
+    // `AbortSignal.timeout(sliceMs)`: this fires at the same boundary, but it also forwards
+    // a caller abort into the in-flight request and `unref`s the timer, so an early success
+    // never leaves a live 12s timer holding the Node/vitest process open.
     const timeoutPromise = new Promise<typeof TIMED_OUT>((resolve) => {
       timer = setTimeout(() => {
         attemptTimedOut = true;
@@ -198,6 +227,10 @@ export async function withUpstreamDeadline<T>(
     });
 
     attempts += 1;
+    const startedAt = Date.now();
+    const attemptNumber = attempts;
+    let attemptOutcome: UpstreamAttemptReport['outcome'] = 'error';
+    let attemptStatus: number | undefined;
     try {
       const outcome = await Promise.race([
         (async () => step.run(controller.signal))().then(
@@ -208,19 +241,35 @@ export async function withUpstreamDeadline<T>(
       ]);
 
       if (!attemptTimedOut && outcome !== TIMED_OUT && outcome.ok) {
+        attemptOutcome = 'ok';
         return { result: outcome.value, attempts, label: step.label };
       }
 
       if (attemptTimedOut) {
+        attemptOutcome = 'timeout';
         lastError = new Error(`attempt timed out after ${sliceMs}ms`);
         lastStatus = undefined;
       } else if (outcome !== TIMED_OUT && !outcome.ok) {
+        attemptStatus = getHttpStatus(outcome.error);
         lastError = outcome.error;
-        lastStatus = getHttpStatus(outcome.error);
+        lastStatus = attemptStatus;
       }
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       callerSignal?.removeEventListener('abort', onCallerAbort);
+      // Measured latency per attempt: the datapoint the provider logs are tuned from.
+      try {
+        options.onAttempt?.({
+          label: step.label,
+          attempt: attemptNumber,
+          durationMs: Date.now() - startedAt,
+          sliceMs,
+          outcome: attemptOutcome,
+          ...(attemptStatus !== undefined ? { status: attemptStatus } : {}),
+        });
+      } catch {
+        // Observability must never break the ladder.
+      }
     }
 
     // A caller abort must win over any attempt failure: the user moved on.
@@ -241,9 +290,12 @@ export async function withUpstreamDeadline<T>(
     if (index < steps.length - 1) {
       const remainingAfter = deadline - Date.now();
       if (remainingAfter < minAttemptMs) break;
-      const jitter = options.jitter === false ? 0 : Math.random() * backoffMs * 0.5;
+      // Doubling backoff per step: retrying an overloaded model after a fixed short pause
+      // lands in the same batch. Capped so a long ladder still leaves room for its retry.
+      const stepBackoffMs = backoffMs * 2 ** index;
+      const jitter = options.jitter === false ? 0 : Math.random() * stepBackoffMs * 0.5;
       const delay = Math.min(
-        backoffMs + jitter,
+        stepBackoffMs + jitter,
         Math.max(0, remainingAfter - minAttemptMs)
       );
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));

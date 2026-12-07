@@ -13,8 +13,9 @@
  * failed first slice is retried instead of surfacing as a failed photo check.
  */
 import {
-  OPENROUTER_STEP_TIMEOUTS_MS,
   VISION_ATTEMPT_BACKOFF_MS,
+  VISION_MIN_ATTEMPT_MS,
+  VISION_STEP_TIMEOUTS_MS,
   VISION_TOTAL_BUDGET_MS,
 } from '@/lib/constants';
 import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
@@ -23,6 +24,7 @@ import {
   buildVisionMessages,
   buildVisionSteps,
   finalizeVisionResponse,
+  logVisionAttempt,
   skipFromError,
   visionConfigError,
   type VisionAnalysisOutcome,
@@ -34,10 +36,11 @@ const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const MAX_ERROR_MESSAGE_LENGTH = 160;
 
 /**
- * Slice plan for the shared ladder. Built once: it carries no configuration, and the
- * per-step timeout is the only thing the transport needs from it.
+ * Slice plan for the shared ladder: the same two full attempts Gemini gets. Built once: it
+ * carries no configuration, and the per-step timeout is the only thing the transport needs
+ * from it.
  */
-const OPENROUTER_PLAN = OPENROUTER_STEP_TIMEOUTS_MS.map((timeoutMs) => ({ timeoutMs }));
+const OPENROUTER_PLAN = VISION_STEP_TIMEOUTS_MS.map((timeoutMs) => ({ timeoutMs }));
 
 interface OpenRouterContentPart {
   type?: string;
@@ -234,9 +237,11 @@ export const openRouterVisionProvider: VisionProvider = {
         ),
         {
           totalBudgetMs: VISION_TOTAL_BUDGET_MS,
+          minAttemptMs: VISION_MIN_ATTEMPT_MS,
           backoffMs: VISION_ATTEMPT_BACKOFF_MS,
           jitter: true,
           isRetryable: isRetryableOpenRouterError,
+          onAttempt: (report) => logVisionAttempt('OpenRouter', report),
         }
       );
       return finalizeVisionResponse('OpenRouter', outcome.result);

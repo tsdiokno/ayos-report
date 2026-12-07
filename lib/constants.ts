@@ -234,26 +234,46 @@ export const GEMINI_VISION_MEDIA_RESOLUTION = (process.env.GEMINI_VISION_MEDIA_R
   .trim()
   .toLowerCase();
 
-// One wall-clock budget for the whole vision ladder (server side). Every attempt is
-// aborted when its slice expires, so the Worker never keeps paying for a hung request.
-export const VISION_TOTAL_BUDGET_MS = 12_000;
-// Per-attempt slices: two tries on the primary vision model, then the fallback model.
-export const VISION_STEP_TIMEOUTS_MS = [4_000, 3_000, 2_500] as const;
-// OpenRouter draws on third-party upstreams that queue under load and answers in one
-// non-streamed body, so its first slice gets most of the budget and one full re-try is
-// still reserved (7s + ~0.5s backoff + 4s = ~11.5s, inside the 14s client attempt).
-export const OPENROUTER_STEP_TIMEOUTS_MS = [7_000, 4_000] as const;
-export const VISION_ATTEMPT_BACKOFF_MS = 350;
+// One wall-clock budget for the whole vision ladder (server side), NOT per attempt.
+// A Worker HTTP request has no wall-clock limit while the client stays connected (only CPU
+// time is capped, and waiting on fetch does not consume it), so this cap exists to bound
+// the citizen's spinner, not the runtime. It is deliberately the sum of two full slices
+// plus backoff: a ladder that gives each attempt less than a generation takes is what
+// produced most of the 503/504 diagnostics, because we were cancelling healthy requests.
+export const VISION_TOTAL_BUDGET_MS = 26_000;
+// Per-attempt slices: a full attempt on the primary vision model, then a full attempt on
+// the fallback model (two slices, not a shrinking ladder).
+export const VISION_STEP_TIMEOUTS_MS = [12_000, 12_000] as const;
+// Never start an attempt with less room than this. Two effects: a slice is never cut down
+// to a doomed sliver after a slow first try, and a retry of a *timeout* only happens when
+// a full second try actually fits in the remaining budget.
+export const VISION_MIN_ATTEMPT_MS = 9_000;
+// Backoff between attempts (jittered by up to 50%). Retrying a 503 in 350ms landed in the
+// same overloaded window; 900ms lets one in-flight batch drain first.
+export const VISION_ATTEMPT_BACKOFF_MS = 900;
 // Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
+// Gemini per-call thinking budget. "minimal" is the lowest level and the fastest; the
+// classification only fills a small JSON object, so a long thought budget buys latency.
+// Override with GEMINI_VISION_THINKING_LEVEL=low|medium|high to A/B quality vs latency.
+export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || '')
+  .trim()
+  .toLowerCase();
+// Workers AI has no AbortSignal support on `env.AI.run`, so its attempt is a raced timer
+// rather than a ladder slice. Shared here so the surface has one timeout story.
+export const WORKERS_AI_VISION_TIMEOUT_MS = 12_000;
 
-// Client-side analyze-photo budget. Wider than the server budget so a slow ladder still
-// gets to answer over the network before the browser gives up.
-export const ANALYZE_PHOTO_CLIENT_TIMEOUT_MS = 14_000;
+// Client-side analyze-photo budget. Must outlast the whole server ladder plus network
+// overhead, otherwise the browser gives up on an answer the Worker is about to send.
+export const ANALYZE_PHOTO_CLIENT_TIMEOUT_MS = 30_000;
 // Total request passes. One automatic re-check rides out a short upstream blip; the
 // manual "Check photo again" action remains the last resort.
 export const ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS = 2;
-export const ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS = 1_200;
+export const ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS = 1_500;
+// Only spend a second pass when the first one failed FAST (Worker 5xx, rate limit, network
+// reset). Once a request has burned the full server ladder there is no point restarting it
+// automatically: the citizen gets "Check photo again" instead of a second 26s wait.
+export const ANALYZE_PHOTO_CLIENT_RETRY_MAX_ELAPSED_MS = 6_000;
 
 // Default Workers AI vision model for IMAGE_VISION_PROVIDER="workers-ai".
 // WORKERS_AI_VISION_MODEL overrides it; the override is read at call time (not module load)

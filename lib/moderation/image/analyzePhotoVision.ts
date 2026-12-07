@@ -3,11 +3,12 @@
  * spam/safety status AND anti-spam directive in ONE request) with a bounded Gemini
  * model ladder.
  *
- * The model plan and transport are Gemini-specific: the primary vision model twice, then
- * the fallback vision model. The attempt ladder itself (`buildVisionSteps`), the prompt,
- * the JSON contract, the finalizer, and the diagnostic grammar are shared with every other
- * selectable provider through `visionContract.ts`, so switching provider never changes what
- * counts as a valid civic photo and only one code path can drift.
+ * The model plan and transport are Gemini-specific: one full attempt on the primary vision
+ * model, then one full attempt on the fallback vision model (`VISION_STEP_TIMEOUTS_MS`),
+ * both inside `VISION_TOTAL_BUDGET_MS`. The attempt ladder itself (`buildVisionSteps`), the
+ * prompt, the JSON contract, the finalizer, and the diagnostic grammar are shared with
+ * every other selectable provider through `visionContract.ts`, so switching provider never
+ * changes what counts as a valid civic photo and only one code path can drift.
  *
  * Select it with `IMAGE_VISION_PROVIDER="gemini"` (the default).
  */
@@ -21,8 +22,10 @@ import {
   GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MEDIA_RESOLUTION,
   GEMINI_VISION_MODEL,
+  GEMINI_VISION_THINKING_LEVEL,
   VISION_ATTEMPT_BACKOFF_MS,
   VISION_HTTP_BACKSTOP_EXTRA_MS,
+  VISION_MIN_ATTEMPT_MS,
   VISION_STEP_TIMEOUTS_MS,
   VISION_TOTAL_BUDGET_MS,
 } from '@/lib/constants';
@@ -34,6 +37,7 @@ import {
   buildVisionSystemInstruction,
   describeVisionFailure,
   finalizeVisionResponse,
+  logVisionAttempt,
   visionConfigError,
   type VisionAnalysisOutcome,
   type VisionProvider,
@@ -59,10 +63,11 @@ function isGeminiSafetyBlock(response: GenerateContentResult): boolean {
 }
 
 /**
- * Bounded Gemini ladder: the primary vision model twice, then the fallback vision model.
+ * Bounded Gemini ladder: one full attempt on the primary vision model, then one full
+ * attempt on the fallback vision model, both under the shared wall-clock budget.
  *
  * `GEMINI_VISION_FALLBACK_MODEL` defaults to the primary model, so the default ladder is
- * three attempts of the same light model; point it at a lighter `-lite` model to widen
+ * two attempts of the same light model; point it at a lighter `-lite` model to widen
  * coverage. It must never resolve to the heavy text model (`GEMINI_MODEL`).
  */
 function buildVisionModelLadder(): VisionModelStep[] {
@@ -73,6 +78,25 @@ function buildVisionModelLadder(): VisionModelStep[] {
     model: index === lastIndex ? fallback : primary,
     timeoutMs,
   }));
+}
+
+/**
+ * Thinking budget for the classification call. `minimal` is the lowest level the SDK
+ * exposes and the fastest: the call only fills a small JSON object, so thought tokens buy
+ * latency and nothing else. `GEMINI_VISION_THINKING_LEVEL` overrides it (read at module
+ * load, `minimal|low|medium|high`); an unrecognized or blank value keeps the fastest default.
+ */
+function visionThinkingLevel(): ThinkingLevel {
+  switch (GEMINI_VISION_THINKING_LEVEL) {
+    case 'low':
+      return ThinkingLevel.LOW;
+    case 'medium':
+      return ThinkingLevel.MEDIUM;
+    case 'high':
+      return ThinkingLevel.HIGH;
+    default:
+      return ThinkingLevel.MINIMAL;
+  }
 }
 
 /**
@@ -120,6 +144,7 @@ export async function runSingleCallVisionAnalysis(params: {
     // Optional token cap for the image part (see `visionMediaResolution`). Unset keeps the
     // model default; the 384 px analysis frame already bounds the image content.
     const mediaResolution = visionMediaResolution();
+    const thinkingLevel = visionThinkingLevel();
 
     let raw: VisionRawResponse;
     try {
@@ -138,7 +163,7 @@ export async function runSingleCallVisionAnalysis(params: {
           },
           config: {
             systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            thinkingConfig: { thinkingLevel },
             responseMimeType: 'application/json',
             maxOutputTokens: 250,
             responseSchema: {
@@ -171,8 +196,10 @@ export async function runSingleCallVisionAnalysis(params: {
 
       const outcome = await withUpstreamDeadline('Gemini', steps, {
         totalBudgetMs: VISION_TOTAL_BUDGET_MS,
+        minAttemptMs: VISION_MIN_ATTEMPT_MS,
         backoffMs: VISION_ATTEMPT_BACKOFF_MS,
         jitter: true,
+        onAttempt: (report) => logVisionAttempt('Gemini', report),
       });
       raw = outcome.result;
     } catch (err) {

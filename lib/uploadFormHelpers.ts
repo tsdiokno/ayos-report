@@ -8,6 +8,7 @@ import {
 import {
   ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS,
   ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS,
+  ANALYZE_PHOTO_CLIENT_RETRY_MAX_ELAPSED_MS,
   ANALYZE_PHOTO_CLIENT_TIMEOUT_MS,
   DEFAULT_FIX_QUORUM,
   DEFAULT_PH_COORDS,
@@ -610,9 +611,12 @@ export async function requestPhotoAnalysis(
 /**
  * Runs the photo check with a bounded deadline and one automatic re-check.
  *
- * The server already retries inside its own vision budget, so a second pass here only
- * covers transport blips and a Worker that never answered. Throttle and local rate-limit
- * failures return immediately: retrying those would deepen the spike.
+ * The server already retries inside its own vision budget (two full attempts, up to
+ * `VISION_TOTAL_BUDGET_MS`), so a second pass here only covers a Worker that failed fast:
+ * a 5xx, a rate limit, or a transport blip. A pass that already burned the budget is
+ * reported immediately, because restarting it would park the citizen in the spinner for a
+ * second full ladder. Throttle and local rate-limit failures also return immediately:
+ * retrying those would deepen the spike.
  */
 export async function requestPhotoAnalysisWithRetry(
   input: Parameters<typeof requestPhotoAnalysis>[0],
@@ -621,21 +625,31 @@ export async function requestPhotoAnalysisWithRetry(
     attempts?: number;
     timeoutMs?: number;
     backoffMs?: number;
+    /** Skip the automatic re-check when the previous pass took at least this long. */
+    maxElapsedMs?: number;
   } = {}
 ): Promise<PhotoAnalysisResult> {
   const attempts = Math.max(1, options.attempts ?? ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS);
   const backoffMs = Math.max(0, options.backoffMs ?? ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS);
+  const maxElapsedMs = Math.max(
+    0,
+    options.maxElapsedMs ?? ANALYZE_PHOTO_CLIENT_RETRY_MAX_ELAPSED_MS
+  );
 
   let last: PhotoAnalysisResult | null = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (options.signal?.aborted) throw makePhotoAnalysisAbortError();
+    const startedAt = Date.now();
     const result = await requestPhotoAnalysis(input, options.signal, options.timeoutMs);
+    const elapsedMs = Date.now() - startedAt;
     last = result;
 
     if (result.ok || result.rejected || !result.retryable) return result;
 
     const retryableUpstream = !result.retryReason || result.retryReason === 'upstream';
-    if (!retryableUpstream || attempt >= attempts) return result;
+    // A pass that spent the whole server ladder (or the whole client deadline) already
+    // answered "upstream unavailable"; hand it to "Check photo again" instead of looping.
+    if (!retryableUpstream || elapsedMs >= maxElapsedMs || attempt >= attempts) return result;
 
     const baseDelay =
       result.retryAfterMs && result.retryAfterMs > 0
