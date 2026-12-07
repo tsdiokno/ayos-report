@@ -35,7 +35,8 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const [dateReferenceNowMs, setDateReferenceNowMs] = useState<number>(0);
   const [customDateFrom, setCustomDateFrom] = useState('');
   const [customDateTo, setCustomDateTo] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('most_upvotes');
+  // Reverse chronological is the default feed order; other sorts are explicit opt-ins.
+  const [sortMode, setSortMode] = useState<SortMode>('recent');
 
   const handleSetDatePreset = useCallback((nextPreset: DateRangePreset) => {
     setDateReferenceNowMs(Date.now());
@@ -63,7 +64,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     setGeoFilter(null);
     setNearMeStatus('idle');
     setActivePreset((prev) => (prev === 'near_me' ? 'all' : prev));
-    setSortMode((prev) => (prev === 'nearest' ? 'most_upvotes' : prev));
+    setSortMode((prev) => (prev === 'nearest' ? 'recent' : prev));
   }, []);
 
   const handleSelectRegion = useCallback(
@@ -135,7 +136,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     setDatePreset('all');
     setCustomDateFrom('');
     setCustomDateTo('');
-    setSortMode('most_upvotes');
+    setSortMode('recent');
   }, [clearAdministrativeGeography]);
 
   const handleSelectPreset = useCallback(
@@ -182,7 +183,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     setDatePreset('all');
     setCustomDateFrom('');
     setCustomDateTo('');
-    setSortMode('most_upvotes');
+    setSortMode('recent');
     setGeoFilter(null);
     setNearMeStatus('idle');
     if (activePreset === 'near_me') {

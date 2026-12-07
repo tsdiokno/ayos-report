@@ -151,7 +151,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
   const activeFiltersCount = [
     statusFilter !== 'all',
-    sortMode !== 'most_upvotes',
+    sortMode !== 'recent',
     selectedRegion !== 'all',
     selectedCity !== 'all',
     selectedBarangay !== 'all',
@@ -414,17 +414,17 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               />
             )}
 
-            {sortMode !== 'most_upvotes' && (
+            {sortMode !== 'recent' && (
               <FilterChip
                 label={`Order: ${
-                  sortMode === 'recent'
-                    ? 'Newest'
+                  sortMode === 'most_upvotes'
+                    ? 'Top Voted'
                     : sortMode === 'nearest'
                     ? 'Nearest'
                     : 'Dangerous'
                 }`}
                 tone={sortMode === 'critical' ? 'danger' : 'yellow'}
-                onRemove={() => setSortMode('most_upvotes')}
+                onRemove={() => setSortMode('recent')}
                 removeAriaLabel="Reset sort mode"
               />
             )}

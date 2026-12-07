@@ -73,7 +73,7 @@ const STATUS_LABELS: Record<'active' | 'resolved', string> = {
 };
 
 const SORT_LABELS: Partial<Record<FilterPresetFilters['sortMode'], string>> = {
-  recent: 'Newest',
+  most_upvotes: 'Top Voted',
   nearest: 'Nearest',
   critical: 'Dangerous',
 };
