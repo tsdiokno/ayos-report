@@ -26,6 +26,7 @@ import {
   VISION_ATTEMPT_BACKOFF_MS,
   VISION_HTTP_BACKSTOP_EXTRA_MS,
   VISION_MIN_ATTEMPT_MS,
+  VISION_OPTIONAL_CONFIG_RETRY_TTL_MS,
   VISION_STEP_TIMEOUTS_MS,
   VISION_TOTAL_BUDGET_MS,
 } from '@/lib/constants';
@@ -129,6 +130,128 @@ function visionMediaResolution(): { level: PartMediaResolutionLevel } | undefine
   }
 }
 
+/**
+ * The capability-dependent fields of the request. Everything else (image, prompt, JSON
+ * schema) is what the analysis actually means; these two only tune cost and latency, so they
+ * are the only fields that may be dropped to rescue a rejected request.
+ */
+interface VisionOptionalConfig {
+  thinkingLevel: ThinkingLevel;
+  mediaResolution?: { level: PartMediaResolutionLevel };
+}
+
+interface VisionRequestParams {
+  ai: GoogleGenAI;
+  model: string;
+  mimeType: string;
+  base64: string;
+  systemInstruction: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+  /** `null` omits `thinkingConfig` and the per-part `mediaResolution` entirely. */
+  optionalConfig: VisionOptionalConfig | null;
+}
+
+function buildVisionRequest(params: VisionRequestParams) {
+  const { optionalConfig } = params;
+  return params.ai.models.generateContent({
+    model: params.model,
+    contents: {
+      parts: [
+        {
+          inlineData: { mimeType: params.mimeType, data: params.base64 },
+          // Same image token budget as the frame the client already bounded.
+          ...(optionalConfig?.mediaResolution
+            ? { mediaResolution: optionalConfig.mediaResolution }
+            : {}),
+        },
+        { text: VISION_USER_PROMPT },
+      ],
+    },
+    config: {
+      systemInstruction: params.systemInstruction,
+      ...(optionalConfig
+        ? { thinkingConfig: { thinkingLevel: optionalConfig.thinkingLevel } }
+        : {}),
+      responseMimeType: 'application/json',
+      maxOutputTokens: 250,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          safetyAndSpamStatus: { type: Type.STRING, enum: [...AnalyzePhotoSafetySpamStatuses] },
+          spamConfidence: { type: Type.NUMBER },
+          rejectionReason: { type: Type.STRING },
+          category: { type: Type.STRING, enum: [...ISSUE_CATEGORIES] },
+          description: { type: Type.STRING },
+          visualEnvironment: {
+            type: Type.STRING,
+            enum: [...AnalyzePhotoVisualEnvironments],
+          },
+          visualContextEvidence: { type: Type.STRING },
+        },
+        required: ['safetyAndSpamStatus', 'category', 'description'],
+      },
+      abortSignal: params.signal,
+      httpOptions: visionHttpOptions(params.timeoutMs),
+    },
+  });
+}
+
+function toVisionRawResponse(response: GenerateContentResult): VisionRawResponse {
+  return {
+    text: response.text ?? '',
+    terminalRejection: isGeminiSafetyBlock(response)
+      ? mapStatusToRejection('unsafe_or_explicit')
+      : undefined,
+  };
+}
+
+/** When this isolate last saw the optional config rejected (0 = never). */
+let optionalConfigRejectedAt = 0;
+
+function optionalConfigSuppressed(): boolean {
+  return (
+    optionalConfigRejectedAt !== 0 &&
+    Date.now() - optionalConfigRejectedAt < VISION_OPTIONAL_CONFIG_RETRY_TTL_MS
+  );
+}
+
+function isRequestRejection(err: unknown): boolean {
+  return (err as { status?: unknown } | null)?.status === 400;
+}
+
+/**
+ * One bounded attempt: the request as configured, or — when Gemini answers 400
+ * INVALID_ARGUMENT — the identical request with the optional fields dropped.
+ *
+ * A 400 on this call means the request body was rejected, and the only capability-dependent
+ * fields in it are `thinkingConfig.thinkingLevel` and the per-part `mediaResolution`. A model
+ * that does not accept one of them must not block the citizen's photo, so the retry removes
+ * exactly those two and keeps the image, prompt, schema, and grammar intact: the ladder still
+ * sees one attempt, and the outcome still flows through the shared finalizer. The verdict is
+ * remembered for the isolate only when dropping them actually fixed the request, so a 400 that
+ * is really about the image or the schema never poisons the tuning for later checks.
+ */
+async function requestVisionAnalysis(params: VisionRequestParams): Promise<VisionRawResponse> {
+  if (optionalConfigSuppressed()) {
+    return toVisionRawResponse(await buildVisionRequest({ ...params, optionalConfig: null }));
+  }
+  try {
+    return toVisionRawResponse(await buildVisionRequest(params));
+  } catch (err) {
+    if (!isRequestRejection(err)) throw err;
+    // A second rejection propagates untouched: the payload itself is wrong, and the ladder's
+    // diagnostic now carries Gemini's own message.
+    const degraded = await buildVisionRequest({ ...params, optionalConfig: null });
+    optionalConfigRejectedAt = Date.now();
+    console.warn(
+      '[vision] provider=Gemini rejected the optional request config; omitting thinkingConfig/mediaResolution for this isolate:',
+      describeVisionFailure(err)
+    );
+    return toVisionRawResponse(degraded);
+  }
+}
+
 export async function runSingleCallVisionAnalysis(params: {
   mimeType: string;
   base64: string;
@@ -143,56 +266,25 @@ export async function runSingleCallVisionAnalysis(params: {
     const systemInstruction = buildVisionSystemInstruction();
     // Optional token cap for the image part (see `visionMediaResolution`). Unset keeps the
     // model default; the 384 px analysis frame already bounds the image content.
-    const mediaResolution = visionMediaResolution();
-    const thinkingLevel = visionThinkingLevel();
+    const optionalConfig: VisionOptionalConfig = {
+      thinkingLevel: visionThinkingLevel(),
+      mediaResolution: visionMediaResolution(),
+    };
 
     let raw: VisionRawResponse;
     try {
-      const steps = buildVisionSteps('Gemini', buildVisionModelLadder(), async (step, signal) => {
-        const response = await ai.models.generateContent({
+      const steps = buildVisionSteps('Gemini', buildVisionModelLadder(), (step, signal) =>
+        requestVisionAnalysis({
+          ai,
           model: step.model,
-          contents: {
-            parts: [
-              {
-                inlineData: { mimeType: params.mimeType, data: params.base64 },
-                // Same image token budget as the frame the client already bounded.
-                ...(mediaResolution ? { mediaResolution } : {}),
-              },
-              { text: VISION_USER_PROMPT },
-            ],
-          },
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel },
-            responseMimeType: 'application/json',
-            maxOutputTokens: 250,
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                safetyAndSpamStatus: { type: Type.STRING, enum: [...AnalyzePhotoSafetySpamStatuses] },
-                spamConfidence: { type: Type.NUMBER },
-                rejectionReason: { type: Type.STRING },
-                category: { type: Type.STRING, enum: [...ISSUE_CATEGORIES] },
-                description: { type: Type.STRING },
-                visualEnvironment: {
-                  type: Type.STRING,
-                  enum: [...AnalyzePhotoVisualEnvironments],
-                },
-                visualContextEvidence: { type: Type.STRING },
-              },
-              required: ['safetyAndSpamStatus', 'category', 'description'],
-            },
-            abortSignal: signal,
-            httpOptions: visionHttpOptions(step.timeoutMs),
-          },
-        });
-        return {
-          text: response.text ?? '',
-          terminalRejection: isGeminiSafetyBlock(response)
-            ? mapStatusToRejection('unsafe_or_explicit')
-            : undefined,
-        };
-      });
+          mimeType: params.mimeType,
+          base64: params.base64,
+          systemInstruction,
+          timeoutMs: step.timeoutMs,
+          signal,
+          optionalConfig,
+        })
+      );
 
       const outcome = await withUpstreamDeadline('Gemini', steps, {
         totalBudgetMs: VISION_TOTAL_BUDGET_MS,
@@ -268,6 +360,14 @@ export function setCachedAnalyzePhotoResult(
 
 export function clearAnalyzePhotoCacheForTests() {
   analyzePhotoCache.clear();
+}
+
+/**
+ * Test hook: forget the sticky optional-config rejection. The flag lives for the isolate, so
+ * a suite that exercises a 400 must clear it or later cases inherit the suppression.
+ */
+export function resetVisionOptionalConfigForTests() {
+  optionalConfigRejectedAt = 0;
 }
 
 

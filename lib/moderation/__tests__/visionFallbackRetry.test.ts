@@ -19,6 +19,7 @@ import {
 import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import {
   clearAnalyzePhotoCacheForTests,
+  resetVisionOptionalConfigForTests,
   runSingleCallVisionAnalysis,
 } from '../image/analyzePhotoVision';
 
@@ -140,6 +141,8 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     generateContentMock.mockReset();
     process.env.GEMINI_API_KEY = 'gem-test';
     clearAnalyzePhotoCacheForTests();
+    // The optional-config rejection is sticky per isolate, so it must not leak between cases.
+    resetVisionOptionalConfigForTests();
   });
 
   afterEach(() => {
@@ -226,6 +229,98 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
       expect(visionLines[0]).toContain('latencyMs=');
     } finally {
       infoSpy.mockRestore();
+    }
+  });
+
+  it('retries a rejected request without the optional config so a model mismatch cannot block a photo', async () => {
+    // A 400 INVALID_ARGUMENT names a capability-dependent field (`thinking_level`,
+    // `media_resolution`). That is a property of the model, not of the photo, so the same
+    // attempt is re-issued with only those fields removed.
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      generateContentMock.mockRejectedValueOnce(
+        Object.assign(new Error('INVALID_ARGUMENT: thinking_level is not supported'), {
+          status: 400,
+        })
+      );
+      generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-e').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('valid');
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+
+      const [firstCall, retryCall] = generateContentMock.mock.calls.map((call) => call[0]);
+      expect(retryCall.model).toBe(firstCall.model);
+      if (!GEMINI_VISION_THINKING_LEVEL) {
+        expect(firstCall.config.thinkingConfig).toEqual({ thinkingLevel: ThinkingLevel.MINIMAL });
+      }
+      expect(retryCall.config.thinkingConfig).toBeUndefined();
+      // Only the optional fields are dropped: the image part, prompt, and JSON contract stay.
+      expect(retryCall.contents.parts).toHaveLength(2);
+      expect(retryCall.config.responseSchema).toEqual(firstCall.config.responseSchema);
+      expect(retryCall.config.responseMimeType).toBe('application/json');
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('stops sending the optional config once the model has rejected it', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      generateContentMock.mockRejectedValueOnce(
+        Object.assign(new Error('INVALID_ARGUMENT: thinking_level is not supported'), {
+          status: 400,
+        })
+      );
+      generateContentMock.mockResolvedValue({ text: VALID_VISION_JSON });
+
+      await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-f').toString('base64'),
+      });
+      generateContentMock.mockClear();
+
+      // Second photo check in the same isolate: no wasted rejected round-trip.
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-g').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('valid');
+      expect(generateContentMock).toHaveBeenCalledTimes(1);
+      expect(generateContentMock.mock.calls[0][0].config.thinkingConfig).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('reports what Gemini objected to when the request is rejected even without the optional config', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      generateContentMock.mockRejectedValue(
+        Object.assign(new Error('INVALID_ARGUMENT: invalid inline_data'), { status: 400 })
+      );
+
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-h').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('skipped');
+      if (outcome.status === 'skipped') {
+        // Shared grammar, plus the upstream detail that makes a 400 actionable.
+        expect(outcome.diagnostic).toContain('Gemini HTTP 400 after 1 attempt');
+        expect(outcome.diagnostic).toContain('invalid inline_data');
+      }
+      // One attempt plus one degraded retry inside it: a 400 is never re-run on another model.
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

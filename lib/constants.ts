@@ -255,10 +255,19 @@ export const VISION_ATTEMPT_BACKOFF_MS = 900;
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
 // Gemini per-call thinking budget. "minimal" is the lowest level and the fastest; the
 // classification only fills a small JSON object, so a long thought budget buys latency.
-// Override with GEMINI_VISION_THINKING_LEVEL=low|medium|high to A/B quality vs latency.
+// Override with GEMINI_VISION_THINKING_LEVEL=minimal|low|medium|high to A/B quality vs
+// latency. Not every vision model accepts every level, which is why a rejected level is
+// recovered instead of failing the check (see VISION_OPTIONAL_CONFIG_RETRY_TTL_MS).
 export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || '')
   .trim()
   .toLowerCase();
+// How long a Worker isolate remembers that the vision model rejected the optional request
+// config (`thinkingConfig.thinkingLevel` and the per-part `mediaResolution`). Those two are
+// the only capability-dependent fields in the request — the prompt, JSON schema, and image
+// are what the analysis means — so a 400 INVALID_ARGUMENT on them is a property of the
+// model, not of the photo. The provider retries the identical request once without them, then
+// omits them for this TTL instead of paying a rejected round-trip on every photo check.
+export const VISION_OPTIONAL_CONFIG_RETRY_TTL_MS = 30 * 60_000;
 // Workers AI has no AbortSignal support on `env.AI.run`, so its attempt is a raced timer
 // rather than a ladder slice. Shared here so the surface has one timeout story.
 export const WORKERS_AI_VISION_TIMEOUT_MS = 12_000;

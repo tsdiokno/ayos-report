@@ -25,6 +25,13 @@ import { mapStatusToRejection, type VisionRejection } from './rejectionMessages'
 /** Confidence required before a non-civic verdict is allowed to reject a photo. */
 const VISION_CONFIDENCE_THRESHOLD = 0.7;
 
+/**
+ * Longest upstream detail appended to a diagnostic. A rejected request body names the
+ * offending field, so that text is what makes a 400 actionable; the cap keeps the banner's
+ * fine print (and the bug report line) readable.
+ */
+const VISION_DIAGNOSTIC_DETAIL_MAX = 220;
+
 export type VisionProviderId = 'gemini' | 'openrouter' | 'workers-ai';
 
 export const VISION_PROVIDER_IDS: readonly VisionProviderId[] = [
@@ -74,10 +81,15 @@ export interface VisionProvider {
  */
 export function describeVisionFailure(err: unknown): string {
   const base = describeUpstreamError(err);
-  if (err instanceof UpstreamApiError && err.status === undefined && err.message) {
-    return `${base} (${err.message})`;
-  }
-  return base;
+  if (!(err instanceof UpstreamApiError)) return base;
+  const detail = (err.message || '').trim().slice(0, VISION_DIAGNOSTIC_DETAIL_MAX);
+  if (!detail) return base;
+  // A 400 is *our* request body being rejected, and the upstream message names the offending
+  // field ("thinking_level is not supported", "invalid inline_data", ...). A bare
+  // "HTTP 400 after 1 attempt" cannot be actioned, so the detail rides along. A 5xx or a rate
+  // limit keeps the terse grammar: that message is transport noise, not something to fix.
+  const isPayloadRejection = err.status === 400;
+  return err.status === undefined || isPayloadRejection ? `${base} (${detail})` : base;
 }
 
 /** Builds a `skipped` outcome from any thrown error with the shared grammar. */
