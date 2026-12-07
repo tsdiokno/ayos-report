@@ -10,6 +10,7 @@ import {
   UrbanReport,
 } from '@/lib/types';
 import { getCityByName } from '@/lib/phLocations';
+import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import { getCoordinatesForReport, getDistanceKm } from '@/lib/photoMetadata';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import type { FilterPresetFilters } from '@/lib/filterPresets';
@@ -112,7 +113,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
         applyGeoFilter({
           lat: position.coords.latitude,
           lng: position.coords.longitude,
-          radiusKm: 8,
+          radiusKm: NEAR_ME_RADIUS_KM,
           source: 'gps',
         });
       },

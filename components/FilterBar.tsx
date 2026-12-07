@@ -372,7 +372,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <MapPin className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
               <span className="text-stone-800 font-semibold truncate">
-                Within <span className="tabular-nums font-bold">{geoFilter.radiusKm} km</span> of{' '}
+                Near{' '}
                 {geoFilter.source === 'gps'
                   ? 'your current location'
                   : geoFilter.label || 'pinned neighborhood'}
@@ -394,7 +394,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 shape="square"
                 onClick={onClearGeoFilter}
                 className="w-6 h-6 text-stone-500 hover:text-stone-950"
-                aria-label="Clear location radius"
+                aria-label="Clear location filter"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
