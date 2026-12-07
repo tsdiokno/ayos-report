@@ -18,8 +18,10 @@ import {
   assertArtifactWithinBudget,
   buildEncodePlan,
   computeAnalysisFrame,
-  fitsBudget,
+  decideBudgetedAttempt,
+  ImageBudgetError,
   type AnalysisFrameOptions,
+  type BudgetedAttempt,
   type ImageEncodeFormat,
 } from './imageBudget';
 
@@ -140,16 +142,20 @@ interface BudgetedEncodeResult {
 }
 
 /**
- * Walks the scale/quality plan and returns the first encode that fits the hard
- * ceiling (best quality at or under target wins), otherwise the smallest attempt.
- * Throws when the browser cannot produce a supported, in-budget encoding.
+ * Walks the scale/quality plan and returns the first encode that fits the hard ceiling
+ * (best quality at or under target wins), otherwise the smallest attempt that still fits
+ * it. Throws a typed budget error when the whole plan stays above the ceiling: the ladder
+ * must always descend far enough to converge, and nothing over budget may leave the client
+ * because the presign cap and the inline report body both assume that ceiling.
  */
 async function encodeWithinBudget(
   img: HTMLImageElement,
   options: BudgetedEncodeOptions
 ): Promise<BudgetedEncodeResult> {
   const plan = buildEncodePlan(options.scales, options.qualities);
+  const hardBudget = { maxBytes: options.hardMaxBytes, maxChars: options.maxChars };
   let best: BudgetedEncodeResult | null = null;
+  let smallest: BudgetedAttempt | null = null;
   let webpSupported = true;
 
   for (const step of plan) {
@@ -167,6 +173,12 @@ async function encodeWithinBudget(
         continue;
       }
 
+      const measured: BudgetedAttempt = {
+        bytes: attempt.blob.size,
+        chars: attempt.dataUrl.length,
+      };
+      if (!smallest || measured.bytes < smallest.bytes) smallest = measured;
+
       const candidate: BudgetedEncodeResult = {
         blob: attempt.blob,
         dataUrl: attempt.dataUrl,
@@ -177,13 +189,9 @@ async function encodeWithinBudget(
         cropped,
       };
 
-      const fitsHard = fitsBudget(
-        { bytes: attempt.blob.size, chars: attempt.dataUrl.length },
-        { maxBytes: options.hardMaxBytes, maxChars: options.maxChars }
-      );
-
-      if (fitsHard && candidate.withinTarget) return candidate;
-      if (fitsHard && (!best || attempt.blob.size < best.blob.size)) best = candidate;
+      const decision = decideBudgetedAttempt(measured, hardBudget, options.targetBytes);
+      if (decision === 'accept') return candidate;
+      if (decision === 'keep' && (!best || attempt.blob.size < best.blob.size)) best = candidate;
     }
 
     // Release the canvas before the next attempt (mobile memory pressure).
@@ -191,8 +199,10 @@ async function encodeWithinBudget(
     canvas.height = 0;
   }
 
+  // Over the preferred target but inside the ceiling is still shippable; over the ceiling is
+  // not, so name the smallest artifact we could produce instead of a generic failure.
   if (best) return best;
-  throw new Error('This browser could not compress the photo. Please try a different image.');
+  throw new ImageBudgetError('upload photo', smallest ?? { bytes: 0, chars: 0 }, hardBudget);
 }
 
 function loadImageFromFile(file: File): Promise<HTMLImageElement> {

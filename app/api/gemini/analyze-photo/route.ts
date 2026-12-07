@@ -268,6 +268,9 @@ export async function POST(req: NextRequest) {
       mimeType: parsedImage.mimeType,
       base64: parsedImage.base64,
       bytes: parsedImage.bytes,
+      // A closed modal / new photo aborts the in-flight generation instead of billing a
+      // response nobody will read.
+      callerSignal: req.signal,
     });
 
     if (vision.status === 'skipped') {

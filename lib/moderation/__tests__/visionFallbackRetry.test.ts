@@ -23,6 +23,10 @@ import {
   resetVisionOptionalConfigForTests,
   runSingleCallVisionAnalysis,
 } from '../image/analyzePhotoVision';
+import {
+  buildGeminiSystemInstruction,
+  buildVisionSystemInstruction,
+} from '../image/visionContract';
 
 const VALID_VISION_JSON = JSON.stringify({
   safetyAndSpamStatus: 'valid_civic_issue',
@@ -221,10 +225,11 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
         });
       }
 
-      // One latency line per attempt, which is what the slices are tuned from.
+      // One latency line per attempt, which is what the slices are tuned from. Filtered to the
+      // per-attempt lines (latencyMs=) so the separate success usage ledger does not count here.
       const visionLines = infoSpy.mock.calls
         .map((call) => call.map(String).join(' '))
-        .filter((line) => line.includes('[vision]'));
+        .filter((line) => line.includes('[vision]') && line.includes('latencyMs='));
       expect(visionLines).toHaveLength(2);
       expect(visionLines[0]).toContain('provider=Gemini');
       expect(visionLines[0]).toContain('latencyMs=');
@@ -414,5 +419,52 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     for (const call of generateContentMock.mock.calls) {
       expect(call[0].config.maxOutputTokens).toBe(VISION_MAX_OUTPUT_TOKENS);
     }
+  });
+
+  it('logs the token ledger for a usable reply so per-check cost is measurable', async () => {
+    // Phase B: the success line is the number the config is tuned from. Without it the only
+    // usage data came from unusable replies (via replyDetail), which is exactly backwards.
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      generateContentMock.mockResolvedValueOnce({
+        text: VALID_VISION_JSON,
+        usageMetadata: {
+          promptTokenCount: 1850,
+          candidatesTokenCount: 150,
+          thoughtsTokenCount: 40,
+          totalTokenCount: 2040,
+        },
+      });
+
+      const outcome = await runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-m').toString('base64'),
+      });
+
+      expect(outcome.status).toBe('valid');
+      const usageLine = infoSpy.mock.calls
+        .map((call) => call.map(String).join(' '))
+        .find((line) => line.includes('[vision]') && line.includes('usage=ok'));
+      expect(usageLine).toBeDefined();
+      expect(usageLine).toContain('prompt=1850');
+      expect(usageLine).toContain('thoughts=40');
+      expect(usageLine).toContain('out=150');
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
+  it('uses the trimmed Gemini system instruction that omits the duplicated taxonomy prose', () => {
+    // Gemini enforces the enums through responseSchema, so the prose copy is redundant input
+    // tokens. Prompt-only providers still need the full lists, so both must exist and differ.
+    const full = buildVisionSystemInstruction();
+    const gemini = buildGeminiSystemInstruction();
+    expect(full).toContain('roads_potholes');
+    expect(full).toContain('narrow_alley_eskinita');
+    expect(gemini).not.toContain('roads_potholes');
+    expect(gemini).not.toContain('narrow_alley_eskinita');
+    // Both keep the untrusted-pixels hardening, which is what the schema cannot express.
+    expect(gemini).toContain('untrusted pixels');
+    expect(full).toContain('untrusted pixels');
   });
 });

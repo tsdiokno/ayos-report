@@ -22,6 +22,7 @@ import {
   GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MEDIA_RESOLUTION,
   GEMINI_VISION_MODEL,
+  GEMINI_VISION_THINKING_BUDGET,
   GEMINI_VISION_THINKING_LEVEL,
   VISION_ATTEMPT_BACKOFF_MS,
   VISION_HTTP_BACKSTOP_EXTRA_MS,
@@ -35,12 +36,13 @@ import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import { mapStatusToRejection } from './rejectionMessages';
 import {
   VISION_USER_PROMPT,
+  buildGeminiSystemInstruction,
   buildVisionSteps,
-  buildVisionSystemInstruction,
   describeVisionFailure,
   finalizeVisionResponse,
   hasUsableVisionPayload,
   logVisionAttempt,
+  logVisionUsage,
   visionConfigError,
   type VisionAnalysisOutcome,
   type VisionProvider,
@@ -170,12 +172,29 @@ function visionMediaResolution(): { level: PartMediaResolutionLevel } | undefine
 
 /**
  * The capability-dependent fields of the request. Everything else (image, prompt, JSON
- * schema) is what the analysis actually means; these two only tune cost and latency, so they
- * are the only fields that may be dropped to rescue a rejected request.
+ * schema) is what the analysis actually means; these only tune cost and latency, so they are
+ * the only fields that may be dropped to rescue a rejected request. `thinkingLevel` and
+ * `thinkingBudget` are mutually exclusive on the wire: `buildThinkingConfig` emits exactly one.
  */
 interface VisionOptionalConfig {
-  thinkingLevel: ThinkingLevel;
+  thinkingLevel?: ThinkingLevel;
+  thinkingBudget?: number;
   mediaResolution?: { level: PartMediaResolutionLevel };
+}
+
+/**
+ * One thinking control per request. `thinkingBudget` (when set via
+ * `GEMINI_VISION_THINKING_BUDGET`) replaces `thinkingLevel`, because Gemini rejects a
+ * `thinkingConfig` that carries both.
+ */
+function buildThinkingConfig(optionalConfig: VisionOptionalConfig) {
+  if (optionalConfig.thinkingBudget !== undefined) {
+    return { thinkingBudget: optionalConfig.thinkingBudget };
+  }
+  if (optionalConfig.thinkingLevel !== undefined) {
+    return { thinkingLevel: optionalConfig.thinkingLevel };
+  }
+  return undefined;
 }
 
 interface VisionRequestParams {
@@ -192,6 +211,7 @@ interface VisionRequestParams {
 
 function buildVisionRequest(params: VisionRequestParams) {
   const { optionalConfig } = params;
+  const thinkingConfig = optionalConfig ? buildThinkingConfig(optionalConfig) : undefined;
   return params.ai.models.generateContent({
     model: params.model,
     contents: {
@@ -208,9 +228,7 @@ function buildVisionRequest(params: VisionRequestParams) {
     },
     config: {
       systemInstruction: params.systemInstruction,
-      ...(optionalConfig
-        ? { thinkingConfig: { thinkingLevel: optionalConfig.thinkingLevel } }
-        : {}),
+      ...(thinkingConfig ? { thinkingConfig } : {}),
       responseMimeType: 'application/json',
       // Thoughts share this cap, so it must clear a thinking burst before the JSON object is
       // written; a cap sized for the JSON alone truncates the reply mid-object.
@@ -237,15 +255,32 @@ function buildVisionRequest(params: VisionRequestParams) {
   });
 }
 
-function toVisionRawResponse(response: GenerateContentResult): VisionRawResponse {
+/**
+ * Normalized token counts from a Gemini reply. Gemini does not break the image out of the
+ * prompt total, so `promptTokens` is image + text + schema.
+ */
+function readUsage(response: GenerateContentResult) {
+  const usage = response.usageMetadata;
+  return {
+    promptTokens: usage?.promptTokenCount,
+    outputTokens: usage?.candidatesTokenCount,
+    thoughtTokens: usage?.thoughtsTokenCount,
+    totalTokens: usage?.totalTokenCount,
+  };
+}
+
+function toVisionRawResponse(response: GenerateContentResult, model: string): VisionRawResponse {
   const text = response.text ?? '';
   const terminalRejection = isGeminiSafetyBlock(response)
     ? mapStatusToRejection('unsafe_or_explicit')
     : undefined;
   const raw: VisionRawResponse = { text, terminalRejection };
-  // Built only for an unusable reply: that is the only path that reads it (the finalizer
-  // appends it to "no JSON object" / "empty response").
-  if (!terminalRejection && !hasUsableVisionPayload(text)) {
+  if (!terminalRejection && hasUsableVisionPayload(text)) {
+    // Per-check cost ledger: the number Phase B is tuned from, read back with `wrangler tail`.
+    logVisionUsage('Gemini', { model, ...readUsage(response) });
+  } else if (!terminalRejection) {
+    // Built only for an unusable reply: that is the only path that reads it (the finalizer
+    // appends it to "no JSON object" / "empty response").
     raw.replyDetail = describeReplyDetail(response);
   }
   return raw;
@@ -279,10 +314,13 @@ function isRequestRejection(err: unknown): boolean {
  */
 async function requestVisionAnalysis(params: VisionRequestParams): Promise<VisionRawResponse> {
   if (optionalConfigSuppressed()) {
-    return toVisionRawResponse(await buildVisionRequest({ ...params, optionalConfig: null }));
+    return toVisionRawResponse(
+      await buildVisionRequest({ ...params, optionalConfig: null }),
+      params.model
+    );
   }
   try {
-    return toVisionRawResponse(await buildVisionRequest(params));
+    return toVisionRawResponse(await buildVisionRequest(params), params.model);
   } catch (err) {
     if (!isRequestRejection(err)) throw err;
     // A second rejection propagates untouched: the payload itself is wrong, and the ladder's
@@ -293,13 +331,15 @@ async function requestVisionAnalysis(params: VisionRequestParams): Promise<Visio
       '[vision] provider=Gemini rejected the optional request config; omitting thinkingConfig/mediaResolution for this isolate:',
       describeVisionFailure(err)
     );
-    return toVisionRawResponse(degraded);
+    return toVisionRawResponse(degraded, params.model);
   }
 }
 
 export async function runSingleCallVisionAnalysis(params: {
   mimeType: string;
   base64: string;
+  /** Caller cancellation forwarded to the ladder so a paid generation is actually aborted. */
+  callerSignal?: AbortSignal;
 }): Promise<VisionAnalysisOutcome> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -308,11 +348,16 @@ export async function runSingleCallVisionAnalysis(params: {
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const systemInstruction = buildVisionSystemInstruction();
+    // Gemini enforces the category/environment taxonomy via `responseSchema`, so its system
+    // instruction omits the duplicated enum prose that prompt-only providers still need.
+    const systemInstruction = buildGeminiSystemInstruction();
     // Optional token cap for the image part (see `visionMediaResolution`). Unset keeps the
-    // model default; the 384 px analysis frame already bounds the image content.
+    // model default; the 384 px analysis frame already bounds the image content. A thinking
+    // budget override replaces the thinking level (they are mutually exclusive).
     const optionalConfig: VisionOptionalConfig = {
-      thinkingLevel: visionThinkingLevel(),
+      ...(GEMINI_VISION_THINKING_BUDGET !== undefined
+        ? { thinkingBudget: GEMINI_VISION_THINKING_BUDGET }
+        : { thinkingLevel: visionThinkingLevel() }),
       mediaResolution: visionMediaResolution(),
     };
 
@@ -356,6 +401,9 @@ export async function runSingleCallVisionAnalysis(params: {
         minAttemptMs: VISION_MIN_ATTEMPT_MS,
         backoffMs: VISION_ATTEMPT_BACKOFF_MS,
         jitter: true,
+        // A closed modal / new photo aborts the in-flight generation instead of letting the
+        // paid request run to completion for a response nobody will read.
+        callerSignal: params.callerSignal,
         onAttempt: (report) => logVisionAttempt('Gemini', report),
       });
       raw = outcome.result;
@@ -389,7 +437,11 @@ export const geminiVisionProvider: VisionProvider = {
     return Boolean(process.env.GEMINI_API_KEY?.trim());
   },
   analyze(input) {
-    return runSingleCallVisionAnalysis({ mimeType: input.mimeType, base64: input.base64 });
+    return runSingleCallVisionAnalysis({
+      mimeType: input.mimeType,
+      base64: input.base64,
+      callerSignal: input.callerSignal,
+    });
   },
 };
 

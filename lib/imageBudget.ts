@@ -105,6 +105,39 @@ export function buildEncodePlan(
   return plan;
 }
 
+/** Measured size of one ladder step, for budget selection. */
+export interface BudgetedAttempt {
+  bytes: number;
+  chars: number;
+}
+
+/** What a ladder should do with one measured attempt. */
+export type BudgetedDecision =
+  /** Ends the ladder: inside the hard ceiling and at or under the preferred target. */
+  | 'accept'
+  /** Inside the hard ceiling but above the target: the fallback when nothing else fits. */
+  | 'keep'
+  /** Outside the hard ceiling: never shipped to a network boundary. */
+  | 'skip';
+
+/**
+ * Selection rule shared by every encode ladder (stored photo and analysis frame): the first
+ * attempt inside the hard ceiling and at or under the target wins, otherwise the smallest
+ * attempt inside the ceiling is kept, and an attempt over the ceiling is never accepted.
+ *
+ * Kept pure so the rule is testable without a canvas. A ladder that ends with no in-ceiling
+ * attempt must fail loudly instead of shipping an over-budget artifact, because that ceiling
+ * is what the presign cap and the inline report body rely on.
+ */
+export function decideBudgetedAttempt(
+  attempt: BudgetedAttempt,
+  hardBudget: ArtifactBudget,
+  targetBytes: number
+): BudgetedDecision {
+  if (!fitsBudget(attempt, hardBudget)) return 'skip';
+  return attempt.bytes <= targetBytes ? 'accept' : 'keep';
+}
+
 function clampPositiveInt(value: number, fallback = 1): number {
   if (!Number.isFinite(value)) return fallback;
   return Math.max(1, Math.floor(value));

@@ -40,6 +40,7 @@ import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
 import {
   buildNewReportPayload,
   computeImageFingerprint,
+  describePhotoPipelineFailure,
   formatValidationGateError,
   getInitialLocationMeta,
   requestPhotoAnalysisWithRetry,
@@ -1149,7 +1150,9 @@ export function useUploadReportForm({
         clearPhotoArtifacts();
         reportValidationFailure({
           stage: 'stage1_quality',
-          rawMessage: 'Could not read or compress this image. Please try another photo.',
+          // Keep the real reason: an encode/budget failure repeats for that exact file, so the
+          // citizen needs copy that says what to change instead of "try another photo".
+          rawMessage: describePhotoPipelineFailure(err),
           field: 'photo',
           technicalDetail: `client pipeline error: ${describeUpstreamError(err)}`,
         });

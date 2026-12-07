@@ -27,7 +27,14 @@ export const IMAGE_UPLOAD_TARGET_BYTES = 110 * 1024;
 // Enforced ceiling. Must stay under MAX_PRESIGN_IMAGE_BYTES and leave room for
 // the analysis frame inside API_BODY_LIMITS.REPORT_BYTES on the inline path.
 export const IMAGE_UPLOAD_HARD_MAX_BYTES = 150 * 1024;
-export const IMAGE_UPLOAD_SCALE_LADDER = [1200, 960] as const;
+// Scale-major ladder for the stored photo. The tail below 960 px is load-bearing: without it
+// the hard ceiling is unreachable for high-entropy frames. A sharpened daylight street photo
+// measures ~180-200 KB at 960 px/q0.45 and a 1:1 crop ~143 KB, so a two-step ladder left
+// encodeWithinBudget with no smaller fallback and it threw "Could not read or compress this
+// image" for exactly the pictures citizens take outdoors. 640 px/q0.45 measures ~85-96 KB on
+// those same frames, i.e. inside IMAGE_UPLOAD_TARGET_BYTES, so the ladder always converges
+// instead of failing the selection.
+export const IMAGE_UPLOAD_SCALE_LADDER = [1200, 960, 768, 640] as const;
 export const IMAGE_UPLOAD_QUALITY_LADDER = [0.55, 0.45] as const;
 export const MAX_PRESIGN_IMAGE_BYTES = 200 * 1024; // Hard upload cap per image
 
@@ -36,9 +43,13 @@ export const MAX_PRESIGN_IMAGE_BYTES = 200 * 1024; // Hard upload cap per image
 // keeps its own IMAGE_UPLOAD_* budget and is the only thing R2 stores or the UI
 // displays.
 //
-// 384 px is deliberate. Gemini bills 258 tokens when BOTH dimensions are <= 384
-// pixels and tiles anything larger (258 tokens per ~768 px tile, roughly 4x the
-// cost at 448 px), so this keeps every photo check in the flat 258-token band.
+// 384 px is a bandwidth + quality choice, not a token one. The 258-token flat band
+// (both dimensions <= 384 px; tiles anything larger) is Gemini 2.x tiling behaviour;
+// on the Gemini 3/4 vision models actually configured here, image tokens are fixed by
+// media_resolution (unspecified/high = 1120, medium = 560, low = 280), independent of
+// pixel size. A small frame is still the right default: it is cheaper to upload, decode,
+// and reason about, and stays inside the analyze-photo body cap — but capping it does not
+// by itself reduce image tokens on 3/4 (see GEMINI_VISION_MEDIA_RESOLUTION).
 export const IMAGE_ANALYSIS_MAX_PX = 384;
 export const IMAGE_ANALYSIS_TARGET_BYTES = 40 * 1024;
 export const IMAGE_ANALYSIS_HARD_MAX_BYTES = 46 * 1024;
@@ -50,9 +61,10 @@ export const IMAGE_ANALYSIS_QUALITY_LADDER = [0.6, 0.45] as const;
 // Analysis-frame aspect clamp. Longest-side scaling alone turns a 12:1 panorama into a
 // sliver (384x32), which the model can no longer read, so above the trigger the long axis
 // is trimmed symmetrically until the frame is 3:1 (12:1 => 384x128). Both axes stay under
-// 384 px, so the frame never leaves the flat 258-token band: the same photo costs the same
-// tokens with or without the trim, and only the analysis frame is cropped (never the stored
-// or displayed photo). Nothing at or below the trigger is touched — a tightly cropped
+// 384 px, so the frame keeps a legible short side at the identical image-token cost (image
+// tokens are set by media_resolution, not by the trim): the same photo costs the same tokens
+// with or without the trim, and only the analysis frame is cropped (never the stored or
+// displayed photo). Nothing at or below the trigger is touched — a tightly cropped
 // desktop photo of a long kerb, gutter, or wall is a legitimate report.
 export const IMAGE_ANALYSIS_CROP_ABOVE_ASPECT = 4;
 export const IMAGE_ANALYSIS_MAX_ASPECT_RATIO = 3;
@@ -261,13 +273,27 @@ export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
 export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || '')
   .trim()
   .toLowerCase();
+// Optional hard thinking budget (tokens) for Gemini models that expose `thinkingBudget`
+// instead of `thinkingLevel` (Gemini 2.x `thinkingBudget: 0` disables thinking entirely).
+// Set GEMINI_VISION_THINKING_BUDGET=0 to test hard-off vs. the default minimal level; when
+// set it REPLACES `thinkingLevel` (the two are mutually exclusive on the wire). Parsed here
+// as a raw number so this module stays free of the server-only Gemini SDK; a rejected value
+// is dropped by the same 400-recovery path as the other optional fields. Blank keeps levels.
+const visionThinkingBudgetRaw = (process.env.GEMINI_VISION_THINKING_BUDGET || '').trim();
+const visionThinkingBudgetParsed = visionThinkingBudgetRaw ? Number(visionThinkingBudgetRaw) : NaN;
+export const GEMINI_VISION_THINKING_BUDGET: number | undefined =
+  Number.isFinite(visionThinkingBudgetParsed) && visionThinkingBudgetParsed >= 0
+    ? visionThinkingBudgetParsed
+    : undefined;
 // Output token cap for ONE vision attempt. Gemini documents that `maxOutputTokens` applies to
 // the combined total of thought tokens and visible output, so a cap sized for the JSON alone
 // truncates the reply as soon as the model thinks: the object stops before its closing brace
 // and the shared parser reports "no JSON object". The classification JSON is ~120 tokens and
 // only generated tokens are billed, so headroom is nearly free; the cap must simply clear a
-// thinking burst. Override with GEMINI_VISION_MAX_OUTPUT_TOKENS.
-const VISION_MAX_OUTPUT_TOKENS_DEFAULT = 800;
+// thinking burst. 1,200 clears an observed ~620-780 thought burst plus the JSON, which removes
+// the double-paid fallback-slice retry a truncation triggers. Override with
+// GEMINI_VISION_MAX_OUTPUT_TOKENS.
+const VISION_MAX_OUTPUT_TOKENS_DEFAULT = 1_200;
 const VISION_MAX_OUTPUT_TOKENS_CEILING = 2_048;
 const visionMaxOutputTokensOverride = Number.parseInt(
   (process.env.GEMINI_VISION_MAX_OUTPUT_TOKENS || '').trim(),

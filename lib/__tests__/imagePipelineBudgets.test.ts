@@ -9,6 +9,9 @@ import {
   IMAGE_ANALYSIS_SCALE_LADDER,
   IMAGE_ANALYSIS_TARGET_BYTES,
   IMAGE_UPLOAD_HARD_MAX_BYTES,
+  IMAGE_UPLOAD_MAX_PX,
+  IMAGE_UPLOAD_QUALITY_LADDER,
+  IMAGE_UPLOAD_SCALE_LADDER,
   IMAGE_UPLOAD_TARGET_BYTES,
   MAX_PRESIGN_IMAGE_BYTES,
 } from '@/lib/constants';
@@ -16,6 +19,7 @@ import {
   assertArtifactWithinBudget,
   buildEncodePlan,
   computeAnalysisFrame,
+  decideBudgetedAttempt,
   estimateDataUrlBytes,
   fitsBudget,
   fitsMaxDimension,
@@ -215,3 +219,39 @@ describe('analysis frame pixel ceiling', () => {
     ).not.toThrow();
   });
 });
+
+describe('upload encode ladder', () => {
+  it('descends below its first step so the hard ceiling is always reachable', () => {
+    // Regression guard for "Could not read or compress this image": a sharpened daylight
+    // street photo measures ~180-200 KB at 960 px/q0.45 and a 1:1 crop ~143 KB, so a ladder
+    // whose smallest step was 960 px had no fallback left and encodeWithinBudget threw.
+    // 640 px/q0.45 measures ~85-96 KB on those same frames.
+    const scales = [...IMAGE_UPLOAD_SCALE_LADDER];
+    expect(scales[0]).toBeLessThanOrEqual(IMAGE_UPLOAD_MAX_PX);
+    expect(scales.length).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...scales)).toBeLessThanOrEqual(640);
+    // Strictly descending and unique: every later step renders a smaller frame.
+    expect([...scales].sort((a, b) => b - a)).toEqual(scales);
+    expect(new Set(scales).size).toBe(scales.length);
+    const qualities = [...IMAGE_UPLOAD_QUALITY_LADDER];
+    expect([...qualities].sort((a, b) => b - a)).toEqual(qualities);
+  });
+
+  it('never accepts an attempt outside the hard ceiling', () => {
+    const hardBudget = { maxBytes: IMAGE_UPLOAD_HARD_MAX_BYTES };
+    // Inside the ceiling and at or under the target: the ladder stops here.
+    expect(decideBudgetedAttempt({ bytes: 90 * 1024, chars: 1 }, hardBudget, IMAGE_UPLOAD_TARGET_BYTES)).toBe('accept');
+    expect(decideBudgetedAttempt({ bytes: IMAGE_UPLOAD_TARGET_BYTES, chars: 1 }, hardBudget, IMAGE_UPLOAD_TARGET_BYTES)).toBe('accept');
+    // Inside the ceiling but over the target: a shippable fallback, not the winner.
+    expect(decideBudgetedAttempt({ bytes: IMAGE_UPLOAD_TARGET_BYTES + 1, chars: 1 }, hardBudget, IMAGE_UPLOAD_TARGET_BYTES)).toBe('keep');
+    // Over the ceiling: never shipped, however good the quality was.
+    expect(decideBudgetedAttempt({ bytes: IMAGE_UPLOAD_HARD_MAX_BYTES + 1, chars: 1 }, hardBudget, IMAGE_UPLOAD_TARGET_BYTES)).toBe('skip');
+  });
+
+  it('keeps the serialized-char ceiling binding for the analysis frame', () => {
+    const frameBudget = { maxBytes: IMAGE_ANALYSIS_HARD_MAX_BYTES, maxChars: 1024 };
+    expect(decideBudgetedAttempt({ bytes: 40, chars: 1024 }, frameBudget, 50)).toBe('accept');
+    expect(decideBudgetedAttempt({ bytes: 40, chars: 1025 }, frameBudget, 50)).toBe('skip');
+  });
+});
+

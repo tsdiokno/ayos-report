@@ -182,6 +182,22 @@ const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   server_submit: 'Server · Submission Check',
 };
 
+/**
+ * User-facing copy for a client pipeline exception (decode, encode, or size-budget failure).
+ *
+ * The compressor's own text is technical (ImageBudgetError names bytes and ceiling) and a
+ * citizen cannot act on it, so the failure is stated as the detail problem it really is. The
+ * raw string still travels through technicalDetail for bug reports, and the compressor only
+ * reaches the budget error after every ladder step missed the hard ceiling.
+ */
+export function describePhotoPipelineFailure(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  if (raw.includes('budget') || raw.includes('compress')) {
+    return 'This photo has too much fine detail to compress. Try again from a little farther away, or upload a smaller photo.';
+  }
+  return 'Could not read this image. Please try another photo (JPG, PNG, or WebP).';
+}
+
 export function formatValidationGateError(params: {
   stage: ValidationGateStage;
   code?: import('./moderation/types').ModerationErrorCode;
@@ -213,9 +229,13 @@ export function formatValidationGateError(params: {
     } else if (lower.includes('blank') || lower.includes('solid')) {
       message =
         'Photo looks blank or solid-colored. Please upload a real photo of the infrastructure issue.';
-    } else if (!message) {
+    } else if (lower.includes('compress') || lower.includes('budget')) {
+      // A size-budget or encode failure is deterministic for that file and the format is
+      // fine, so never answer with "try another photo (JPG, PNG, or WebP)".
       message =
-        'Could not read or compress this image. Please try another photo (JPG, PNG, or WebP).';
+        'This photo has too much fine detail to compress. Try again from a little farther away, or upload a smaller photo.';
+    } else if (!message) {
+      message = 'Could not read or compress this image. Please try another photo.';
     }
   } else if (stage === 'stage1_clip') {
     if (code === 'NSFW_OR_EXPLICIT') {

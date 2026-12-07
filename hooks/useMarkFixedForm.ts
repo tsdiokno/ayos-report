@@ -21,6 +21,7 @@ import {
   PHOTO_UPLOAD_FAILED_MESSAGE,
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
+import { describePhotoPipelineFailure } from '@/lib/uploadFormHelpers';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
 import type { CompressionResult } from '@/lib/imageCompressor';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
@@ -312,7 +313,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         console.error('Image processing failed:', err);
         fixArtifactRef.current = null;
         setPhotoCheckPhase('rejected');
-        setErrorMessage('Could not process the photo. Please try again.');
+        setErrorMessage(describePhotoPipelineFailure(err));
         setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
         setIsInferringGeo(false);
       },
