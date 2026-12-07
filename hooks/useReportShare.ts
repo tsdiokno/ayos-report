@@ -13,11 +13,13 @@ import {
 } from '@/lib/constants';
 import { purgeCachedMediaIf451 } from '@/lib/r2ClientUpload';
 import {
+  buildReportShareMessage,
   buildReportSharePayload,
   buildShareFileName,
   canUseWebShare,
   isShareActivationError,
   isShareCancellation,
+  resolveShareCardFileType,
   supportsFileShare,
   type ReportSharePayload,
   type ShareCapableNavigator,
@@ -292,9 +294,11 @@ async function rasterizeShareCard(params: RasterizeParams): Promise<File> {
     });
 
     const blob = await canvasToBlob(canvas, SHARE_CARD_MIME, SHARE_CARD_QUALITY);
-    const extension = blob.type === 'image/png' ? 'png' : 'jpg';
-    return new File([blob], buildShareFileName(report, extension), {
-      type: blob.type || SHARE_CARD_MIME,
+    // The filename and the File MIME come from one resolved pair, so a `.png`/`image/png`
+    // mismatch (which a strict share target rejects) cannot happen.
+    const fileType = resolveShareCardFileType(blob.type);
+    return new File([blob], buildShareFileName(report, fileType.extension), {
+      type: fileType.mime,
       lastModified: Date.now(),
     });
   } finally {
@@ -409,7 +413,7 @@ export function useReportShare(report: UrbanReport, imageUrl?: string): UseRepor
   const runFallback = useCallback(
     async (payload: ReportSharePayload, file: File | null) => {
       const downloaded = file ? downloadShareFile(file) : false;
-      const copied = await copyTextToClipboard(`${payload.text}\n${payload.url}`);
+      const copied = await copyTextToClipboard(buildReportShareMessage(payload));
       if (downloaded) {
         flash('downloaded');
         return;
@@ -444,32 +448,45 @@ export function useReportShare(report: UrbanReport, imageUrl?: string): UseRepor
     }
 
     clearResetTimer();
-    setStatus('preparing');
 
-    let file: File | null = null;
-    try {
-      file = await prepare();
-    } catch (err) {
-      if (isAbortError(err)) {
-        setStatus('idle');
-        return;
+    // Warm path: the card is already rasterized, so the sheet must open inside the tap's own
+    // task. Awaiting even an already-resolved promise here moves the call into a later
+    // microtask, which is enough for Safari to drop the activation and surface NotAllowedError.
+    const cached = fileRef.current;
+    let file: File | null = cached && cached.key === shareKey ? cached.file : null;
+
+    // Cold path: the photo fetch, font load, and encode all happen inside the gesture. Chrome's
+    // activation window absorbs that; Safari reports NotAllowedError and the button asks for a
+    // second tap, which then takes the warm path above.
+    if (!file) {
+      setStatus('preparing');
+      try {
+        file = await prepare();
+      } catch (err) {
+        if (isAbortError(err)) {
+          setStatus('idle');
+          return;
+        }
       }
     }
 
     try {
       setStatus('sharing');
       if (file && supportsFileShare(shareNavigator, [file])) {
+        // No `url` member alongside `files`: with both present the sharesheet hands the targets
+        // `text` + `url`, and Facebook/Telegram/WhatsApp post a link preview instead of the
+        // attached card. The permalink rides at the end of `text` instead.
         await shareApi({
           files: [file],
           title: payload.title,
-          text: payload.text,
-          url: payload.url,
+          text: buildReportShareMessage(payload),
         });
       } else if (!file) {
-        // Rasterisation failed, but the report text and permalink are still worth sharing.
+        // Rasterisation failed, but the report text and permalink are still worth sharing; the
+        // permalink is the `url` member here because a link share renders a rich preview.
         await shareApi({
           title: payload.title,
-          text: `${payload.text}\n${payload.url}`,
+          text: payload.text,
           url: payload.url,
         });
       } else {
@@ -496,7 +513,7 @@ export function useReportShare(report: UrbanReport, imageUrl?: string): UseRepor
       }
       setStatus('error');
     }
-  }, [clearResetTimer, flash, prepare, report, runFallback, setStatus, status]);
+  }, [clearResetTimer, flash, prepare, report, runFallback, setStatus, shareKey, status]);
 
   return {
     status,

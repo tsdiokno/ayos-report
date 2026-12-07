@@ -1,5 +1,5 @@
 import { APP_NAME } from './brand';
-import { SHARE_TEXT_MAX_CHARS } from './constants';
+import { SHARE_CARD_MIME, SHARE_TEXT_MAX_CHARS } from './constants';
 import type { UrbanReport } from './types';
 
 /**
@@ -11,9 +11,12 @@ import type { UrbanReport } from './types';
 
 export interface ReportSharePayload {
   title: string;
-  /** Concise, social-friendly summary (no permalink — that travels in `url`). */
+  /** Concise, social-friendly summary; the permalink is appended by `buildReportShareMessage`. */
   text: string;
-  /** Absolute permalink when the origin is known, otherwise the short path. */
+  /**
+   * Absolute permalink when the origin is known, otherwise the short path. Never sent as a
+   * separate `url` member next to `files` — see `buildReportShareMessage`.
+   */
   url: string;
   /** Suggested download filename for the fallback path. */
   fileName: string;
@@ -73,6 +76,46 @@ export function buildReportSharePayload(report: UrbanReport, origin?: string): R
     url: buildReportPermalink(report.id, origin),
     fileName: buildShareFileName(report),
   };
+}
+
+/**
+ * The message body a share target receives: the summary plus the permalink.
+ *
+ * The permalink must ride inside `text`, never as a separate `url` member next to `files`.
+ * A file share reaches Android as one send intent carrying the card as the media stream and
+ * `text` + `url` as the text payload; Facebook, Telegram, Messenger, and WhatsApp read the
+ * text, find the link, and post a preview — the attached card is dropped. Keeping the
+ * permalink in the caption leaves the file as the primary payload while the link travels.
+ */
+export function buildReportShareMessage(payload: ReportSharePayload): string {
+  const text = payload.text.trim();
+  const url = payload.url.trim();
+  if (!text) return url;
+  if (!url) return text;
+  return `${text}\n${url}`;
+}
+
+/** The one type pair a shared card file may carry, so its name and MIME cannot disagree. */
+export interface ShareCardFileType {
+  mime: 'image/png' | 'image/jpeg';
+  extension: 'png' | 'jpg';
+}
+
+/**
+ * Pins the shared card's MIME type and filename extension to the bytes the encoder produced.
+ *
+ * `canvas.toBlob` honours `SHARE_CARD_MIME` and falls back to PNG; anything else (an empty
+ * `type`, a `;charset` suffix, the unregistered `image/jpg`) is normalised here. Deriving
+ * the extension and the MIME separately is what breaks the attachment: a target handed a
+ * `.jpg`-named file typed `image/png`, or a file typed `image/jpg`, refuses it.
+ */
+export function resolveShareCardFileType(blobType?: string | null): ShareCardFileType {
+  const normalized = (typeof blobType === 'string' ? blobType : '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (normalized === 'image/png') return { mime: 'image/png', extension: 'png' };
+  return { mime: SHARE_CARD_MIME, extension: 'jpg' };
 }
 
 /** True when the browser exposes any Web Share entry point at all. */
