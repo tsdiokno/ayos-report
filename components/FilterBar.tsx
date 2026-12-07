@@ -149,9 +149,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     return getBarangaysForCity(selectedCity);
   }, [selectedCity]);
 
+  // A pinned/Near Me view defaults to nearest-to-furthest; every other view defaults to newest.
+  const defaultSortMode: SortMode = geoFilter ? 'nearest' : 'recent';
+  const isDefaultSort = sortMode === defaultSortMode;
+
   const activeFiltersCount = [
     statusFilter !== 'all',
-    sortMode !== 'recent',
+    !isDefaultSort,
     selectedRegion !== 'all',
     selectedCity !== 'all',
     selectedBarangay !== 'all',
@@ -414,17 +418,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               />
             )}
 
-            {sortMode !== 'recent' && (
+            {!isDefaultSort && (
               <FilterChip
                 label={`Order: ${
                   sortMode === 'most_upvotes'
                     ? 'Top Voted'
                     : sortMode === 'nearest'
                     ? 'Nearest'
+                    : sortMode === 'recent'
+                    ? 'Newest'
                     : 'Dangerous'
                 }`}
                 tone={sortMode === 'critical' ? 'danger' : 'yellow'}
-                onRemove={() => setSortMode('recent')}
+                onRemove={() => setSortMode(defaultSortMode)}
                 removeAriaLabel="Reset sort mode"
               />
             )}

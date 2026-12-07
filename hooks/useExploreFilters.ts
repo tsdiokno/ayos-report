@@ -57,6 +57,8 @@ export function useExploreFilters(reports: UrbanReport[]) {
       setGeoFilter(nextGeo);
       setNearMeStatus('ready');
       setActivePreset('near_me');
+      // Near Me opens nearest-to-furthest while the order is still the feed default.
+      setSortMode((prev) => (prev === 'recent' ? 'nearest' : prev));
     },
     [clearAdministrativeGeography]
   );
@@ -146,6 +148,8 @@ export function useExploreFilters(reports: UrbanReport[]) {
         resetFeedFilters();
         setActivePreset('near_me');
         if (geoFilter) {
+          // Distance order is the Near Me default once a location is already known.
+          setSortMode('nearest');
           setNearMeStatus('ready');
         } else {
           setNearMeStatus('prompting');
@@ -329,8 +333,10 @@ export function useExploreFilters(reports: UrbanReport[]) {
     }
 
     results.sort((a, b) => {
-      if (sortMode === 'nearest' && typeof a.distanceKm === 'number' && typeof b.distanceKm === 'number') {
-        return a.distanceKm - b.distanceKm;
+      if (sortMode === 'nearest') {
+        const aDistance = typeof a.distanceKm === 'number' ? a.distanceKm : Infinity;
+        const bDistance = typeof b.distanceKm === 'number' ? b.distanceKm : Infinity;
+        return aDistance - bDistance;
       }
       if (sortMode === 'most_upvotes') {
         return (b.report.verificationsCount || 0) - (a.report.verificationsCount || 0);
