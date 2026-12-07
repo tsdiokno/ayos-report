@@ -1,9 +1,10 @@
-import { FixProofRecord, ReportRecord } from '../types';
+import { FixProofRecord, NormalizedDatabaseState, ReportRecord } from '../types';
 import { isDummyImagePath, isDummyProofId, isDummyReportId } from '../demoConfig';
 import { normalizeFixProofRecord, normalizeReportRecord } from '../db/migrations';
 import { getStaticReportsFeedUrl } from '../assetUrl';
 import {
   ensureProductionStorageClean,
+  getClientInteractionState,
   getNormalizedDatabase,
   isProdStorageRuntime,
   saveNormalizedDatabase,
@@ -11,39 +12,90 @@ import {
 
 export { toggleUpvote, voteReportFixed, addReport } from './reportMutations';
 
+interface ReportsFeedPayload {
+  schemaVersion?: number;
+  updatedAt?: string;
+  reports?: ReportRecord[];
+  fixProofs?: FixProofRecord[];
+}
+
 /**
- * Syncs local normalized cache with the CDN-cached static feed (`/cdn/reports.json`),
- * falling back transparently to `/api/reports` when unavailable, and purges entries
- * that have been archived/taken down on the server.
+ * True when the document already contains every report this device authored and still holds
+ * locally. Ids that are no longer in the local database (taken down, archived, pruned) are
+ * ignored so a removal can never make the sync escalate forever.
  */
-export async function syncReportsFromServer(): Promise<void> {
+function feedIncludesAllAuthoredReports(
+  payload: ReportsFeedPayload,
+  localDb: NormalizedDatabaseState
+): boolean {
+  const authoredIds = getClientInteractionState().authoredReportIds || [];
+  if (authoredIds.length === 0) return true;
+  const presentIds = new Set(
+    (payload.reports || []).map((r) => (r && typeof r.id === 'string' ? r.id : ''))
+  );
+  return authoredIds.every((id) => !localDb.reports[id] || presentIds.has(id));
+}
+
+/**
+ * Syncs the local normalized cache with the server.
+ *
+ * The CDN feed (`/cdn/reports.json`) is the cheap cold-start path, but it is edge-cached and
+ * therefore older than the database by design, so it is never trusted blindly. The sync
+ * escalates to the authoritative `/api/reports` snapshot when the document cannot prove it
+ * already contains a report this device authored, and callers that must be current (first
+ * load, focus, after a write) pass `authoritative: true`. Merging a stale document is what
+ * made a server-confirmed report invisible in the UI while `/api/reports` clearly had it.
+ */
+export async function syncReportsFromServer(options?: {
+  authoritative?: boolean;
+}): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
     ensureProductionStorageClean();
     const isProd = isProdStorageRuntime();
-
-    let res: Response | null = null;
-    let feedSource: 'cdn' | 'api' = 'cdn';
-    const staticFeedUrl = getStaticReportsFeedUrl();
-    if (staticFeedUrl) {
-      res = await fetch(staticFeedUrl, { cache: 'default' }).catch(() => null);
-    }
-    if (!res || !res.ok) {
-      feedSource = 'api';
-      res = await fetch('/api/reports', { cache: 'no-store' });
-    }
-    if (!res.ok) return;
-
-    const payload = (await res.json()) as {
-      schemaVersion?: number;
-      updatedAt?: string;
-      reports?: ReportRecord[];
-      fixProofs?: FixProofRecord[];
-    };
-
-    if (!Array.isArray(payload.reports)) return;
-
     const localDb = getNormalizedDatabase();
+
+    let payload: ReportsFeedPayload | null = null;
+    let feedSource: 'cdn' | 'api' = 'cdn';
+
+    if (!options?.authoritative) {
+      const staticFeedUrl = getStaticReportsFeedUrl();
+      if (staticFeedUrl) {
+        const feedRes = await fetch(staticFeedUrl, { cache: 'default' }).catch(() => null);
+        if (feedRes?.ok) {
+          payload = (await feedRes.json().catch(() => null)) as ReportsFeedPayload | null;
+          if (!payload) {
+            console.warn('Reports feed document was unreadable; using the live API instead.');
+          }
+        } else if (feedRes) {
+          console.warn(
+            `Reports feed unavailable (HTTP ${feedRes.status}); using the live API instead.`
+          );
+        }
+      }
+    }
+
+    // An edge-cached document can predate a report this device just authored, so escalate to
+    // the authoritative snapshot rather than merging a version we know is behind.
+    if (payload && !feedIncludesAllAuthoredReports(payload, localDb)) {
+      payload = null;
+    }
+
+    if (!payload) {
+      feedSource = 'api';
+      const apiRes = await fetch('/api/reports', { cache: 'no-store' });
+      if (!apiRes.ok) {
+        console.warn(`Reports sync skipped (HTTP ${apiRes.status}); keeping the local cache.`);
+        return;
+      }
+      payload = (await apiRes.json().catch(() => null)) as ReportsFeedPayload | null;
+    }
+
+    if (!payload || !Array.isArray(payload.reports)) {
+      console.warn('Reports sync skipped: the payload carried no report list.');
+      return;
+    }
+
     const mergedReports: Record<string, ReportRecord> = { ...localDb.reports };
     const mergedProofs: Record<string, FixProofRecord> = { ...localDb.fixProofs };
 

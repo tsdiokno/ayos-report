@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const result = await syncReportsFeedToR2();
+  const result = await syncReportsFeedToR2({ origin: req.nextUrl.origin });
   return NextResponse.json(result, {
     status: result.ok ? 200 : 500,
     headers: { 'Cache-Control': 'no-store, max-age=0' },

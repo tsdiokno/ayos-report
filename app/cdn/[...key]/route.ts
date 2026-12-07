@@ -2,18 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isValidStaticR2Key } from '@/lib/assetUrl';
 import { TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
 import { executeCsam451Takedown } from '@/lib/csam/takedown';
-import { buildCompactReportsFeed, STATIC_FEED_CACHE_CONTROL } from '@/lib/feedSync';
+import { buildCompactReportsFeed, getWorkersDefaultCache, STATIC_FEED_CACHE_CONTROL } from '@/lib/feedSync';
 import { getR2Object, isR2Configured } from '@/lib/r2Storage';
 import { getClientIp, hashClientIp } from '@/lib/serverSecurity';
 
 export const dynamic = 'force-dynamic';
 
 const MEDIA_CACHE_CONTROL = 'public, s-maxage=86400, stale-while-revalidate=604800';
-
-function getWorkersDefaultCache(): Cache | null {
-  const cachesApi = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
-  return cachesApi?.default ?? null;
-}
 
 function resolveSafeContentType(key: string, upstreamType?: string | null): string {
   const lower = key.toLowerCase();

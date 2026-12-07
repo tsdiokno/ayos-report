@@ -34,6 +34,7 @@ import {
   voteReportFixed,
 } from '@/lib/storage';
 import { initDeviceAuth } from '@/lib/deviceAuth';
+import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { FixedStatusPill } from './FixedStatusPill';
 import { AgencyContactActions } from './AgencyContactActions';
 import { ReportMediaViewer } from './report-detail/ReportMediaViewer';
@@ -73,6 +74,9 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
   useEffect(() => {
     void initDeviceAuth().then(() => syncReportsFromServer());
   }, []);
+
+  // Keeps a shared/permalink view current while it stays open on another screen.
+  useFeedRefresh();
 
   const report = useMemo(() => {
     return storeReports.find((r) => r.id === initialReport.id) || initialReport;

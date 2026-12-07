@@ -52,6 +52,7 @@ const InstallAppModal = dynamic(
   { ssr: false }
 );
 import { useExploreFilters } from '@/hooks/useExploreFilters';
+import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { useFilterPresets } from '@/hooks/useFilterPresets';
 import { useHandleStateSync } from '@/hooks/useHandleStateSync';
 import { useInstallBanner } from '@/hooks/useInstallBanner';
@@ -99,6 +100,10 @@ export default function HomePage() {
   // Mirrors this handle's presets/activity/bookmarks to the server so a restored handle
   // can carry them to another device (see lib/pseudonymHandle.ts).
   useHandleStateSync();
+  // Re-reads the authoritative report snapshot on focus/resume: the local database is a
+  // cache and the CDN feed can be minutes behind, so a long-lived tab or an installed app
+  // would otherwise never show a report posted elsewhere.
+  useFeedRefresh();
 
   const handleUpvote = (
     reportId: string,

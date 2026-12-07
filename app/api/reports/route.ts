@@ -220,7 +220,10 @@ export async function POST(req: NextRequest) {
     }
 
     await recordIpSubmission(quota.ipHash);
-    void syncReportsFeedToR2();
+    // Rebuild + purge the public feed *inside* this request. A fire-and-forget task can be
+    // dropped when the Worker returns, which left `/cdn/reports.json` (the document every
+    // client merges on load) serving a pre-write snapshot for hours.
+    await syncReportsFeedToR2({ origin: req.nextUrl.origin });
 
     const res = NextResponse.json(
       {

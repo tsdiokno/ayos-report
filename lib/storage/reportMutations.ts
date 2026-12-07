@@ -21,6 +21,17 @@ import {
   saveNormalizedDatabase,
 } from './localCache';
 
+/**
+ * Shown when the server answered but did not persist anything. The optimistic local write is
+ * rolled back in that case, so the UI never claims a post that no other device can see.
+ */
+const SERVER_SAVE_FAILED_MESSAGE =
+  'The server could not save this submission, so it was not posted. Please try again.';
+
+/** Shown when the request never completed (offline, aborted, DNS/TLS failure). */
+const NETWORK_FAILURE_MESSAGE =
+  'We could not reach the server, so nothing was posted. Check your connection and try again.';
+
 interface ModerationRejectionDetails {
   error: string;
   field?: ModerationField;
@@ -50,7 +61,9 @@ async function rollbackAndParseRejection(
     diagnostic?: string;
     turnstileRequired?: boolean;
   };
-  const msg = data.reason || data.message || data.error || fallbackMessage;
+  const serverMessage = data.reason || data.message || data.error || '';
+  // A 5xx means nothing was persisted, so never reuse the moderation-flavoured fallback copy.
+  const msg = res.status >= 500 ? SERVER_SAVE_FAILED_MESSAGE : serverMessage || fallbackMessage;
   if (res.status === 429 && data.readOnly) {
     markSystemQuotaReached(msg);
   }
@@ -59,13 +72,19 @@ async function rollbackAndParseRejection(
     clearVerifySessionToken();
   }
   const httpLabel = `HTTP ${res.status}`;
+  const detailParts = [httpLabel];
+  if (data.diagnostic) {
+    detailParts.push(data.diagnostic);
+  } else if (res.status >= 500 && serverMessage) {
+    detailParts.push(serverMessage);
+  }
   return {
     error: msg,
     field: data.field,
     code: data.code,
     terminal: data.terminal,
     readOnly: data.readOnly,
-    technicalDetail: data.diagnostic ? `${httpLabel} · ${data.diagnostic}` : httpLabel,
+    technicalDetail: detailParts.join(' · '),
   };
 }
 
@@ -107,7 +126,7 @@ async function postSignedMutationAndSyncAlias<
       body: JSON.stringify(payload),
     });
 
-    if (!res.ok && res.status >= 400 && res.status < 500) {
+    if (!res.ok) {
       const rejection = await rollbackAndParseRejection(
         res,
         previousClient,
@@ -117,22 +136,26 @@ async function postSignedMutationAndSyncAlias<
       return { rejected: rejection };
     }
 
-    if (res.ok) {
-      const data = (await res.json().catch(() => ({}))) as TResponse;
-      onSuccessData?.(data);
-      const lockedName =
-        data.deviceIdentity?.username || (!devSnap?.isLocked ? candidateCleanUser : '');
-      if (lockedName) {
-        await bindDeviceUsernameOnSubmit(lockedName);
-      }
-    } else if (!devSnap?.isLocked && candidateCleanUser) {
-      await bindDeviceUsernameOnSubmit(candidateCleanUser);
+    const data = (await res.json().catch(() => ({}))) as TResponse;
+    onSuccessData?.(data);
+    const lockedName =
+      data.deviceIdentity?.username || (!devSnap?.isLocked ? candidateCleanUser : '');
+    if (lockedName) {
+      await bindDeviceUsernameOnSubmit(lockedName);
     }
   } catch (err) {
+    // The request never completed. Roll the optimistic write back so the UI cannot claim a
+    // post the server never received, and let the caller surface a retryable failure.
     console.warn(`${logLabel} failed:`, err);
-    if (candidateCleanUser) {
-      await bindDeviceUsernameOnSubmit(candidateCleanUser);
-    }
+    saveClientInteractionState(previousClient);
+    saveNormalizedDatabase(previousDb);
+    const errName = (err as { name?: string } | null)?.name;
+    return {
+      rejected: {
+        error: NETWORK_FAILURE_MESSAGE,
+        technicalDetail: errName ? `network · ${errName}` : 'network',
+      },
+    };
   }
 
   return {};
