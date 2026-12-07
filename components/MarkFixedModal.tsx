@@ -4,6 +4,7 @@ import React, { useRef } from 'react';
 import { CheckCircle2, Upload, Camera } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
 import { getPhotoRetryCopy } from '@/lib/photoCheckPhase';
+import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
 import { formatCoordPair } from '@/lib/phBounds';
 import { LocationMapPicker } from './LocationMapPicker';
 import { isTurnstileMissingInProd } from './TurnstileWidget';
@@ -39,6 +40,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const form = useMarkFixedForm({ report, onClose, onVoteFixed });
   const fixRetryCopy = getPhotoRetryCopy(form.photoCheckPhase);
+  const redactionNotice = describeRedactionStatus(form.redactionStatus);
   const gate = useSubmissionGate({ action: 'submit_fix' });
 
   return (
@@ -112,13 +114,15 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                     stageLabel={
                       form.isPreparingImage
                         ? 'Preparing photo…'
-                        : form.isCompressing
-                          ? 'Compressing photo…'
-                          : form.isModeratingPhoto
-                            ? 'Checking photo…'
-                            : form.isInferringGeo
-                              ? 'Reading photo location…'
-                              : undefined
+                        : form.isRedacting
+                          ? 'Blurring faces and plates…'
+                          : form.isCompressing
+                            ? 'Compressing photo…'
+                            : form.isModeratingPhoto
+                              ? 'Checking photo…'
+                              : form.isInferringGeo
+                                ? 'Reading photo location…'
+                                : undefined
                     }
                     hasError={Boolean(form.fieldErrors.photo)}
                     alt="Fix proof"
@@ -184,6 +188,29 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               )}
               {form.fieldErrors.photo && form.errorTechnicalDetail && (
                 <TechnicalDetailLine detail={form.errorTechnicalDetail} />
+              )}
+
+              {!form.fieldErrors.photo && redactionNotice && (
+                <div
+                  role="status"
+                  className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start justify-between gap-2.5"
+                >
+                  <p className="text-[11px] font-semibold leading-snug min-w-0 flex-1">
+                    {redactionNotice.message}
+                  </p>
+                  {redactionNotice.retryable && (
+                    <Button
+                      variant="surface"
+                      size="xs"
+                      onClick={() => {
+                        void form.handleRetryPhotoRedaction();
+                      }}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      Try again
+                    </Button>
+                  )}
+                </div>
               )}
 
               {fixRetryCopy && (

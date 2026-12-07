@@ -21,7 +21,7 @@ import {
   PHOTO_UPLOAD_FAILED_MESSAGE,
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
-import { describePhotoPipelineFailure } from '@/lib/uploadFormHelpers';
+import { describePhotoPipelineFailure, takeFileInputSelection } from '@/lib/uploadFormHelpers';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
 import type { CompressionResult } from '@/lib/imageCompressor';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
@@ -89,6 +89,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     captureMeta: PhotoCaptureMeta;
   } | null>(null);
   const [notes, setNotes] = useState('');
+  /** Last picked proof photo, so a skipped blur can be retried without re-picking. */
+  const lastSelectionRef = useRef<{ file: File; captureSource: PhotoCaptureSource } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [errorTechnicalDetail, setErrorTechnicalDetail] = useState('');
@@ -266,13 +268,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     });
   };
 
-  const handleFileChange = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    captureSource: PhotoCaptureSource = 'upload'
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  /**
+   * Runs the client-side proof pipeline for one selection. Extracted from the file input
+   * handler so a skipped blur can be retried on the retained file.
+   */
+  const runFixPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
     captureSourceRef.current = captureSource;
 
     await photoPipeline.processSelectedPhoto(file, {
@@ -318,6 +318,24 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         setIsInferringGeo(false);
       },
     });
+  };
+
+  const handleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    captureSource: PhotoCaptureSource = 'upload'
+  ) => {
+    const file = takeFileInputSelection(e.target);
+    if (!file) return;
+    lastSelectionRef.current = { file, captureSource };
+    await runFixPipeline(file, captureSource);
+  };
+
+  /** Re-runs the pipeline on the retained proof photo after a skipped blur. */
+  const handleRetryPhotoRedaction = async () => {
+    const last = lastSelectionRef.current;
+    if (!last) return;
+    setPhotoCheckPhase('verifying');
+    await runFixPipeline(last.file, last.captureSource);
   };
 
   const handleRemovePhoto = () => {
@@ -526,6 +544,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     notes,
     setNotes,
     isCompressing: photoPipeline.isCompressing,
+    isRedacting: photoPipeline.isRedacting,
+    redactionStatus: photoPipeline.redactionStatus,
     isSubmitting,
     errorMessage,
     setErrorMessage,
@@ -549,6 +569,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     handleLocationPermissionDismiss,
     photoCheckPhase,
     handleRetryPhotoUpload,
+    handleRetryPhotoRedaction,
     showLikelihoodCard: Boolean(photoDataUrl) || notes.trim().length > 0 || isInferringGeo,
     handleResetAndClose,
     handleFileChange,

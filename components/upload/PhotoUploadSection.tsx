@@ -9,6 +9,7 @@ import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
 import { TechnicalDetailLine } from '../ModalPrimitives';
 import { getPhotoRetryCopy, type PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import type { RedactionNotice } from '@/lib/photoRedaction/notices';
 import { PhotoPreviewFrame } from './PhotoPreviewFrame';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
@@ -35,6 +36,10 @@ interface PhotoUploadSectionProps {
   photoError?: string;
   photoErrorStage?: string;
   photoErrorDetail?: string;
+  /** Advisory copy when the automatic face/plate blur did not run (see lib/photoRedaction). */
+  redactionNotice?: RedactionNotice | null;
+  /** Re-runs the pipeline on the retained photo; only offered for retryable outcomes. */
+  onRetryRedaction?: () => void;
   /** Offered after a retryable failure ("Retry upload" / "Check photo again"). */
   onRetryPhoto?: () => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
@@ -54,6 +59,8 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   photoError,
   photoErrorStage,
   photoErrorDetail,
+  redactionNotice,
+  onRetryRedaction,
   onRetryPhoto,
   onFileChange,
   onPresetSelect,
@@ -159,6 +166,28 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           )}
           <p className="text-[11px] font-semibold leading-snug">{photoError}</p>
           {photoErrorDetail && <TechnicalDetailLine detail={photoErrorDetail} />}
+        </div>
+      )}
+
+      {!photoError && redactionNotice && (
+        <div
+          role="status"
+          className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start justify-between gap-2.5"
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
+            <p className="text-[11px] font-semibold leading-snug">{redactionNotice.message}</p>
+          </div>
+          {redactionNotice.retryable && onRetryRedaction && (
+            <Button
+              variant="surface"
+              size="xs"
+              onClick={onRetryRedaction}
+              className="shrink-0 whitespace-nowrap"
+            >
+              Try again
+            </Button>
+          )}
         </div>
       )}
 

@@ -59,12 +59,12 @@ export interface CompressionResult {
  * source pixels, which keeps the discarded pixels out of the resample.
  */
 function drawResizedCanvas(
-  img: HTMLImageElement,
+  source: DrawSource,
   maxDimension: number,
   frame?: AnalysisFrameOptions
 ): { canvas: HTMLCanvasElement; cropped: boolean } {
   const plan = computeAnalysisFrame(
-    { width: img.width, height: img.height },
+    { width: source.width, height: source.height },
     maxDimension,
     frame
   );
@@ -79,7 +79,7 @@ function drawResizedCanvas(
   }
 
   ctx.drawImage(
-    img,
+    source.draw,
     plan.sourceX,
     plan.sourceY,
     plan.sourceWidth,
@@ -149,7 +149,7 @@ interface BudgetedEncodeResult {
  * because the presign cap and the inline report body both assume that ceiling.
  */
 async function encodeWithinBudget(
-  img: HTMLImageElement,
+  source: DrawSource,
   options: BudgetedEncodeOptions
 ): Promise<BudgetedEncodeResult> {
   const plan = buildEncodePlan(options.scales, options.qualities);
@@ -159,7 +159,7 @@ async function encodeWithinBudget(
   let webpSupported = true;
 
   for (const step of plan) {
-    const { canvas, cropped } = drawResizedCanvas(img, step.scale, options.frame);
+    const { canvas, cropped } = drawResizedCanvas(source, step.scale, options.frame);
     const formats: ImageEncodeFormat[] = webpSupported
       ? ['image/webp', 'image/jpeg']
       : ['image/jpeg'];
@@ -205,7 +205,7 @@ async function encodeWithinBudget(
   throw new ImageBudgetError('upload photo', smallest ?? { bytes: 0, chars: 0 }, hardBudget);
 }
 
-function loadImageFromFile(file: File): Promise<HTMLImageElement> {
+function loadImageFromFile(file: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -221,6 +221,31 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * Anything the compressor can draw: the picked file (or its HEIC transcode) or an
+ * already-redacted canvas produced by `lib/photoRedaction`. A canvas is used as-is — it has
+ * no EXIF left to strip and no byte size to measure.
+ */
+export type CompressibleSource = Blob | HTMLCanvasElement;
+
+interface DrawSource {
+  draw: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+function isCanvasSource(source: CompressibleSource): source is HTMLCanvasElement {
+  return typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement;
+}
+
+async function resolveDrawSource(source: CompressibleSource): Promise<DrawSource> {
+  if (isCanvasSource(source)) {
+    return { draw: source, width: source.width, height: source.height };
+  }
+  const img = await loadImageFromFile(source);
+  return { draw: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
+}
+
 export interface CompressImageOptions {
   /**
    * Size of the file the citizen actually picked, when `file` is a transcode of it
@@ -231,17 +256,17 @@ export interface CompressImageOptions {
 }
 
 export async function compressImage(
-  file: File,
+  file: CompressibleSource,
   maxDimension = IMAGE_UPLOAD_MAX_PX,
   quality = IMAGE_UPLOAD_QUALITY,
   options: CompressImageOptions = {}
 ): Promise<CompressionResult> {
-  const img = await loadImageFromFile(file);
+  const source = await resolveDrawSource(file);
 
   const primaryScales = IMAGE_UPLOAD_SCALE_LADDER.filter((scale) => scale <= maxDimension);
   const primaryQualities = [quality, ...IMAGE_UPLOAD_QUALITY_LADDER.filter((q) => q < quality)];
 
-  const primary = await encodeWithinBudget(img, {
+  const primary = await encodeWithinBudget(source, {
     scales: primaryScales.length > 0 ? primaryScales : [maxDimension],
     qualities: primaryQualities,
     targetBytes: IMAGE_UPLOAD_TARGET_BYTES,
@@ -254,7 +279,7 @@ export async function compressImage(
   const analysisScales = IMAGE_ANALYSIS_SCALE_LADDER.filter(
     (scale) => scale <= IMAGE_ANALYSIS_MAX_PX
   );
-  const moderation = await encodeWithinBudget(img, {
+  const moderation = await encodeWithinBudget(source, {
     scales: analysisScales.length > 0 ? analysisScales : [IMAGE_ANALYSIS_MAX_PX],
     qualities: IMAGE_ANALYSIS_QUALITY_LADDER,
     targetBytes: IMAGE_ANALYSIS_TARGET_BYTES,
@@ -277,7 +302,8 @@ export async function compressImage(
   );
 
   const compressedSizeBytes = primary.blob.size;
-  const originalSizeBytes = options.originalSizeBytes ?? file.size;
+  const originalSizeBytes =
+    options.originalSizeBytes ?? (file instanceof Blob ? file.size : 0);
   const savedPercent =
     originalSizeBytes > 0
       ? Math.max(

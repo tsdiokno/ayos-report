@@ -80,6 +80,43 @@ export const HEIC_DECODED_JPEG_QUALITY = 0.92;
 export const HEIC_DECODE_FAILED_MESSAGE =
   "We couldn't open this iPhone (HEIC) photo in your browser. Share or save it as JPG, then upload it again.";
 
+// Client-only face/plate redaction (runs between the blank check and compression, so both
+// the R2 object and the vision-analysis frame are already redacted).
+//
+// Models are static assets, never bundled into the Worker script, and are fetched once per
+// origin with the immutable cache rule in `public/_headers`. `REDACTION_PLATE_ENABLED` stays
+// false until a license-clean plate detector clears the Phase 0 gate; the plate seams below
+// are already wired so enabling it is a one-line change.
+export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx';
+export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
+export const REDACTION_PLATE_ENABLED = false;
+export const REDACTION_STYLE = 'auto' as const;
+// One shared budget for detect + draw. A photo with no faces must never hold the citizen's
+// spinner: the step hard-skips (fail-open, notice + retry) instead of overrunning.
+export const REDACTION_TOTAL_BUDGET_MS = 4000;
+/** Bound on the one-time model fetch + ORT init, inside the total budget. */
+export const REDACTION_MODEL_TIMEOUT_MS = 2500;
+// Detection frame: the longest source side is fitted into this square, then padded up to a
+// 32 px multiple (YuNet's coarsest stride). Detection resolution only — the stored photo keeps
+// its own IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
+export const REDACTION_DETECT_MAX_PX = 640;
+// Redaction canvas ceiling before compression re-sizes it; keeps peak RGBA memory bounded.
+export const REDACTION_DRAW_MAX_PX = 1600;
+export const REDACTION_FACE_SCORE_THRESHOLD = 0.6;
+export const REDACTION_PLATE_SCORE_THRESHOLD = 0.4;
+export const REDACTION_FACE_NMS_IOU = 0.35;
+export const REDACTION_PLATE_NMS_IOU = 0.45;
+export const REDACTION_MAX_BOXES = 32;
+// Padding is expressed against the detected box, not in pixels, so one value works at every
+// resolution: a chin, hairline, or plate edge is covered without swallowing the photo.
+export const REDACTION_FACE_PAD_RATIO = 0.3;
+export const REDACTION_PLATE_PAD_RATIO = 0.15;
+// Floor in source pixels, applied to the redaction canvas: a small/distant detection is still
+// fully covered after the upload downscale.
+export const REDACTION_FACE_MIN_PX = 24;
+export const REDACTION_PLATE_MIN_PX = 18;
+export const REDACTION_MOSAIC_BLOCK_PX = 14;
+
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;
 export const ARCHIVE_COMPACT_AGE_DAYS = 90;

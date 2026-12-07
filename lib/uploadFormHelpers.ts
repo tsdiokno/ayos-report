@@ -198,6 +198,17 @@ export function describePhotoPipelineFailure(err: unknown): string {
   return 'Could not read this image. Please try another photo (JPG, PNG, or WebP).';
 }
 
+/**
+ * Reads the first file from a picker/camera input and clears the input so re-selecting the
+ * same file fires `change` again. Shared by the report and fix flows — a silently retained
+ * value makes "try the same photo again" a dead tap.
+ */
+export function takeFileInputSelection(input: HTMLInputElement | null | undefined): File | null {
+  const file = input?.files?.[0] ?? null;
+  if (input) input.value = '';
+  return file;
+}
+
 export function formatValidationGateError(params: {
   stage: ValidationGateStage;
   code?: import('./moderation/types').ModerationErrorCode;

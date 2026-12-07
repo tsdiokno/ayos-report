@@ -15,6 +15,7 @@ import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
 import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
+import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
@@ -55,6 +56,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     onUpvoteExistingReport,
   });
   const gate = useSubmissionGate({ action: 'create_report' });
+  const redactionNotice = describeRedactionStatus(form.redactionStatus);
 
   // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
   // Gates the map/detected-address readout and all AI-derived description cards.
@@ -133,13 +135,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             verifyStageLabel={
               form.isPreparingImage
                 ? 'Preparing photo…'
-                : form.isCompressing
-                  ? 'Compressing photo…'
-                  : form.isModeratingPhoto
-                    ? 'Checking photo…'
-                    : form.isAnalyzingPhoto
-                      ? 'Checking photo with AI…'
-                      : undefined
+                : form.isRedacting
+                  ? 'Blurring faces and plates…'
+                  : form.isCompressing
+                    ? 'Compressing photo…'
+                    : form.isModeratingPhoto
+                      ? 'Checking photo…'
+                      : form.isAnalyzingPhoto
+                        ? 'Checking photo with AI…'
+                        : undefined
             }
             imageSizeKb={form.imageSizeKb}
             isExtractingLocation={form.isExtractingLocation}
@@ -154,6 +158,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             photoErrorDetail={
               form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
             }
+            redactionNotice={redactionNotice}
+            onRetryRedaction={() => {
+              void form.handleRetryPhotoRedaction();
+            }}
             onRetryPhoto={() => {
               if (form.photoCheckPhase === 'upload_failed') {
                 void form.handleRetryPhotoUpload();

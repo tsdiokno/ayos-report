@@ -44,6 +44,7 @@ import {
   formatValidationGateError,
   getInitialLocationMeta,
   requestPhotoAnalysisWithRetry,
+  takeFileInputSelection,
   toPresetGeocodedAddress,
   validateUploadPreSubmit,
   type ValidationGateStage,
@@ -223,6 +224,8 @@ export function useUploadReportForm({
   /** Compressed artifact kept so a failed R2 upload can be retried without re-picking. */
   const compressedArtifactRef = useRef<{ blob: Blob; sizeBytes: number } | null>(null);
   const captureSourceRef = useRef<PhotoCaptureSource>('upload');
+  /** Last picked file, so a failed blur (budget/model) can be retried without re-picking. */
+  const lastSelectionRef = useRef<{ file: File; captureSource: PhotoCaptureSource } | null>(null);
 
   const descriptionEditedRef = useRef(false);
   const categoryEditedRef = useRef(false);
@@ -1071,14 +1074,11 @@ export function useUploadReportForm({
     });
   };
 
-  const handleFileChange = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    captureSource: PhotoCaptureSource = 'upload'
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
+  /**
+   * Runs the whole client-side photo pipeline for one selection. Extracted from the file
+   * input handler so a skipped blur can be retried on the retained file.
+   */
+  const runPhotoPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
     await primaryPipeline.processSelectedPhoto(file, {
       onBeforeProcess: () => {
         handleLocationPermissionDismiss();
@@ -1158,6 +1158,28 @@ export function useUploadReportForm({
         });
       },
     });
+  };
+
+  const handleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    captureSource: PhotoCaptureSource = 'upload'
+  ) => {
+    const file = takeFileInputSelection(e.target);
+    if (!file) return;
+    lastSelectionRef.current = { file, captureSource };
+    await runPhotoPipeline(file, captureSource);
+  };
+
+  /**
+   * Retries a blur that was skipped (model load / budget) by re-running the pipeline on the
+   * retained selection. Nothing else about the form changes: the notice is advisory and the
+   * citizen can always submit as-is.
+   */
+  const handleRetryPhotoRedaction = async () => {
+    const last = lastSelectionRef.current;
+    if (!last) return;
+    setPhotoCheckPhase('verifying');
+    await runPhotoPipeline(last.file, last.captureSource);
   };
 
   const executeReportSubmission = async () => {
@@ -1398,12 +1420,15 @@ export function useUploadReportForm({
     previewUrl: primaryPipeline.previewUrl || imageDataUrl,
     isCompressing: primaryPipeline.isCompressing,
     isPreparingImage: primaryPipeline.isPreparingImage,
+    isRedacting: primaryPipeline.isRedacting,
+    redactionStatus: primaryPipeline.redactionStatus,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,
     photoCheckPhase,
     handleRetryPhotoCheck,
     handleRetryPhotoUpload,
+    handleRetryPhotoRedaction,
     detectedLocationMeta,
     presetLocationAddress,
     isExtractingLocation,
