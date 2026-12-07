@@ -27,7 +27,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
 }) => {
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border ${TONE_CLASSES[tone]}`}
+      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl filter-control-text font-medium border ${TONE_CLASSES[tone]}`}
     >
       {icon}
       <span>{label}</span>

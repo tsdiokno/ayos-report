@@ -48,7 +48,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
           <select
             value={selectedRegion}
             onChange={(e) => onSelectRegion(e.target.value)}
-            className="w-full h-11 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
+            className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
           >
             <option value="all">All Regions</option>
             {PH_REGIONS.map((r) => (
@@ -66,7 +66,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
           <select
             value={selectedCity}
             onChange={(e) => onSelectCity(e.target.value)}
-            className="w-full h-11 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
+            className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
           >
             <option value="all">
               {selectedRegion === 'all' ? 'All Cities' : `Cities in ${selectedRegionName}`}
@@ -85,7 +85,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
             value={selectedBarangay}
             onChange={(e) => onSelectBarangay(e.target.value)}
             disabled={selectedCity === 'all'}
-            className="w-full h-11 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors disabled:opacity-40 disabled:bg-stone-100"
+            className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors disabled:opacity-40 disabled:bg-stone-100"
           >
             <option value="all">
               {selectedCity === 'all' ? 'Select a city first' : 'All Barangays'}

@@ -73,12 +73,12 @@ export const SaveFilterPresetModal: React.FC<SaveFilterPresetModalProps> = ({
             value={label}
             maxLength={FILTER_PRESET_LABEL_MAX_LENGTH}
             onChange={(e) => setLabel(e.target.value)}
-            className="w-full h-11 px-3 text-xs bg-stone-100 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors font-medium"
+            className="w-full h-11 px-3 filter-control-text bg-stone-100 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors font-medium"
           />
         </div>
 
         <div className="flex items-center gap-2.5 pt-1">
-          <Button variant="default" size="md" onClick={onCancel} className="flex-1 text-stone-800 whitespace-nowrap">
+          <Button variant="default" size="md" onClick={onCancel} className="flex-1 filter-control-text text-stone-800 whitespace-nowrap">
             Cancel
           </Button>
           <Button
@@ -86,7 +86,7 @@ export const SaveFilterPresetModal: React.FC<SaveFilterPresetModalProps> = ({
             size="md"
             type="submit"
             disabled={!trimmedLabel}
-            className="flex-1 whitespace-nowrap"
+            className="flex-1 filter-control-text whitespace-nowrap"
           >
             Save view
           </Button>

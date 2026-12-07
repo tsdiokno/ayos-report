@@ -127,6 +127,33 @@
   }
 }
 
+/*
+ * Filter control typography.
+ *
+ * The mobile zoom guard above forces every input, textarea and select to 16px
+ * on touch devices while buttons keep their desktop scale, so a field reads
+ * larger than the button beside it. Controls in the filter UI opt into this
+ * class instead of a `text-*` utility, so one size governs a whole filter row
+ * at each breakpoint: 12px on pointer devices (the `text-xs` scale the filter
+ * bar already uses) and the same 16px band the guard resolves to on touch.
+ *
+ * It stays unlayered on purpose: it must win over the `text-*` utilities that
+ * Button's SIZE_CLASSES and the filter rows pass in (`text-xs`,
+ * `sm:text-sm`, `text-[11px]`). It never fights the guard, because both
+ * resolve to 16px on touch.
+ */
+.filter-control-text {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .filter-control-text {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+}
+
 @layer components {
   /* Warm-stone neumorphic elevation tokens (borderless soft tactile relief + inset press) */
   .neu-raised {

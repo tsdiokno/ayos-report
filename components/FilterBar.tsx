@@ -255,7 +255,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               aria-label="Feed view"
               value={feedSelectValue}
               onChange={(e) => handleFeedSelectChange(e.target.value)}
-              className="w-full h-11 pl-10 pr-9 text-xs font-bold bg-stone-100 hover:bg-stone-200/70 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors appearance-none cursor-pointer truncate"
+              className="w-full h-11 pl-10 pr-9 filter-control-text font-bold bg-stone-100 hover:bg-stone-200/70 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors appearance-none cursor-pointer truncate"
             >
               <option value="all">All Reports</option>
               <option value="near_me">Near Me</option>
@@ -287,7 +287,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               variant="default"
               size="md"
               onClick={() => setIsSavePresetOpen(true)}
-              className="h-11 px-3.5 text-xs shrink-0 whitespace-nowrap"
+              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap"
               aria-label="Save current filters as a view"
             >
               <Bookmark className="w-3.5 h-3.5 shrink-0" />
@@ -300,7 +300,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               variant="default"
               size="md"
               onClick={() => setIsDeletePresetOpen(true)}
-              className="h-11 px-3.5 text-xs shrink-0 whitespace-nowrap text-red-700 hover:text-red-800"
+              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap text-red-700 hover:text-red-800"
               aria-label="Delete this saved view"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -313,7 +313,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             size="md"
             active={activeFiltersCount > 0}
             onClick={() => setIsDrawerOpen(true)}
-            className="h-11 px-3.5 text-xs shrink-0 whitespace-nowrap"
+            className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap"
             aria-expanded={isDrawerOpen}
             aria-label={`Open filters (${activeFiltersCount} active)`}
           >
@@ -336,7 +336,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search ID (#7K4M9P), street, barangay, city, or agency..."
-              className="w-full h-11 pl-10 pr-9 text-xs bg-stone-100 border border-stone-200 rounded-xl text-stone-950 placeholder-stone-400 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors font-medium"
+              className="w-full h-11 pl-10 pr-9 filter-control-text bg-stone-100 border border-stone-200 rounded-xl text-stone-950 placeholder-stone-400 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors font-medium"
             />
             {searchQuery && (
               <Button
@@ -368,7 +368,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
         {/* Active Proximity Banner (GPS or Manual OSM Pin resolved identically into { lat, lng, radiusKm }) */}
         {geoFilter && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-100 border border-stone-200 rounded-xl text-xs">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-100 border border-stone-200 rounded-xl filter-control-text">
             <div className="flex items-center gap-1.5 min-w-0">
               <MapPin className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
               <span className="text-stone-800 font-semibold truncate">
@@ -384,7 +384,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 variant="link"
                 size="inline"
                 onClick={onOpenPinModal}
-                className="text-[11px] font-bold text-stone-700 hover:text-stone-950 underline whitespace-nowrap"
+                className="font-bold text-stone-700 hover:text-stone-950 underline whitespace-nowrap"
               >
                 Adjust pin
               </Button>

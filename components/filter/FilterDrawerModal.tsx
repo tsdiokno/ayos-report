@@ -109,7 +109,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 shape="square"
                 active={statusFilter === 'all'}
                 onClick={() => setStatusFilter('all')}
-                className="flex-1 min-h-[40px] px-3 whitespace-nowrap"
+                className="flex-1 min-h-[40px] px-3 filter-control-text whitespace-nowrap"
               >
                 All
               </Button>
@@ -119,7 +119,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 shape="square"
                 active={statusFilter === 'active'}
                 onClick={() => setStatusFilter('active')}
-                className="flex-1 min-h-[40px] px-3 whitespace-nowrap"
+                className="flex-1 min-h-[40px] px-3 filter-control-text whitespace-nowrap"
               >
                 Active
               </Button>
@@ -130,7 +130,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 active={statusFilter === 'resolved'}
                 activeTone="positive"
                 onClick={() => setStatusFilter('resolved')}
-                className="flex-1 min-h-[40px] px-3 gap-1 whitespace-nowrap"
+                className="flex-1 min-h-[40px] px-3 filter-control-text gap-1 whitespace-nowrap"
               >
                 <CheckCircle2
                   className={`w-3.5 h-3.5 ${statusFilter === 'resolved' ? 'text-white' : 'text-positive'}`}
@@ -150,7 +150,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 shape="square"
                 active={sortMode === 'most_upvotes'}
                 onClick={() => setSortMode('most_upvotes')}
-                className="flex-1 min-h-[40px] px-2.5 gap-1 whitespace-nowrap"
+                className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
               >
                 <ArrowUp
                   className={`w-3.5 h-3.5 stroke-[3] ${sortMode === 'most_upvotes' ? 'text-stone-950' : 'text-stone-700'}`}
@@ -163,7 +163,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 shape="square"
                 active={sortMode === 'recent'}
                 onClick={() => setSortMode('recent')}
-                className="flex-1 min-h-[40px] px-2.5 gap-1 whitespace-nowrap"
+                className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
               >
                 <Clock className={`w-3.5 h-3.5 ${sortMode === 'recent' ? 'text-stone-950' : 'text-stone-500'}`} />
                 <span>Newest</span>
@@ -175,7 +175,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 active={sortMode === 'critical'}
                 activeTone="danger"
                 onClick={() => setSortMode('critical')}
-                className="flex-1 min-h-[40px] px-2.5 gap-1 whitespace-nowrap"
+                className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
               >
                 <AlertTriangle
                   className={`w-3.5 h-3.5 ${sortMode === 'critical' ? 'text-white' : 'text-danger'}`}
@@ -189,7 +189,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                   shape="square"
                   active={sortMode === 'nearest'}
                   onClick={() => setSortMode('nearest')}
-                  className="flex-1 min-h-[40px] px-2.5 gap-1 whitespace-nowrap"
+                  className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
                 >
                   <Navigation
                     className={`w-3.5 h-3.5 ${sortMode === 'nearest' ? 'text-stone-950' : 'text-stone-500'}`}
@@ -218,7 +218,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                   size="sm"
                   active={datePreset === opt.id}
                   onClick={() => setDatePreset(opt.id)}
-                  className="min-h-[40px] px-3 py-2 whitespace-nowrap"
+                  className="min-h-[40px] px-3 py-2 filter-control-text whitespace-nowrap"
                 >
                   {opt.label}
                 </Button>
@@ -234,7 +234,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                     value={customDateFrom}
                     max={customDateTo || undefined}
                     onChange={(e) => setCustomDateFrom(e.target.value)}
-                    className="w-full h-10 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400"
+                    className="w-full h-10 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400"
                   />
                 </div>
                 <div>
@@ -244,7 +244,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                     value={customDateTo}
                     min={customDateFrom || undefined}
                     onChange={(e) => setCustomDateTo(e.target.value)}
-                    className="w-full h-10 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400"
+                    className="w-full h-10 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400"
                   />
                 </div>
               </div>
@@ -273,7 +273,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="w-full h-11 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
+                className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
               >
                 <option value="all">All Categories</option>
                 {Object.entries(CATEGORY_LABELS).map(([catKey, val]) => (
@@ -291,7 +291,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <select
                 value={selectedAgency}
                 onChange={(e) => setSelectedAgency(e.target.value)}
-                className="w-full h-11 px-3 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
+                className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
               >
                 <option value="all">All Government Agencies</option>
                 {Object.entries(AGENCIES).map(([agencyKey, ag]) => (
@@ -307,7 +307,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
         {/* Drawer Footer */}
         <div className="px-5 py-3.5 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
-            <span className="text-xs text-stone-600 font-medium">
+            <span className="filter-control-text text-stone-600 font-medium">
               <strong className="font-bold text-stone-950 tabular-nums">{totalFilteredCount}</strong>{' '}
               matching
             </span>
@@ -316,7 +316,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 variant="link"
                 size="inline"
                 onClick={onClearAllFilters}
-                className="text-xs font-bold text-stone-600 hover:text-stone-950 underline"
+                className="filter-control-text font-bold text-stone-600 hover:text-stone-950 underline"
               >
                 Reset
               </Button>
@@ -327,7 +327,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
             variant="default"
             size="md"
             onClick={onClose}
-            className="px-5 text-xs whitespace-nowrap"
+            className="px-5 filter-control-text whitespace-nowrap"
           >
             Show Results
           </Button>
