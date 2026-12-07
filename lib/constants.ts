@@ -84,6 +84,23 @@ export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;
 export const ARCHIVE_COMPACT_AGE_DAYS = 90;
 
+// Client-side share card: one canvas rasterisation per share, never a server request.
+// The long side caps at 1440 px so the card stays ~2 MP on a phone (bounded memory and
+// encode time) while keeping the photo's native aspect ratio; it is never upscaled.
+export const SHARE_CARD_MAX_PX = 1440;
+export const SHARE_CARD_MIME = 'image/jpeg';
+export const SHARE_CARD_QUALITY = 0.9;
+// A share target needs a small file, and a quarantined/lossy fetch must never bloat it.
+// The stored photo budget is IMAGE_UPLOAD_HARD_MAX_BYTES, so this only guards a bad fetch.
+export const SHARE_CARD_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+// The share sheet must open inside the tap gesture. Fonts are awaited only up to this
+// bound, then the card is drawn with the fallback stack instead of stalling the tap.
+export const SHARE_CARD_FONT_READY_TIMEOUT_MS = 1_200;
+export const SHARE_CARD_IMAGE_TIMEOUT_MS = 8_000;
+// Short social-friendly summary; long enough for `#id title — N neighbors confirmed it.`
+export const SHARE_TEXT_MAX_CHARS = 180;
+export const SHARE_STATUS_RESET_MS = 2_500;
+
 export const DEFAULT_SYSTEM_LIMITS = {
   maxDailyReports: 250,
   maxStorageBytes: 8_589_934_592, // 8 GB ceiling safely under 10 GB free tier

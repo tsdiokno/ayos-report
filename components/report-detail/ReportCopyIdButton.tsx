@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { Button } from '../Button';
 
 interface ReportCopyIdButtonProps {
@@ -12,14 +13,10 @@ export const ReportCopyIdButton: React.FC<ReportCopyIdButtonProps> = ({ reportId
   const [idCopied, setIdCopied] = useState(false);
 
   const handleCopyId = async () => {
-    if (typeof navigator === 'undefined' || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(reportId);
-      setIdCopied(true);
-      setTimeout(() => setIdCopied(false), 2000);
-    } catch {
-      // Ignore clipboard write errors in restricted contexts
-    }
+    const copied = await copyTextToClipboard(reportId);
+    if (!copied) return;
+    setIdCopied(true);
+    setTimeout(() => setIdCopied(false), 2000);
   };
 
   return (

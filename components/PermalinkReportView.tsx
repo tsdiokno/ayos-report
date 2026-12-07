@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Eye,
   Megaphone,
-  Share2,
   Wrench,
 } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
@@ -21,7 +20,6 @@ import { formatFullLocationReadout, formatReportDate } from '@/lib/reportTitle';
 import {
   buildReportHistoryTimeline,
   buildReportMediaSlides,
-  buildReportShareText,
   getDistinctDescription,
 } from '@/lib/reportDetailUtils';
 import {
@@ -41,6 +39,7 @@ import { ReportMediaViewer } from './report-detail/ReportMediaViewer';
 import { ReportCopyIdButton } from './report-detail/ReportCopyIdButton';
 import { ReportActivityTimeline } from './report-detail/ReportActivityTimeline';
 import { Button, buttonVariants } from './Button';
+import { ShareReportButton } from './ShareReportButton';
 import { APP_NAME } from '@/lib/brand';
 
 const ReportPinMap = dynamic(
@@ -82,7 +81,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
     return storeReports.find((r) => r.id === initialReport.id) || initialReport;
   }, [storeReports, initialReport]);
 
-  const [shareCopied, setShareCopied] = useState(false);
   const [activeMediaIndex, setActiveMediaIndex] = useState(() =>
     initialReport.isLikelyFixed && (initialReport.fixProofs?.length || 0) > 0
       ? initialReport.fixProofs.length
@@ -106,16 +104,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
   const isSaved = Boolean(report.userSaved);
   const isConfirmedBeenHere = Boolean(report.userVerified);
   const distinctDescription = getDistinctDescription(report);
-
-  const handleShare = async () => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
-    const textToCopy = buildReportShareText(report, origin);
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(textToCopy);
-      setShareCopied(true);
-      setTimeout(() => setShareCopied(false), 2000);
-    }
-  };
 
   const handleBookmarkClick = () => {
     if (isSaved) {
@@ -298,24 +286,12 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                   </>
                 )}
 
-                <Button
-                  variant={shareCopied ? 'positive' : 'default'}
+                <ShareReportButton
+                  report={report}
+                  imageUrl={mediaItems[safeMediaIndex]?.imageUrl || report.imageUrl}
                   size="md"
-                  onClick={handleShare}
                   className="text-xs whitespace-nowrap"
-                >
-                  {shareCopied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                      <span>Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Share2 className="w-3.5 h-3.5" />
-                      <span>Share</span>
-                    </>
-                  )}
-                </Button>
+                />
               </div>
             </div>
 

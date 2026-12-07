@@ -14,6 +14,7 @@ import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { Button, buttonVariants } from './Button';
 import { APP_NAME } from '@/lib/brand';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatLandmarkProximity } from '@/lib/reportTitle';
 
 interface AgencyContactActionsProps {
@@ -129,22 +130,13 @@ Jurisdiction: ${agency.jurisdiction}
 Logged via ${APP_NAME}`;
 
   const handleCopyComplaint = async () => {
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(plainComplaintText);
-      } else {
-        const textArea = document.createElement('textarea');
-        textArea.value = plainComplaintText;
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textArea);
-      }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch (err) {
-      console.warn('Copy failed:', err);
+    const copied = await copyTextToClipboard(plainComplaintText);
+    if (!copied) {
+      console.warn('Copy failed: clipboard unavailable in this context.');
+      return;
     }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
   };
 
   const cleanPhone = agency.phoneCallNumber || agency.hotline.replace(/[^0-9]/g, '');

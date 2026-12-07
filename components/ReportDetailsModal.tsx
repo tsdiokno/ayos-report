@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Share2, Check, CheckCircle2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { ActivityEventRecord, UrbanReport } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/agencies';
 import { ReportPinMap } from './ReportPinMap';
@@ -12,7 +12,6 @@ import { formatFullLocationReadout, formatReportDate } from '@/lib/reportTitle';
 import {
   buildReportHistoryTimeline,
   buildReportMediaSlides,
-  buildReportShareText,
   getDistinctDescription,
 } from '@/lib/reportDetailUtils';
 import { ReportMediaViewer } from './report-detail/ReportMediaViewer';
@@ -22,6 +21,7 @@ import { ModalShell } from './ModalShell';
 import { ModalHeader } from './ModalPrimitives';
 import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
+import { ShareReportButton } from './ShareReportButton';
 import { APP_NAME } from '@/lib/brand';
 
 interface ReportDetailsModalProps {
@@ -44,7 +44,6 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
   activityEvents,
   onOpenMarkFixed,
 }) => {
-  const [copied, setCopied] = useState(false);
   const selectionKey = `${report.id}:${initialMediaIndex}:${isOpen ? 'open' : 'closed'}`;
   const [mediaSelection, setMediaSelection] = useState<{ key: string; index: number }>({
     key: selectionKey,
@@ -71,16 +70,6 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
   const fixedCount = (report.fixVotesCount || 0) + proofPhotosCount;
   const safeMediaIndex = Math.max(0, Math.min(activeMediaIndex, mediaItems.length - 1));
   const distinctDescription = getDistinctDescription(report);
-
-  const handleShare = async () => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
-    const textToCopy = buildReportShareText(report, origin);
-    if (navigator.clipboard) {
-      await navigator.clipboard.writeText(textToCopy);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
 
   const handleJumpToProof = () => {
     if (mediaItems.length > 1) {
@@ -217,25 +206,12 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
             Public Notice · {APP_NAME}
           </span>
           <div className="flex items-center gap-2.5 shrink-0">
-            <Button
-              variant={copied ? 'positive' : 'default'}
+            <ShareReportButton
+              report={report}
+              imageUrl={mediaItems[safeMediaIndex]?.imageUrl || report.imageUrl}
               size="md"
-              onClick={handleShare}
               className="px-3.5 text-xs whitespace-nowrap"
-              aria-label="Share report"
-            >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>Share</span>
-                </>
-              )}
-            </Button>
+            />
             <Button
               variant="default"
               size="md"
