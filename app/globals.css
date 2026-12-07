@@ -94,6 +94,37 @@
     background-color: #ed8008;
     color: #ffffff;
   }
+
+  /*
+   * Mobile zoom guards.
+   * iOS Safari (and some Android browsers) force an automatic zoom-in when a
+   * form field whose computed font-size is below 16px receives focus. Keeping
+   * touch-device inputs at 16px removes the trigger while preserving the
+   * desktop typography (12-14px) and, unlike max-scale/user-scalable, does not
+   * disable pinch-zoom or break WCAG 1.4.4 text resizing.
+   */
+  @media (hover: none) and (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
+  /*
+   * Disable double-tap-to-zoom on interactive controls (a common source of
+   * accidental page zoom on mobile) while leaving pinch-zoom available. The
+   * map panes set their own touch-action, so map gestures are unaffected.
+   */
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  label,
+  [role='button'] {
+    touch-action: manipulation;
+  }
 }
 
 @layer components {
