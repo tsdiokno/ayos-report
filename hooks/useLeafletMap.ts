@@ -2,6 +2,7 @@ import type * as LeafletType from 'leaflet';
 import {
   CARTO_ATTRIBUTION,
   CARTO_VECTOR_STYLE_URL,
+  MAP_MAX_ZOOM,
   MAP_PIN_COLORS,
   OSM_ATTRIBUTION,
   OSM_TILE_URL,
@@ -39,7 +40,7 @@ export async function addConfiguredTileLayer(
   if (customTileUrl) {
     const isCarto = customTileUrl.includes('basemaps.cartocdn.com');
     return L.tileLayer(customTileUrl, {
-      maxZoom: 19,
+      maxZoom: MAP_MAX_ZOOM,
       attribution: isCarto ? CARTO_ATTRIBUTION : OSM_ATTRIBUTION,
     }).addTo(map);
   }
@@ -64,7 +65,7 @@ export async function addConfiguredTileLayer(
   }
 
   return L.tileLayer(OSM_TILE_URL, {
-    maxZoom: 19,
+    maxZoom: MAP_MAX_ZOOM,
     attribution: OSM_ATTRIBUTION,
   }).addTo(map);
 }

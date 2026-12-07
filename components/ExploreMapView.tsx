@@ -9,7 +9,7 @@ import { CATEGORY_LABELS } from '@/lib/agencies';
 import { formatFullLocationReadout } from '@/lib/reportTitle';
 import { getCoordinatesForReport } from '@/lib/photoMetadata';
 import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
-import { DEFAULT_PH_COORDS } from '@/lib/constants';
+import { DEFAULT_PH_COORDS, MAP_MAX_ZOOM } from '@/lib/constants';
 import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
 
@@ -59,6 +59,11 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       const map = L.map(mapContainerRef.current, {
         center: startCenter,
         zoom: geoFilter ? 13 : 11,
+        // Explicit, not derived from the basemap: `MarkerClusterGroup.onAdd` throws
+        // "Map has no maxZoom specified" when `getMaxZoom()` is not finite, and the Carto
+        // vector basemap (a MapLibre GL `L.Layer`) registers no zoom-bounded layer, so
+        // without this every report pin would fail to render on the hosted deployment.
+        maxZoom: MAP_MAX_ZOOM,
         zoomControl: true,
         attributionControl: true,
       });
@@ -113,7 +118,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         markerClusterGroup: (opts?: Record<string, unknown>) => LeafletType.LayerGroup;
       };
 
-      const clusterGroup =
+      const clusteredGroup =
         typeof LeafletWithCluster.markerClusterGroup === 'function'
           ? LeafletWithCluster.markerClusterGroup({
               chunkedLoading: true,
@@ -125,6 +130,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
       const pinIcon = createAccentPinIcon(L, 'sm');
       const bounds = L.latLngBounds([]);
+      const markers: LeafletType.Marker[] = [];
 
       for (const { report } of items) {
         const coords = getCoordinatesForReport(report);
@@ -132,11 +138,27 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         marker.on('click', () => {
           setSelectedReport(report);
         });
-        clusterGroup.addLayer(marker);
+        markers.push(marker);
         bounds.extend([coords.lat, coords.lng]);
       }
 
-      clusterGroup.addTo(map);
+      for (const marker of markers) {
+        clusteredGroup.addLayer(marker);
+      }
+
+      // Clustering is a progressive enhancement, never a gate on the pins: attaching the
+      // group is the only step that can throw, so a failure degrades to plain markers.
+      let clusterGroup = clusteredGroup;
+      try {
+        clusterGroup.addTo(map);
+      } catch (err) {
+        console.warn('[map] marker clustering unavailable; showing plain pins:', err);
+        clusterGroup = L.layerGroup();
+        for (const marker of markers) {
+          clusterGroup.addLayer(marker);
+        }
+        clusterGroup.addTo(map);
+      }
       clusterGroupRef.current = clusterGroup;
 
       if (items.length > 0 && bounds.isValid() && !geoFilter) {

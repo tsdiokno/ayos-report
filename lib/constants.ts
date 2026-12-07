@@ -14,6 +14,13 @@ export const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 export const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 export const PROTOMAPS_ATTRIBUTION = 'Protomaps © OpenStreetMap';
 
+// Leaflet zoom ceiling. Every map must pass this explicitly, because
+// `leaflet.markercluster` throws "Map has no maxZoom specified" from
+// `MarkerClusterGroup.onAdd` when `map.getMaxZoom()` is not finite, and that value only
+// comes from an explicit map option or from a zoom-bounded *layer*: the Carto vector
+// basemap is an `L.Layer` (MapLibre GL), not an `L.GridLayer`, so it registers none.
+export const MAP_MAX_ZOOM = 19;
+
 export const MAP_PIN_COLORS = {
   accent: '#ed8008',
   neutralLight: '#F0EDE5',
