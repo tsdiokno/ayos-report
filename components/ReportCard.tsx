@@ -84,6 +84,31 @@ function formatCompactCount(rawCount: number): string {
   return String(n);
 }
 
+/**
+ * Feed photos are shown in a fixed 4:3 frame (`object-cover`) that keeps
+ * whichever orientation — landscape `4:3` or portrait `3:4` — sits closest to
+ * the photo's own aspect ratio. Distance is measured in log-ratio space so the
+ * choice is scale-symmetric: what matters is the *factor* between the frame and
+ * the photo, not the raw difference (a 2:1 panorama is exactly as far from
+ * `4:3` as a 2:3 portrait is from `3:4`). A square photo ties and stays
+ * landscape, which is also the pre-measurement default so the frame only ever
+ * changes once, on image load.
+ */
+const FEED_LANDSCAPE_ASPECT = 4 / 3;
+const FEED_PORTRAIT_ASPECT = 3 / 4;
+
+type FeedPhotoOrientation = 'landscape' | 'portrait';
+
+function resolveFeedPhotoOrientation(width: number, height: number): FeedPhotoOrientation {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return 'landscape';
+  }
+  const ratio = width / height;
+  const landscapeDelta = Math.abs(Math.log(ratio / FEED_LANDSCAPE_ASPECT));
+  const portraitDelta = Math.abs(Math.log(ratio / FEED_PORTRAIT_ASPECT));
+  return portraitDelta < landscapeDelta ? 'portrait' : 'landscape';
+}
+
 export const ReportCard: React.FC<ReportCardProps> = ({
   report,
   rankIndex,
@@ -102,6 +127,10 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const [isMarkFixedOpen, setIsMarkFixedOpen] = useState(false);
   const [isRemoveBookmarkOpen, setIsRemoveBookmarkOpen] = useState(false);
   const [failedMediaUrl, setFailedMediaUrl] = useState<string | null>(null);
+  const [photoFrame, setPhotoFrame] = useState<{
+    url: string;
+    orientation: FeedPhotoOrientation;
+  } | null>(null);
 
   const openDetails = (mediaIndex = 0) => {
     setDetailsInitialMediaIndex(mediaIndex);
@@ -154,6 +183,11 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const cardImageUrl =
     showProofAsPrimaryImage && latestProof ? latestProof.imageUrl : report.imageUrl;
   const defaultMediaIndex = showProofAsPrimaryImage ? fixProofs.length : 0;
+  // The frame is measured from the loaded photo, so a card that swaps its
+  // primary image (proof replaces report photo) never inherits a stale aspect.
+  const photoOrientation: FeedPhotoOrientation =
+    photoFrame && photoFrame.url === cardImageUrl ? photoFrame.orientation : 'landscape';
+  const photoAspectClass = photoOrientation === 'portrait' ? 'aspect-[3/4]' : 'aspect-[4/3]';
 
   return (
     <>
@@ -262,7 +296,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               }
             }}
             aria-label={`View details for #${report.id} ${report.displayTitle}`}
-            className="relative w-full aspect-[16/10] bg-stone-100 overflow-hidden flex items-center justify-center cursor-pointer group focus:outline-hidden"
+            className={`relative w-full ${photoAspectClass} bg-stone-100 overflow-hidden flex items-center justify-center cursor-pointer group focus:outline-hidden`}
           >
             {cardImageUrl && failedMediaUrl !== cardImageUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
@@ -277,6 +311,15 @@ export const ReportCard: React.FC<ReportCardProps> = ({
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
+                onLoad={(e) => {
+                  const { naturalWidth, naturalHeight } = e.currentTarget;
+                  const next = resolveFeedPhotoOrientation(naturalWidth, naturalHeight);
+                  setPhotoFrame((prev) =>
+                    prev && prev.url === cardImageUrl && prev.orientation === next
+                      ? prev
+                      : { url: cardImageUrl, orientation: next }
+                  );
+                }}
                 onError={() => {
                   setFailedMediaUrl(cardImageUrl);
                   void purgeCachedMediaIf451({
