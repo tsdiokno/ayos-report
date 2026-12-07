@@ -17,6 +17,12 @@ export const viewport: Viewport = {
   themeColor: '#F0EDE5',
   width: 'device-width',
   initialScale: 1,
+  // Locked-viewport interface: the app owns its own scale, so iOS must never
+  // auto-zoom a focused field and pinch-zoom stays off. This is what lets form
+  // controls keep their 12px typography on touch instead of being forced to
+  // 16px (the size iOS treats as the auto-zoom threshold).
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export const metadata: Metadata = {
