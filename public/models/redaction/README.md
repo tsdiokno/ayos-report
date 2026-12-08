@@ -5,11 +5,14 @@ script; they are fetched once per origin by the browser and cached immutably
 (`public/_headers`). Replacing a model means adding a new file name and pointing
 `REDACTION_*_MODEL_URL` at it — never overwrite in place.
 
-`warmRedaction()` loads every enabled detector ahead of the first selection and is the seam a
-first-visit preload should call. Without the weights the step reports `disabled`, which is
-silent and never blocks a photo (this deployment simply ships no redaction); with them,
-`REDACTION_POLICY` decides whether a failure informs (`best_effort`, the default) or blocks
-(`require`, for a deployment where a warm session is guaranteed).
+`startRedactionPreload()` (`lib/photoRedaction/preload.ts`) force-downloads every dependency —
+ONNX Runtime's pinned `.wasm`/`.mjs` pair and the weights below — as soon as the upload surface
+mounts, streaming the bytes so the citizen sees "Setting things up for you. This will only take
+a moment..." with a real percentage; the automatic blur runs on its own at 100%. Without the
+weights the step reports `disabled`, which is silent and never blocks a photo (this deployment
+simply ships no redaction); with them, `REDACTION_POLICY` decides whether a failure informs
+(`best_effort`, the default) or blocks (`require`). There is no citizen-drawn blur tool: the
+automatic pass is the only redaction path.
 
 ## Gate 1 — face detector (YuNet, OpenCV Zoo)
 
@@ -33,8 +36,8 @@ silent and never blocks a photo (this deployment simply ships no redaction); wit
 `REDACTION_PLATE_ENABLED` is `false`, but the pass is fully wired: `plates.ts` (decode
 contract), `REDACTION_PLATE_DETECT_MAX_PX` (its own, finer frame — a PH plate is far smaller
 than a face), `mode: 'square'` letterboxing for static-input detectors, and an aspect/size
-filter. In the meantime the citizen-drawn "Blur it myself" tool is the guaranteed path for
-plates (and for any face the detector misses); it needs no model and works offline.
+filter. Until a plate model ships, plates are covered only if the detector finds them, which is
+why the citizen notice names a skipped blur instead of assuming a clean photo.
 
 A plate model ships only when it clears both the license gate and the recall check:
 
@@ -51,11 +54,15 @@ A plate model ships only when it clears both the license gate and the recall che
 ## Runtime notes
 
 - ORT is the `onnxruntime-web` version already in the dependency graph (pinned to the one
-  `@huggingface/transformers` resolves, so there is a single ORT and a single WASM download).
-  Its `.wasm` is fetched from the same pinned CDN path transformers uses; only the weights
-  live here.
+  `@huggingface/transformers` resolves, so there is a single ORT).
+- `models.ts` pins `env.wasm.wasmPaths` to the explicit default-build pair
+  (`ort-wasm-simd-threaded.wasm` + `ort-wasm-simd-threaded.mjs`, ~14 MB) instead of a directory
+  prefix, so the setup step knows exactly what to force-download, can measure it byte by byte,
+  and ORT's own fetch is a cache hit. The JSEP/asyncify/JSPI variants are never needed because
+  only the `wasm` execution provider is registered.
 - Single-threaded WASM only: Workers give no COOP/COEP, so `SharedArrayBuffer` is unavailable.
-- Budgets: once warm, `REDACTION_WARM_BUDGET_MS` covers detect + draw; a cold page (no
-  preload yet) uses `REDACTION_COLD_BUDGET_MS`, which also covers the one-time weights fetch.
-  Measured `[redaction] ...` ledger lines are what tune those numbers, not guesswork.
+- Budgets: once the setup step is warm, `REDACTION_WARM_BUDGET_MS` covers detect + draw; a caller
+  that bypassed the setup uses `REDACTION_COLD_BUDGET_MS`, which also covers the one-time weights
+  fetch. `REDACTION_ASSET_TIMEOUT_MS` bounds each streamed setup download. Measured
+  `[redaction] ...` ledger lines are what tune those numbers, not guesswork.
 

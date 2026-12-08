@@ -5,49 +5,36 @@ import type { RedactionRecord, RedactionStatus } from './types';
  *
  * The pipeline is best-effort (`REDACTION_POLICY`), so these notices are the citizen's only
  * warning that pixels may still be readable — which is why the copy names the cause instead
- * of apologising vaguely. `manual` offers the citizen-drawn blur, which needs no model and is
- * the guaranteed path for plates while no plate detector ships.
+ * of apologising vaguely.
  *
  * `applied`, `no_detections` and `disabled` are silent: the blur happened, nothing was found,
  * or this deployment ships no weights at all (not the citizen's problem).
  */
 export interface RedactionNotice {
   message: string;
-  /** The retained photo can be re-run through the step ("Try again"). */
+  /** The retained photo can be re-run through the setup + blur step ("Try again"). */
   retryable: boolean;
-  /** Offer the tap-to-blur tool ("Blur it myself"). */
-  manual: boolean;
 }
 
 export function describeRedactionStatus(status: RedactionStatus | null): RedactionNotice | null {
   switch (status) {
-    case 'skipped_connection':
-      return {
-        message:
-          'We skipped the face and plate blur to save data. Turn off data saver (or connect to Wi-Fi) and try again, or blur the readable parts yourself.',
-        retryable: false,
-        manual: true,
-      };
     case 'models_unavailable':
       return {
         message:
-          "We couldn't load the face and plate blur. Your photo is still here — try again, or blur the readable parts yourself.",
+          "We couldn't finish setting up the face and plate blur. Your photo is still here — try again in a moment.",
         retryable: true,
-        manual: true,
       };
     case 'budget_exceeded':
       return {
         message:
-          'Blurring this photo took too long, so some faces or plates may still be readable. Try again, or blur them yourself.',
+          'Blurring this photo took too long, so some faces or plates may still be readable. Try again before posting.',
         retryable: true,
-        manual: true,
       };
     case 'unsupported':
       return {
         message:
           "This browser can't blur photos automatically. Please check that no face or plate is readable before posting.",
         retryable: false,
-        manual: false,
       };
     default:
       return null;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { compressImage, CompressionResult, type CompressibleSource } from '@/lib/imageCompressor';
 import {
   HEIC_DECODE_FAILED_MESSAGE,
@@ -15,13 +15,16 @@ import { extractPhotoCaptureMeta, type PhotoCaptureMeta } from '@/lib/photoCaptu
 import { decodeWorkingCanvas } from '@/lib/photoCanvas';
 import { prepareDecodablePhoto } from '@/lib/photoDecode';
 import {
-  isRedactionConfigured,
+  ensureRedactionReady,
+  getRedactionSetupSnapshot,
   isRedactionWarm,
   redactPhoto,
-  warmRedaction,
-  type NormalizedBox,
+  redactionSetupFailureStatus,
+  startRedactionPreload,
+  subscribeRedactionSetup,
   type RedactionOutcome,
   type RedactionRecord,
+  type RedactionSetupSnapshot,
   type RedactionStatus,
 } from '@/lib/photoRedaction';
 import { decideRedactionGate } from '@/lib/photoRedaction/gate';
@@ -56,11 +59,6 @@ export interface PhotoPipelineCallbacks {
 }
 
 export interface PhotoPipelineRunOptions {
-  /**
-   * Citizen-drawn boxes, in fractions of the photo. Re-applied on every run until the citizen
-   * clears them, so a retry after a failed blur never silently loses their own redactions.
-   */
-  extraBoxes?: readonly NormalizedBox[];
   /** True for a newly picked file; false when re-running the blur on the retained one. */
   freshSelection?: boolean;
 }
@@ -146,6 +144,21 @@ export function usePhotoUploadPipeline() {
   }, []);
 
   /**
+   * Forced setup: the models are downloaded the moment the upload surface mounts, so the copy
+   * ("Setting things up for you…") and a real byte percentage are already on screen before the
+   * citizen picks anything, and the first photo never waits on a cold download.
+   */
+  useEffect(() => {
+    void startRedactionPreload();
+  }, []);
+
+  const redactionSetup: RedactionSetupSnapshot = useSyncExternalStore(
+    subscribeRedactionSetup,
+    getRedactionSetupSnapshot,
+    getRedactionSetupSnapshot
+  );
+
+  /**
    * Strict sequential photo waterfall (contract — do not reorder):
    * 0.    EXIF/container read from the ORIGINAL file (before any re-encode)
    * 0.5   HEIC/HEIF pixels made readable when the browser cannot decode them
@@ -173,7 +186,6 @@ export function usePhotoUploadPipeline() {
   ) => {
     const selectionId = ++selectionIdRef.current;
     const isCurrent = () => selectionIdRef.current === selectionId;
-    const extraBoxes = options.extraBoxes ?? [];
 
     setClientClipChecked(false);
     setRedactionRecord(null);
@@ -183,9 +195,9 @@ export function usePhotoUploadPipeline() {
     setPreviewUrl(objectUrlRef.current);
     callbacks.onBeforeProcess?.();
     if (options.freshSelection) callbacks.onResetForm?.();
-    // Warm the detectors in the background: a first-visit client normally finishes stage 0 and
-    // 0.5 while the weights load, which is what keeps the step inside the warm budget.
-    void warmRedaction();
+    // Join (or retry) the forced setup while stage 0 runs, so the progress bar is live and the
+    // blur step has everything it needs by the time the pixels are ready.
+    void startRedactionPreload();
 
     let working: Awaited<ReturnType<typeof decodeWorkingCanvas>> | null = null;
     try {
@@ -237,9 +249,10 @@ export function usePhotoUploadPipeline() {
         return;
       }
 
-      // Stage 1a.5: blur faces (and plates, once a license-clean model is wired) plus every
-      // box the citizen drew, BEFORE compression — so the R2 object, the preview, the
-      // vision-analysis frame, and the CSAM probe only ever see redacted pixels.
+      // Stage 1a.5: blur faces (and plates, once a license-clean model is wired) BEFORE
+      // compression — so the R2 object, the preview, the vision-analysis frame, and the CSAM
+      // probe only ever see redacted pixels. The forced setup is awaited here: at 100% the
+      // blur runs on its own, with nothing for the citizen to tap.
       const coldStart = !isRedactionWarm();
       setRedactionStatus(null);
       let uploadSource: CompressibleSource = working.canvas;
@@ -247,17 +260,24 @@ export function usePhotoUploadPipeline() {
       let outcome: RedactionOutcome | null = null;
       let status: RedactionStatus = 'disabled';
 
-      if (await isRedactionConfigured()) {
+      if (await ensureRedactionReady()) {
         if (!isCurrent()) return;
         setIsRedacting(true);
-        outcome = await redactPhoto(working.canvas, REDACTION_STYLE, { extraBoxes });
+        try {
+          outcome = await redactPhoto(working.canvas, REDACTION_STYLE);
+        } finally {
+          if (isCurrent()) setIsRedacting(false);
+        }
         if (!isCurrent()) return;
-        setIsRedacting(false);
         status = outcome.applied ? 'applied' : outcome.reason;
         if (outcome.applied) {
           uploadSource = outcome.canvas;
           redactedCanvas = outcome.canvas;
         }
+      } else {
+        // No detectors on this client; the recorded status says whether the deployment ships
+        // none at all (`disabled`, silent) or the setup genuinely failed (retryable notice).
+        status = redactionSetupFailureStatus();
       }
 
       const redaction = buildRedactionRecord(outcome, status, coldStart);
@@ -346,10 +366,7 @@ export function usePhotoUploadPipeline() {
     }
   };
 
-  /**
-   * Runs the whole client-side waterfall for a newly picked photo. `extraBoxes` carries the
-   * citizen's own redactions, so a retry or a re-pick never silently drops them.
-   */
+  /** Runs the whole client-side waterfall for a newly picked photo. */
   const processSelectedPhoto = (
     file: File,
     callbacks: PhotoPipelineCallbacks,
@@ -357,20 +374,18 @@ export function usePhotoUploadPipeline() {
   ) => runStages1(file, callbacks, { ...options, freshSelection: true });
 
   /**
-   * Re-runs the waterfall on the retained file with the citizen's own boxes added — the
-   * "Blur it myself" path. Same stages, same painter, same Stage 2/3: only the extra boxes and
-   * the skipped form reset differ, so a manual blur can never diverge from an automatic one.
+   * Re-runs the waterfall on the retained file (a retry after a failed setup or blur): same
+   * stages, same painter, same Stage 2/3 — only the form reset is skipped.
    */
-  const reapplyRedaction = (
-    file: File,
-    extraBoxes: readonly NormalizedBox[],
-    callbacks: PhotoPipelineCallbacks
-  ) => runStages1(file, callbacks, { extraBoxes, freshSelection: false });
+  const retryPhotoStages = (file: File, callbacks: PhotoPipelineCallbacks) =>
+    runStages1(file, callbacks, { freshSelection: false });
 
   return {
     isCompressing,
     isPreparingImage,
     isRedacting,
+    /** Live byte progress of the forced redaction setup (drives the upload overlay). */
+    redactionSetup,
     redactionStatus,
     redactionRecord,
     isModeratingPhoto,
@@ -380,8 +395,6 @@ export function usePhotoUploadPipeline() {
     replacePreview,
     invalidatePendingPhoto,
     processSelectedPhoto,
-    reapplyRedaction,
-    /** Pre-warms the detectors (also the seam a first-visit splash page should call). */
-    warmRedaction,
+    retryPhotoStages,
   };
 }

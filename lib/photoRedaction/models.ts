@@ -4,33 +4,43 @@ import {
   REDACTION_PLATE_ENABLED,
   REDACTION_PLATE_MODEL_URL,
 } from '@/lib/constants';
-import { isSlowOrOfflineConnection } from './connection';
+import { downloadAsset, getCachedAssetBytes } from './assets';
 
 /**
- * Lazily-loaded ONNX Runtime + detector sessions, plus the warm-up seam.
+ * ONNX Runtime + detector sessions for the client-only redaction step.
  *
  * The runtime is the `onnxruntime-web` copy already in the dependency graph (pinned to the
- * version `@huggingface/transformers` resolves, so there is exactly one ORT and one WASM
- * download). Nothing here runs until `warmRedaction()` is called, and nothing is imported by
- * the server bundle — `next.config.ts` aliases `onnxruntime-web$` to `false` for the server.
+ * version `@huggingface/transformers` resolves, so there is exactly one ORT). Nothing here is
+ * imported by the server bundle — `next.config.ts` aliases `onnxruntime-web$` to `false` for
+ * the server.
  *
  * Threads are unavailable on Workers without COOP/COEP, so the runtime is pinned to a single
- * thread and no proxy worker. The WASM binary is fetched from the same pinned CDN path
- * transformers already uses; the browser cache makes the second consumer free.
+ * thread and no proxy worker.
  *
- * `warmRedaction()` is the seam a first-visit preload calls: idempotent, cached, and it never
- * throws, so a splash page and the upload surface can both await it without coordinating.
+ * **Deterministic runtime files.** `wasmPaths` is set to the explicit `.wasm`/`.mjs` pair of
+ * the default (non-JSEP) build rather than to a directory prefix. A prefix makes ORT pick a
+ * variant at run time (JSEP/asyncify/JSPI by browser feature), which means the setup step
+ * cannot know what to force-download or how large it is. Naming both files pins one 14 MB pair
+ * that only serves the `wasm` execution provider this deployment uses, and lets
+ * `preloadRedaction()` stream exactly those URLs into the browser cache ORT then reads from.
+ *
+ * `startRedactionPreload()` in `./preload` is the only entry point: it downloads these assets
+ * with progress and then calls `getFaceSession()`/`getPlateSession()`, which build their
+ * sessions from the already-downloaded bytes.
  */
 
 type OrtModule = typeof import('onnxruntime-web');
 type OrtSession = import('onnxruntime-web').InferenceSession;
 
+export interface OrtRuntimeFiles {
+  wasmUrl: string;
+  loaderUrl: string;
+}
+
 let runtimePromise: Promise<OrtModule | null> | null = null;
 let faceSessionPromise: Promise<OrtSession | null> | null = null;
 let plateSessionPromise: Promise<OrtSession | null> | null = null;
-let warmPromise: Promise<boolean> | null = null;
-let warmReady = false;
-const modelProbes = new Map<string, Promise<boolean>>();
+let runtimeFiles: OrtRuntimeFiles | null = null;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -56,8 +66,10 @@ async function loadRuntime(): Promise<OrtModule | null> {
         // No COOP/COEP on Workers: threading silently degrades, so be explicit.
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.proxy = false;
-        // Same pinned path transformers uses, so the WASM binary is shared and cached.
-        ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
+        const files = ortRuntimeFiles(ort);
+        // Pin both files: one known download for the setup step, one known cache entry for ORT.
+        ort.env.wasm.wasmPaths = { wasm: files.wasmUrl, mjs: files.loaderUrl };
+        runtimeFiles = files;
         return ort;
       } catch (err) {
         console.warn('[redaction] ONNX Runtime unavailable:', err);
@@ -68,70 +80,18 @@ async function loadRuntime(): Promise<OrtModule | null> {
   return runtimePromise;
 }
 
-/**
- * Cheap, cached availability probe for one model asset. A deployment without the weights
- * behaves exactly like the pre-redaction pipeline (no detect pass, no notice), so shipping the
- * seam ahead of the weights cannot regress a single upload.
- */
-function probeRedactionModel(url: string): Promise<boolean> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return Promise.resolve(false);
-  }
-  const cached = modelProbes.get(url);
-  if (cached) return cached;
-
-  const probe = withTimeout(
-    fetch(url, { method: 'HEAD', cache: 'force-cache' }).then((response) => response.ok),
-    REDACTION_MODEL_TIMEOUT_MS
-  )
-    .then((ok) => Boolean(ok))
-    // A transient network failure must not disable redaction for the whole page.
-    .catch(() => {
-      modelProbes.delete(url);
-      return false;
-    });
-
-  modelProbes.set(url, probe);
-  return probe;
+/** The exact CDN pair this runtime loads, so the setup step can stream those two URLs. */
+export function ortRuntimeFiles(ort: OrtModule): OrtRuntimeFiles {
+  const base = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
+  return {
+    wasmUrl: `${base}ort-wasm-simd-threaded.wasm`,
+    loaderUrl: `${base}ort-wasm-simd-threaded.mjs`,
+  };
 }
 
-/** Face redaction is available (the plate pass is additive and never gates this). */
-export function isRedactionConfigured(): Promise<boolean> {
-  return probeRedactionModel(REDACTION_FACE_MODEL_URL);
-}
-
-/**
- * Loads every enabled detector ahead of the first selection and reports whether this page is
- * now warm. Never throws: a failure simply leaves the page cold, so the next selection retries
- * under the longer cold budget.
- *
- * Skipped entirely for Save-Data / 2G / offline clients — downloading weights they did not ask
- * for is worse than the manual blur tool offered instead.
- */
-export function warmRedaction(): Promise<boolean> {
-  if (warmReady) return Promise.resolve(true);
-  if (warmPromise) return warmPromise;
-  if (typeof window === 'undefined') return Promise.resolve(false);
-  if (isSlowOrOfflineConnection()) return Promise.resolve(false);
-
-  warmPromise = (async () => {
-    const [face, plate] = await Promise.all([getFaceSession(), getPlateSession()]);
-    const ready = Boolean(face) && (!REDACTION_PLATE_ENABLED || Boolean(plate));
-    if (ready) {
-      warmReady = true;
-    } else {
-      // Retry on the next selection instead of caching a failure for the session.
-      warmPromise = null;
-    }
-    return ready;
-  })();
-
-  return warmPromise;
-}
-
-/** True once `warmRedaction()` loaded the models for this page (the warm budget applies). */
-export function isRedactionWarm(): boolean {
-  return warmReady;
+/** Runtime files for the loaded runtime, or `null` before `getOrtRuntime()` resolves. */
+export function getOrtRuntimeFiles(): OrtRuntimeFiles | null {
+  return runtimeFiles;
 }
 
 /** ONNX Runtime module (lazy, cached). Exported so the seam can build input tensors. */
@@ -143,12 +103,19 @@ async function createSession(url: string): Promise<OrtSession | null> {
   const ort = await loadRuntime();
   if (!ort) return null;
   try {
-    const response = await fetch(url, { cache: 'force-cache' });
-    if (!response.ok) {
-      console.warn(`[redaction] model unavailable (HTTP ${response.status})`);
+    // The setup step already streamed the weights; only a bypassing caller pays the fetch.
+    let bytes = getCachedAssetBytes(url);
+    if (!bytes) {
+      const downloaded = await downloadAsset(url, {
+        keepBytes: true,
+        timeoutMs: REDACTION_MODEL_TIMEOUT_MS,
+      });
+      bytes = downloaded.bytes;
+    }
+    if (!bytes) {
+      console.warn(`[redaction] model unavailable: ${url}`);
       return null;
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
     return await ort.InferenceSession.create(bytes, {
       executionProviders: ['wasm'],
       graphOptimizationLevel: 'all',

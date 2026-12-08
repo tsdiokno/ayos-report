@@ -103,20 +103,24 @@ export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx
 export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
 export const REDACTION_PLATE_ENABLED = false;
 export const REDACTION_STYLE = 'auto' as const;
-// `best_effort` lets the photo through when this client genuinely cannot blur it (slow
-// connection, cold model fetch, no canvas) and leans on the citizen notice plus the manual
-// blur tool; `require` blocks the upload instead. The default stays `best_effort` until a
-// first-visit preload can guarantee a warm session — flipping this one constant must never be
-// the reason a citizen cannot post a report.
+// Shows in the upload surface while the setup step force-downloads ONNX Runtime and the
+// detector weights. Followed by the live byte percentage; the blur starts on its own at 100%.
+export const REDACTION_SETUP_MESSAGE =
+  'Setting things up for you. This will only take a moment...';
+// Per-asset ceiling for that forced download (the wasm runtime alone is ~14 MB).
+export const REDACTION_ASSET_TIMEOUT_MS = 60_000;
+// `best_effort` lets the photo through when this client genuinely cannot blur it (setup failed,
+// no canvas) and leans on the citizen notice; `require` blocks the upload instead. The default
+// stays `best_effort` until a first-visit preload can guarantee a warm session — flipping this
+// one constant must never be the reason a citizen cannot post a report.
 export const REDACTION_POLICY = 'best_effort' as const;
-// Warm session = the models and ORT are already loaded by `warmRedaction()`, so this bounds
-// detect + draw only.
+// Warm session = `startRedactionPreload()` finished, so this bounds detect + draw only.
 export const REDACTION_WARM_BUDGET_MS = 2500;
-// Cold session = this page has never loaded the models, so the budget also covers the one-time
-// weights fetch + ORT init. Only the first photo of a visit can pay this.
+// Cold session = this page never ran the setup step (a caller bypassed it), so the budget also
+// covers the one-time weights fetch. Only the first photo of a visit can pay this.
 export const REDACTION_COLD_BUDGET_MS = 8000;
-/** Bound on the one-time model fetch + ORT init inside the cold budget. */
-export const REDACTION_MODEL_TIMEOUT_MS = 2500;
+/** Bound on building a detector session from the weights the setup step already downloaded. */
+export const REDACTION_MODEL_TIMEOUT_MS = 8000;
 // Detection frame: the longest source side is fitted into this square, then padded up to a
 // 32 px multiple (YuNet's coarsest stride). Detection resolution only — the stored photo keeps
 // its own IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
@@ -145,8 +149,6 @@ export const REDACTION_PLATE_MIN_PX = 18;
 export const REDACTION_PLATE_MIN_ASPECT = 1.5;
 export const REDACTION_PLATE_MAX_ASPECT = 8;
 export const REDACTION_MOSAIC_BLOCK_PX = 14;
-// A drag shorter than this on screen is a mis-tap, not a redaction.
-export const REDACTION_MANUAL_MIN_DISPLAY_PX = 12;
 
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;

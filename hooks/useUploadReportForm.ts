@@ -37,7 +37,7 @@ import {
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
-import type { NormalizedBox, RedactionRecord } from '@/lib/photoRedaction';
+import type { RedactionRecord } from '@/lib/photoRedaction';
 import {
   buildNewReportPayload,
   computeImageFingerprint,
@@ -63,7 +63,6 @@ import {
   type PhotoPipelineCallbacks,
   type PhotoRejectionMeta,
 } from './usePhotoUploadPipeline';
-import { useManualRedaction } from './useManualRedaction';
 import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -1190,31 +1189,10 @@ export function useUploadReportForm({
     },
   });
 
-  const runPhotoPipeline = async (
-    file: File,
-    captureSource: PhotoCaptureSource,
-    extraBoxes: readonly NormalizedBox[]
-  ) => {
+  const runPhotoPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
     lastSelectionRef.current = { file, captureSource };
-    await primaryPipeline.processSelectedPhoto(file, photoPipelineCallbacks(captureSource), {
-      extraBoxes,
-    });
+    await primaryPipeline.processSelectedPhoto(file, photoPipelineCallbacks(captureSource));
   };
-
-  /**
-   * "Blur it myself": the citizen's boxes are re-applied through the same waterfall, so the
-   * manual path can never diverge from the automatic one — and it needs no model at all.
-   */
-  const manualRedaction = useManualRedaction(async (boxes) => {
-    const last = lastSelectionRef.current;
-    if (!last) return;
-    setPhotoCheckPhase('verifying');
-    await primaryPipeline.reapplyRedaction(
-      last.file,
-      boxes,
-      photoPipelineCallbacks(last.captureSource)
-    );
-  });
 
   const handleFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -1222,21 +1200,19 @@ export function useUploadReportForm({
   ) => {
     const file = takeFileInputSelection(e.target);
     if (!file) return;
-    // Boxes are fractions of the previous photo, so a new pick starts from a clean slate.
-    manualRedaction.reset();
-    await runPhotoPipeline(file, captureSource, []);
+    await runPhotoPipeline(file, captureSource);
   };
 
   /**
-   * Retries a blur that was skipped (model load / budget) by re-running the pipeline on the
-   * retained selection. Nothing else about the form changes: the notice is advisory and the
-   * citizen can always submit as-is.
+   * Retries a setup/blur that failed by re-running the pipeline on the retained selection.
+   * Nothing else about the form changes: the notice is advisory and the citizen can always
+   * submit as-is under `best_effort`.
    */
   const handleRetryPhotoRedaction = async () => {
     const last = lastSelectionRef.current;
     if (!last) return;
     setPhotoCheckPhase('verifying');
-    await runPhotoPipeline(last.file, last.captureSource, manualRedaction.boxes);
+    await runPhotoPipeline(last.file, last.captureSource);
   };
 
   const executeReportSubmission = async () => {
@@ -1478,11 +1454,11 @@ export function useUploadReportForm({
     isCompressing: primaryPipeline.isCompressing,
     isPreparingImage: primaryPipeline.isPreparingImage,
     isRedacting: primaryPipeline.isRedacting,
+    /** Forced setup progress for the blur (copy + live byte percentage). */
+    redactionSetup: primaryPipeline.redactionSetup,
     redactionStatus: primaryPipeline.redactionStatus,
     /** What the blur step actually did (drives the honest success line + attestation). */
     redactionRecord,
-    /** Citizen-drawn blur ("Blur it myself"): the guaranteed path for plates. */
-    manualRedaction,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,

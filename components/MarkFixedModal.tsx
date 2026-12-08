@@ -11,7 +11,6 @@ import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
-import { ManualRedactionEditor } from './upload/ManualRedactionEditor';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
@@ -43,6 +42,9 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const fixRetryCopy = getPhotoRetryCopy(form.photoCheckPhase);
   const redactionNotice = describeRedactionStatus(form.redactionStatus);
   const gate = useSubmissionGate({ action: 'submit_fix' });
+  /** Live setup progress for the forced blur download; `null` once it is done or failed. */
+  const setupPercent =
+    form.redactionSetup.phase === 'downloading' ? form.redactionSetup.percent : null;
 
   return (
     <ModalShell
@@ -109,38 +111,27 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
 
               {form.previewUrl ? (
                 <div className="relative">
-                  {form.manualRedaction.isOpen ? (
-                    <ManualRedactionEditor
+                  <>
+                    <PhotoPreviewFrame
                       previewUrl={form.previewUrl}
-                      boxes={form.manualRedaction.boxes}
-                      busy={form.photoCheckPhase === 'verifying'}
-                      onAdd={form.manualRedaction.add}
-                      onUndo={form.manualRedaction.undo}
-                      onClear={form.manualRedaction.clear}
-                      onApply={form.manualRedaction.apply}
-                      onCancel={form.manualRedaction.cancel}
+                      phase={form.photoCheckPhase}
+                      stageLabel={
+                        form.isPreparingImage
+                          ? 'Preparing photo…'
+                          : form.isRedacting
+                            ? 'Blurring faces and plates…'
+                            : form.isCompressing
+                              ? 'Compressing photo…'
+                              : form.isModeratingPhoto
+                                ? 'Checking photo…'
+                                : form.isInferringGeo
+                                  ? 'Reading photo location…'
+                                  : undefined
+                      }
+                      setupPercent={setupPercent}
+                      hasError={Boolean(form.fieldErrors.photo)}
+                      alt="Fix proof"
                     />
-                  ) : (
-                    <>
-                      <PhotoPreviewFrame
-                    previewUrl={form.previewUrl}
-                    phase={form.photoCheckPhase}
-                    stageLabel={
-                      form.isPreparingImage
-                        ? 'Preparing photo…'
-                        : form.isRedacting
-                          ? 'Blurring faces and plates…'
-                          : form.isCompressing
-                            ? 'Compressing photo…'
-                            : form.isModeratingPhoto
-                              ? 'Checking photo…'
-                              : form.isInferringGeo
-                                ? 'Reading photo location…'
-                                : undefined
-                    }
-                    hasError={Boolean(form.fieldErrors.photo)}
-                    alt="Fix proof"
-                  />
                       {form.photoCheckPhase !== 'verifying' && (
                         <div className="absolute top-2 right-2 flex items-center gap-1.5">
                           <Button
@@ -166,7 +157,6 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                         </div>
                       )}
                     </>
-                  )}
                 </div>
               ) : (
                 <div
@@ -215,16 +205,6 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                     {redactionNotice.message}
                   </p>
                   <div className="flex flex-col items-stretch gap-1.5 shrink-0">
-                    {redactionNotice.manual && !form.manualRedaction.isOpen && (
-                      <Button
-                        variant="default"
-                        size="xs"
-                        onClick={form.manualRedaction.begin}
-                        className="whitespace-nowrap"
-                      >
-                        Blur it myself
-                      </Button>
-                    )}
                     {redactionNotice.retryable && (
                       <Button
                         variant="surface"

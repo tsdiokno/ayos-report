@@ -23,7 +23,6 @@ import {
 } from '@/lib/constants';
 import { describePhotoPipelineFailure, takeFileInputSelection } from '@/lib/uploadFormHelpers';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
-import type { NormalizedBox } from '@/lib/photoRedaction';
 import type { CompressionResult } from '@/lib/imageCompressor';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import {
@@ -39,7 +38,6 @@ import {
   type PhotoPipelineCallbacks,
   type PhotoRejectionMeta,
 } from './usePhotoUploadPipeline';
-import { useManualRedaction } from './useManualRedaction';
 import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -329,27 +327,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   });
 
   /**
-   * "Blur it myself" for a fix proof: the same waterfall with the citizen's boxes added.
+   * Retries the setup/blur by re-running the waterfall on the retained proof photo.
    */
-  const manualRedaction = useManualRedaction(async (boxes) => {
-    const last = lastSelectionRef.current;
-    if (!last) return;
-    setPhotoCheckPhase('verifying');
-    await photoPipeline.reapplyRedaction(last.file, boxes, fixPipelineCallbacks());
-  });
-
-  /**
-   * Runs the client-side proof pipeline for one selection. Extracted from the file input
-   * handler so a skipped blur can be retried on the retained file.
-   */
-  const runFixPipeline = async (
-    file: File,
-    captureSource: PhotoCaptureSource,
-    extraBoxes: readonly NormalizedBox[] = manualRedaction.boxes
-  ) => {
+  const runFixPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
     captureSourceRef.current = captureSource;
     lastSelectionRef.current = { file, captureSource };
-    await photoPipeline.processSelectedPhoto(file, fixPipelineCallbacks(), { extraBoxes });
+    await photoPipeline.processSelectedPhoto(file, fixPipelineCallbacks());
   };
 
   const handleFileChange = async (
@@ -577,9 +560,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setNotes,
     isCompressing: photoPipeline.isCompressing,
     isRedacting: photoPipeline.isRedacting,
+    /** Forced setup progress for the blur (copy + live byte percentage). */
+    redactionSetup: photoPipeline.redactionSetup,
     redactionStatus: photoPipeline.redactionStatus,
-    /** Citizen-drawn blur ("Blur it myself") for the proof photo. */
-    manualRedaction,
     isSubmitting,
     errorMessage,
     setErrorMessage,

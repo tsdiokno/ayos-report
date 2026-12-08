@@ -152,6 +152,8 @@ const RedactionAttestationSchema = z.object({
   status: z.enum([
     'applied',
     'no_detections',
+    // Legacy: pre-forced-setup clients reported a data-saver skip. Still accepted so an older
+    // cached client's attestation is not rejected; the current pipeline never sends it.
     'skipped_connection',
     'models_unavailable',
     'budget_exceeded',

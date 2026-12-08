@@ -9,12 +9,6 @@ import {
 import { decodeYuNetOutputs, sigmoid, type YuNetTensor } from '@/lib/photoRedaction/yunet';
 import { decodePlateOutputs, type PlateTensor } from '@/lib/photoRedaction/plates';
 import { decideRedactionGate } from '@/lib/photoRedaction/gate';
-import {
-  containImageRect,
-  toDisplayRect,
-  toNormalizedBox,
-  toSourceBoxes,
-} from '@/lib/photoRedaction/manualBoxes';
 import type { RedactionBox, RedactionSkipReason } from '@/lib/photoRedaction/types';
 
 function box(partial: Partial<RedactionBox>): RedactionBox {
@@ -165,7 +159,6 @@ describe('YuNet output decoding', () => {
  */
 describe('redaction gate', () => {
   const detectionReasons: RedactionSkipReason[] = [
-    'skipped_connection',
     'models_unavailable',
     'budget_exceeded',
   ];
@@ -311,57 +304,5 @@ describe('plate output decoding', () => {
     expect(boxes).toHaveLength(1);
     expect(boxes[0].w).toBeLessThanOrEqual(40);
     expect(boxes[0].x + boxes[0].w).toBeLessThanOrEqual(640);
-  });
-});
-
-describe('manual redaction geometry', () => {
-  it('maps the drawn photo into an object-contain container', () => {
-    const rect = containImageRect({ width: 2000, height: 1000 }, { width: 800, height: 450 });
-    expect(rect).toMatchObject({ x: 0, y: 25, w: 800, h: 400 });
-    expect(rect.scale).toBeCloseTo(0.4, 6);
-  });
-
-  it('normalizes a drag, clips it to the photo, and rejects a mis-tap', () => {
-    const rect = containImageRect({ width: 2000, height: 1000 }, { width: 800, height: 450 });
-
-    // A drag starting on the letterbox padding is clipped to the photo edge.
-    const box = toNormalizedBox({ x: -40, y: 25, w: 240, h: 200 }, rect);
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeCloseTo(0, 6);
-    expect(box!.y).toBeCloseTo(0, 6);
-    expect(box!.w).toBeCloseTo(0.25, 6);
-    expect(box!.h).toBeCloseTo(0.5, 6);
-
-    // Dragged right-to-left and bottom-to-top still produces a positive box.
-    const reversed = toNormalizedBox({ x: 600, y: 300, w: -200, h: -100 }, rect);
-    expect(reversed!.x).toBeCloseTo(0.5, 6);
-    expect(reversed!.w).toBeCloseTo(0.25, 6);
-
-    // Too small on screen: a mis-tap, not a redaction.
-    expect(toNormalizedBox({ x: 100, y: 100, w: 6, h: 6 }, rect)).toBeNull();
-  });
-
-  it('converts normalized boxes to source pixels with a minimum size and a clamp', () => {
-    const boxes = toSourceBoxes([{ x: 0.5, y: 0.5, w: 0.25, h: 0.25 }], { w: 400, h: 200 }, 24);
-    expect(boxes).toHaveLength(1);
-    expect(boxes[0]).toMatchObject({ kind: 'manual', x: 200, y: 100, w: 100, h: 50 });
-
-    // A hairline selection is grown so the upload downscale cannot leave it readable.
-    const tiny = toSourceBoxes([{ x: 0.5, y: 0.5, w: 0.001, h: 0.001 }], { w: 400, h: 200 }, 24);
-    expect(tiny[0].w).toBeGreaterThanOrEqual(24);
-    expect(tiny[0].h).toBeGreaterThanOrEqual(24);
-
-    // Nothing visible survives an off-photo box.
-    expect(toSourceBoxes([{ x: 2, y: 2, w: 0.1, h: 0.1 }], { w: 400, h: 200 }, 24)).toHaveLength(0);
-  });
-
-  it('round-trips a normalized box back to the same screen rectangle', () => {
-    const rect = containImageRect({ width: 2000, height: 1000 }, { width: 800, height: 450 });
-    expect(toDisplayRect({ x: 0.25, y: 0.5, w: 0.5, h: 0.5 }, rect)).toMatchObject({
-      x: 200,
-      y: 225,
-      w: 400,
-      h: 200,
-    });
   });
 });

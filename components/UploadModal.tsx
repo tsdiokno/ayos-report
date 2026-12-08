@@ -57,6 +57,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   });
   const gate = useSubmissionGate({ action: 'create_report' });
   const redactionNotice = describeRedactionStatus(form.redactionStatus);
+  /**
+   * While the forced setup is still downloading, the preview shows "Setting things up for
+   * you…" with the live byte percentage instead of a stage hint. `null` means done or failed.
+   */
+  const setupPercent =
+    form.redactionSetup.phase === 'downloading' ? form.redactionSetup.percent : null;
 
   // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
   // Gates the map/detected-address readout and all AI-derived description cards.
@@ -160,7 +166,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
             }
             redactionNotice={redactionNotice}
-            manualRedaction={form.manualRedaction}
+            setupPercent={setupPercent}
             onRetryRedaction={() => {
               void form.handleRetryPhotoRedaction();
             }}
