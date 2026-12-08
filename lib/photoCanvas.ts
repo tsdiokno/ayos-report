@@ -1,4 +1,4 @@
-import { IMAGE_UPLOAD_MAX_PX } from './constants';
+import { IMAGE_PREVIEW_MAX_PX, IMAGE_PREVIEW_QUALITY, IMAGE_UPLOAD_MAX_PX } from './constants';
 
 /**
  * One decode per selection.
@@ -19,6 +19,15 @@ export interface WorkingCanvas {
   /** Releases the canvas memory; the pipeline calls it as soon as compression is done. */
   release: () => void;
 }
+
+export interface WorkingCanvasOptions {
+  /**
+   * A decode the caller already paid for (stage 0.5's native HEIC probe). Ownership moves to
+   * the returned canvas: the bitmap is closed as soon as the bounded frame is drawn.
+   */
+  source?: ImageBitmap | null;
+}
+
 
 interface OrientedSource {
   source: CanvasImageSource;
@@ -68,9 +77,19 @@ async function decodeOriented(blob: Blob): Promise<OrientedSource> {
 
 export async function decodeWorkingCanvas(
   blob: Blob,
-  maxPx: number = IMAGE_UPLOAD_MAX_PX
+  maxPx: number = IMAGE_UPLOAD_MAX_PX,
+  options: WorkingCanvasOptions = {}
 ): Promise<WorkingCanvas> {
-  const decoded = await decodeOriented(blob);
+  // Reusing a bitmap the caller already decoded (stage 0.5's native probe) keeps a 12 MP HEIC
+  // at a single full-resolution decode instead of two.
+  const decoded: OrientedSource = options.source
+    ? {
+        source: options.source,
+        width: options.source.width,
+        height: options.source.height,
+        releaseSource: () => options.source?.close(),
+      }
+    : await decodeOriented(blob);
   try {
     const limit = Number.isFinite(maxPx) && maxPx > 0 ? maxPx : IMAGE_UPLOAD_MAX_PX;
     const scale = Math.min(1, limit / Math.max(decoded.width, decoded.height));
@@ -96,5 +115,50 @@ export async function decodeWorkingCanvas(
     };
   } finally {
     decoded.releaseSource();
+  }
+}
+
+/**
+ * Renders the bounded local preview from the shared working canvas.
+ *
+ * The upload surface used to bind the raw selection to an `<img>` the instant the picker closed,
+ * which forced a full-resolution decode (a 12 MP frame is ~48 MB of decoded RGBA) on top of the
+ * decodes the pipeline already needed. This draws one small JPEG from the canvas the waterfall
+ * decoded anyway, so the citizen still sees their photo immediately without that extra decode.
+ * Returns `null` when the browser cannot encode — the caller falls back to the raw object URL.
+ */
+export async function canvasToPreviewUrl(
+  canvas: HTMLCanvasElement,
+  maxPx: number = IMAGE_PREVIEW_MAX_PX,
+  quality: number = IMAGE_PREVIEW_QUALITY
+): Promise<string | null> {
+  if (typeof document === 'undefined') return null;
+
+  let target: HTMLCanvasElement | null = null;
+  try {
+    const limit = Number.isFinite(maxPx) && maxPx > 0 ? maxPx : IMAGE_PREVIEW_MAX_PX;
+    const scale = Math.min(1, limit / Math.max(canvas.width, canvas.height));
+    const width = Math.max(1, Math.round(canvas.width * scale));
+    const height = Math.max(1, Math.round(canvas.height * scale));
+
+    target = document.createElement('canvas');
+    target.width = width;
+    target.height = height;
+    const ctx = target.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(canvas, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      target!.toBlob((result) => resolve(result), 'image/jpeg', quality);
+    });
+    if (!blob || blob.size === 0) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  } finally {
+    if (target) {
+      target.width = 0;
+      target.height = 0;
+    }
   }
 }

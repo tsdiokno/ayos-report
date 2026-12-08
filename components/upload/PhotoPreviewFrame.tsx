@@ -54,6 +54,8 @@ export const PhotoPreviewFrame: React.FC<PhotoPreviewFrameProps> = ({
           alt={alt}
           className="w-full h-full object-contain"
           referrerPolicy="no-referrer"
+          /* Decoding must never hold up the paint that follows a picker dismissal. */
+          decoding="async"
         />
       ) : (
         <div className="text-stone-400 text-xs flex flex-col items-center">

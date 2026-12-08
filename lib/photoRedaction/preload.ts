@@ -128,6 +128,22 @@ function fail(failure: RedactionSetupFailure): void {
   console.warn(`[redaction] setup=failed reason=${failure}`);
 }
 
+/**
+ * Yields out of the current task. Building a session compiles wasm on the main thread, so it must
+ * never land inside the same task as a file pick or its dismissal; the idle queue is where a
+ * phone is actually free, with a short timeout so a busy page still makes progress.
+ */
+function afterCurrentTask(): Promise<void> {
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    return new Promise<void>((resolve) => {
+      window.requestIdleCallback(() => resolve(), { timeout: 500 });
+    });
+  }
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 /** A 404/403 on a declared asset means that file is simply not part of this deployment. */
 function failureFrom(err: unknown, asset: PreloadAsset): RedactionSetupFailure {
   if (err instanceof AssetUnavailableError) {
@@ -216,6 +232,10 @@ async function runPreload(): Promise<boolean> {
   // Bytes are in: build the sessions from them. The bar holds at 99 for this last step, so a
   // citizen never sees 100% before the blur is actually able to run.
   publish({ loadedBytes: totalBytes, totalBytes, percent: 99 });
+  // Leaving the current task first matters: this compiles WebAssembly on the main thread, and the
+  // download that just finished usually lands right as a citizen opens the gallery, so building
+  // it here would block the picker's dismissal. The bar already says 99%.
+  await afterCurrentTask();
   const face = await getFaceSession();
   const plate = REDACTION_PLATE_ENABLED ? await getPlateSession() : null;
   if (!face || (REDACTION_PLATE_ENABLED && !plate)) {

@@ -98,6 +98,19 @@ export const HEIC_DECODED_JPEG_QUALITY = 0.92;
 export const HEIC_DECODE_FAILED_MESSAGE =
   "We couldn't open this iPhone (HEIC) photo in your browser. Share or save it as JPG, then upload it again.";
 
+// Picker hand-off (`lib/selectionHandoff.ts`). An iOS selection is a cross-process copy from
+// Photos, and anything the page does in the `<input type="file">` change task competes with the
+// picker sheet's dismissal — which citizens report as "the gallery hangs". Both waits are
+// bounded because `requestAnimationFrame` never fires while the page is occluded (iOS keeps it
+// hidden during a camera capture), so a bare frame wait could stall the pipeline forever.
+export const PICKER_DISMISS_MAX_WAIT_MS = 1_200;
+export const PICKER_PAINT_MAX_WAIT_MS = 120;
+// Bounded preview rendered from the shared working canvas instead of mounting the raw
+// selection. A 12 MP frame is ~48 MB of decoded RGBA; binding the original file to an `<img>`
+// the instant the picker closes is one of the full-resolution decodes this removes.
+export const IMAGE_PREVIEW_MAX_PX = 720;
+export const IMAGE_PREVIEW_QUALITY = 0.6;
+
 // Client-only face/plate redaction (runs between the blank check and compression, so both
 // the R2 object and the vision-analysis frame are already redacted).
 //

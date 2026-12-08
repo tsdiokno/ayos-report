@@ -12,8 +12,9 @@ import {
 import { checkCanvasBlankOrDummy } from '@/lib/moderation/image/canvasBlankCheck';
 import { classifyImageWithLazyClip } from '@/lib/moderation/image/clipClassifier';
 import { extractPhotoCaptureMeta, type PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
-import { decodeWorkingCanvas } from '@/lib/photoCanvas';
+import { canvasToPreviewUrl, decodeWorkingCanvas } from '@/lib/photoCanvas';
 import { prepareDecodablePhoto } from '@/lib/photoDecode';
+import { awaitPickerDismissal } from '@/lib/selectionHandoff';
 import {
   ensureRedactionReady,
   getRedactionSetupSnapshot,
@@ -80,6 +81,13 @@ function buildRedactionRecord(
   };
 }
 
+/** Clock for the `[pick]` ledger line. Client-side only, so it costs no Worker CPU. */
+function nowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
 export function usePhotoUploadPipeline() {
   const selectionIdRef = useRef(0);
   const objectUrlRef = useRef<string | null>(null);
@@ -118,6 +126,19 @@ export function usePhotoUploadPipeline() {
       setPreviewUrl(nextUrl);
     },
     [revokePendingObjectUrl]
+  );
+
+  /**
+   * Swaps in a preview and parks its blob URL in `objectUrlRef`, so the same revoke plumbing that
+   * covers the old selection also covers the bounded preview the pipeline renders from its
+   * working canvas.
+   */
+  const showPreview = useCallback(
+    (nextUrl: string) => {
+      replacePreview(nextUrl);
+      if (nextUrl.startsWith('blob:')) objectUrlRef.current = nextUrl;
+    },
+    [replacePreview]
   );
 
   const invalidatePendingPhoto = () => {
@@ -160,6 +181,8 @@ export function usePhotoUploadPipeline() {
 
   /**
    * Strict sequential photo waterfall (contract — do not reorder):
+   * −1.   Picker hand-off: a fresh selection waits for the OS sheet to finish dismissing
+   *       (`lib/selectionHandoff.ts`) so nothing here runs inside the `change` task
    * 0.    EXIF/container read from the ORIGINAL file (before any re-encode)
    * 0.5   HEIC/HEIF pixels made readable when the browser cannot decode them
    * 0.75  ONE decode into a bounded working canvas, with EXIF orientation applied
@@ -175,9 +198,10 @@ export function usePhotoUploadPipeline() {
    * compression and BEFORE Stage 2/3, so the R2 object, the local preview, the vision-analysis
    * frame and the CSAM probe only ever see redacted pixels.
    *
-   * The local preview mounts synchronously from an object URL so the user sees their photo
-   * while the rest of the pipeline runs, and switches to the exact compressed bytes once
-   * compression finishes.
+   * The local preview is rendered from the bounded working canvas as soon as stage 0.75 lands,
+   * and switches to the exact compressed bytes once compression finishes; it never binds the raw
+   * selection to an `<img>`, because that costs a full-resolution decode on top of the pipeline's
+   * own. The spinner overlay covers the gap between the pick and that first frame.
    */
   const runStages1 = async (
     file: File,
@@ -186,31 +210,45 @@ export function usePhotoUploadPipeline() {
   ) => {
     const selectionId = ++selectionIdRef.current;
     const isCurrent = () => selectionIdRef.current === selectionId;
+    const pickAt = nowMs();
 
     setClientClipChecked(false);
     setRedactionRecord(null);
     setIsCompressing(true);
     revokePendingObjectUrl();
-    objectUrlRef.current = URL.createObjectURL(file);
-    setPreviewUrl(objectUrlRef.current);
+    setPreviewUrl('');
     callbacks.onBeforeProcess?.();
     if (options.freshSelection) callbacks.onResetForm?.();
-    // Join (or retry) the forced setup while stage 0 runs, so the progress bar is live and the
-    // blur step has everything it needs by the time the pixels are ready.
+    // Join (or retry) the forced setup while the picker finishes dismissing, so the progress bar
+    // is live and the blur step has everything it needs by the time the pixels are ready.
     void startRedactionPreload();
 
+    // The picker handshake (`lib/selectionHandoff.ts`): a fresh iOS selection is a cross-process
+    // copy and the sheet is still animating away, so no file read, decode, or preview may start
+    // inside the `<input type="file">` change task. Nothing below belongs to that task.
+    if (options.freshSelection) {
+      await awaitPickerDismissal();
+      if (!isCurrent()) return;
+    }
+    const dismissedAt = nowMs();
+
     let working: Awaited<ReturnType<typeof decodeWorkingCanvas>> | null = null;
+    /** A decode the native probe already paid for; the working canvas takes it over. */
+    let nativeBitmap: ImageBitmap | null = null;
     try {
       // Stage 0: capture metadata before the canvas re-encode strips EXIF.
       const captureMeta = await extractPhotoCaptureMeta(file);
       if (!isCurrent()) return;
+      const exifAt = nowMs();
 
       // Stage 0.5: HEIC/HEIF from an iPhone on a non-WebKit browser. The citizen should
       // never have to convert the file by hand, so transcode it here and keep the
       // original bytes for the savings stat.
       setIsPreparingImage(true);
-      const prepared = await prepareDecodablePhoto(file);
+      const prepared = await prepareDecodablePhoto(file, { container: captureMeta.container });
+      if (prepared.ok && prepared.nativeBitmap) nativeBitmap = prepared.nativeBitmap;
       if (!isCurrent()) return;
+      const preparedAt = nowMs();
 
       if (!prepared.ok) {
         setIsPreparingImage(false);
@@ -223,22 +261,36 @@ export function usePhotoUploadPipeline() {
       }
 
       const stage1File = prepared.file;
-      if (prepared.transcoded) {
-        // The browser could not draw the original, so show the decoded frame instead.
-        const decodedUrl = URL.createObjectURL(stage1File);
-        replacePreview(decodedUrl);
-        objectUrlRef.current = decodedUrl;
-      }
 
       // Stage 0.75: decode once and share the canvas with redaction and compression.
-      working = await decodeWorkingCanvas(stage1File);
+      working = await decodeWorkingCanvas(stage1File, IMAGE_UPLOAD_MAX_PX, {
+        source: nativeBitmap,
+      });
+      nativeBitmap = null; // the working canvas owns the pixels now
       if (!isCurrent()) return;
       setIsPreparingImage(false);
+      const decodedAt = nowMs();
 
-      // Stage 1a: blank/dummy check. It keeps reading the File so the moderation heuristic
-      // runs on exactly the same pixels it always has.
-      const blankCheck = await checkCanvasBlankOrDummy(stage1File);
+      // Preview from that bounded canvas — never the raw selection. Binding the original file to
+      // an `<img>` here was a full-resolution decode of the just-picked photo on top of the work
+      // the pipeline already does. A browser that cannot encode falls back to the object URL.
+      const localPreview = await canvasToPreviewUrl(working.canvas);
       if (!isCurrent()) return;
+      if (localPreview) {
+        showPreview(localPreview);
+      } else if (prepared.transcoded) {
+        // The browser could not draw the original, so show the decoded frame instead.
+        showPreview(URL.createObjectURL(stage1File));
+      } else {
+        showPreview(URL.createObjectURL(file));
+      }
+      const previewAt = nowMs();
+
+      // Stage 1a: blank/dummy check. It samples the single decode the waterfall already made, so
+      // the heuristic sees the same pixels without decoding the file a second time.
+      const blankCheck = await checkCanvasBlankOrDummy(working.canvas);
+      if (!isCurrent()) return;
+      const blankAt = nowMs();
 
       if (!blankCheck.ok) {
         replacePreview('');
@@ -284,6 +336,7 @@ export function usePhotoUploadPipeline() {
       const gate = decideRedactionGate(outcome ?? { applied: false, reason: 'disabled' });
       setRedactionStatus(status);
       setRedactionRecord(redaction);
+      const redactedAt = nowMs();
       if (gate.action === 'block') {
         // `require` policy only (`REDACTION_POLICY`). Best-effort never reaches this branch:
         // it keeps the photo, tells the citizen which step was skipped, and lets them continue.
@@ -322,6 +375,17 @@ export function usePhotoUploadPipeline() {
       // The preview now shows exactly the bytes that will be uploaded.
       replacePreview(compressed.dataUrl);
 
+      // One ledger line per selection (`lib/selectionHandoff.ts` + stages above). Client-side
+      // only, so it costs no Worker CPU; it is what makes the picker hand-off measurable on a
+      // real device instead of assumed.
+      console.info(
+        `[pick] container=${captureMeta.container} dismiss=${Math.round(dismissedAt - pickAt)}ms ` +
+          `exif=${Math.round(exifAt - dismissedAt)}ms probe=${Math.round(preparedAt - exifAt)}ms ` +
+          `decode=${Math.round(decodedAt - preparedAt)}ms preview=${Math.round(previewAt - decodedAt)}ms ` +
+          `blank=${Math.round(blankAt - previewAt)}ms redact=${Math.round(redactedAt - blankAt)}ms ` +
+          `compress=${Math.round(nowMs() - redactedAt)}ms`
+      );
+
       setIsCompressing(false);
       setIsModeratingPhoto(true);
 
@@ -356,6 +420,9 @@ export function usePhotoUploadPipeline() {
         callbacks.onError?.(err);
       }
     } finally {
+      // The working canvas owns the probe's pixels once it is built; anything still held here is
+      // an early exit and must be released the same way.
+      nativeBitmap?.close();
       working?.release();
       if (isCurrent()) {
         setIsCompressing(false);
