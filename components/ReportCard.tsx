@@ -240,7 +240,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
                   className={`-mr-2.5 -mt-2.5 shrink-0 ${
                     isSaved
                       ? 'text-stone-950'
-                      : 'text-stone-400 hover:text-stone-900'
+                      : 'text-stone-400'
                   }`}
                 >
                   <Bookmark
@@ -258,15 +258,15 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               variant="link"
               size="inline"
               onClick={() => openDetails(defaultMediaIndex)}
-              className="text-left block w-full group"
+              className="text-left block w-full"
               aria-label={`View details for #${report.id} ${categoryLabel} at ${fullLocationReadout}`}
             >
               <h2 className="text-base sm:text-lg font-black text-stone-950 leading-snug">
                 {isQuorumReached && <FixedStatusPill tone="muted" />}
-                <span className="group-hover:underline">{fullLocationReadout}</span>
+                <span>{fullLocationReadout}</span>
                 <ArrowRight
                   aria-hidden="true"
-                  className="inline-block w-4 h-4 ml-1.5 align-[-0.15em] text-stone-400 group-hover:text-stone-950 group-hover:translate-x-0.5 transition-all"
+                  className="inline-block w-4 h-4 ml-1.5 align-[-0.15em] text-stone-400"
                   strokeWidth={2.5}
                 />
               </h2>
@@ -296,7 +296,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               }
             }}
             aria-label={`View details for #${report.id} ${report.displayTitle}`}
-            className={`relative w-full ${photoAspectClass} bg-stone-100 overflow-hidden flex items-center justify-center cursor-pointer group focus:outline-hidden`}
+            className={`relative w-full ${photoAspectClass} bg-stone-100 overflow-hidden flex items-center justify-center cursor-pointer focus:outline-hidden`}
           >
             {cardImageUrl && failedMediaUrl !== cardImageUrl ? (
               /* eslint-disable-next-line @next/next/no-img-element */
@@ -307,7 +307,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
                     ? `Proof photo for #${report.id} ${fullLocationReadout}`
                     : `#${report.id} ${categoryLabel} at ${fullLocationReadout}`
                 }
-                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                className="w-full h-full object-cover"
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"

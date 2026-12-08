@@ -94,7 +94,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({
                   variant="link"
                   size="inline"
                   onClick={onSuppressPermanently}
-                  className="text-[11px] font-semibold text-stone-500 hover:text-stone-900 underline underline-offset-2 px-1 py-1"
+                  className="text-[11px] font-semibold text-stone-500 underline underline-offset-2 px-1 py-1"
                 >
                   Don&apos;t show again
                 </Button>
@@ -109,7 +109,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({
             onClick={onDismiss}
             aria-label="Dismiss install banner"
             title="Dismiss"
-            className="absolute top-2.5 right-2.5 text-stone-500 hover:text-stone-950"
+            className="absolute top-2.5 right-2.5 text-stone-500"
           >
             <X className="w-4 h-4" />
           </Button>

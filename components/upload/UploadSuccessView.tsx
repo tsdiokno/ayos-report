@@ -39,7 +39,7 @@ export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
             </span>
             <a
               href={`/r/${report.id}`}
-              className="text-xs font-semibold tabular-nums tracking-wide text-stone-700 hover:text-stone-950 underline"
+              className="text-xs font-semibold tabular-nums tracking-wide text-stone-700 underline"
             >
               /r/{report.id}
             </a>

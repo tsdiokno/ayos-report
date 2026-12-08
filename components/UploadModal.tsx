@@ -217,7 +217,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleResetDescriptionToAi}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                    className="text-[11px] text-stone-500 underline font-medium"
                   >
                     Auto
                   </Button>
@@ -226,7 +226,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   variant="link"
                   size="inline"
                   onClick={form.handleToggleDescriptionEdit}
-                  className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                  className="text-[11px] text-stone-500 underline font-medium"
                 >
                   {form.isEditingDescription ? 'Done' : 'Change'}
                 </Button>
@@ -309,7 +309,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleResetCategoryToAi}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                    className="text-[11px] text-stone-500 underline font-medium"
                   >
                     Auto
                   </Button>
@@ -319,7 +319,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleToggleCategoryEdit}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                    className="text-[11px] text-stone-500 underline font-medium"
                   >
                     {form.isEditingCategory ? 'Done' : 'Change'}
                   </Button>
@@ -376,7 +376,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleUseMapAgency}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium whitespace-nowrap"
+                    className="text-[11px] text-stone-500 underline font-medium whitespace-nowrap"
                   >
                     Use{' '}
                     {
@@ -392,7 +392,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleToggleManualAgency}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium shrink-0"
+                    className="text-[11px] text-stone-500 underline font-medium shrink-0"
                   >
                     {form.isManualOverride ? 'Auto' : 'Change'}
                   </Button>
@@ -435,7 +435,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           {hasStagedPhoto && (
           <div
             onClick={() => form.setIsSevere(!form.isSevere)}
-            className="flex items-center justify-between p-3 bg-stone-100 rounded-xl cursor-pointer hover:bg-stone-200/45 transition-colors shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
+            className="flex items-center justify-between p-3 bg-stone-100 rounded-xl cursor-pointer shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
           >
             <div>
               <span className="text-xs font-bold text-stone-950 block">Severe or dangerous</span>
@@ -456,7 +456,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 form.setIsSevere(!form.isSevere);
               }}
               className={`relative inline-flex h-6 w-11 p-0.5 shrink-0 justify-start transition-colors duration-200 ease-in-out ${
-                form.isSevere ? 'neu-danger' : 'neu-well hover:bg-stone-200/70'
+                form.isSevere ? 'neu-danger' : 'neu-well'
               }`}
             >
               <span

@@ -84,7 +84,7 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
         href={osmUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="absolute bottom-2.5 right-2.5 z-[400] px-2 py-1 bg-stone-50/90 hover:bg-stone-50 text-stone-700 hover:text-stone-950 rounded-lg text-[10px] font-bold backdrop-blur-xs flex items-center gap-1 border border-stone-200 shadow-2xs transition-colors"
+        className="absolute bottom-2.5 right-2.5 z-[400] px-2 py-1 bg-stone-50/90 text-stone-700 rounded-lg text-[10px] font-bold backdrop-blur-xs flex items-center gap-1 border border-stone-200 shadow-2xs transition-colors"
         title="View on OpenStreetMap"
       >
         <span>OpenStreetMap</span>

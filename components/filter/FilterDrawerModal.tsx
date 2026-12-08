@@ -316,7 +316,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 variant="link"
                 size="inline"
                 onClick={onClearAllFilters}
-                className="filter-control-text font-bold text-stone-600 hover:text-stone-950 underline"
+                className="filter-control-text font-bold text-stone-600 underline"
               >
                 Reset
               </Button>

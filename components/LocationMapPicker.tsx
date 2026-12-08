@@ -329,7 +329,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               variant="link"
               size="inline"
               onClick={handleResetToPhoto}
-              className="text-[11px] font-bold text-stone-600 hover:text-stone-950 gap-1 underline"
+              className="text-[11px] font-bold text-stone-600 gap-1 underline"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Reset Pin</span>

@@ -107,10 +107,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
             </thead>
             <tbody className="divide-y divide-stone-200/70 text-stone-900">
               {aggregates.map((agg, idx) => (
-                <tr
-                  key={agg.agencyId}
-                  className="hover:bg-stone-100/70 transition-colors"
-                >
+                <tr key={agg.agencyId}>
                   {/* Rank */}
                   <td className="py-3.5 px-4 tabular-nums">
                     {idx === 0 ? (

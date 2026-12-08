@@ -36,7 +36,7 @@ export const FilterChip: React.FC<FilterChipProps> = ({
         size="inline"
         shape="pill"
         onClick={onRemove}
-        className="w-4 h-4 hover:text-stone-950 ml-0.5"
+        className="w-4 h-4 ml-0.5"
         aria-label={removeAriaLabel}
       >
         <X className="w-3 h-3" />

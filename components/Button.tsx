@@ -69,7 +69,7 @@ function resolveSurfaceClasses(
       if (activeTone === 'danger') return 'neu-danger font-bold';
       return 'neu-segment-active font-bold';
     }
-    return 'bg-transparent text-stone-600 hover:text-stone-950 hover:bg-stone-50/45';
+    return 'bg-transparent text-stone-600';
   }
 
   if (variant === 'ghost') {
@@ -78,11 +78,11 @@ function resolveSurfaceClasses(
       if (activeTone === 'danger') return 'neu-danger';
       return 'neu-ghost neu-pressed text-stone-950';
     }
-    return 'neu-ghost text-stone-700 hover:text-stone-950';
+    return 'neu-ghost text-stone-700';
   }
 
   if (variant === 'link') {
-    return 'bg-transparent text-stone-600 hover:text-stone-950';
+    return 'bg-transparent text-stone-600';
   }
 
   const baseSurface: Record<Exclude<ButtonVariant, 'segment' | 'ghost' | 'link'>, string> = {

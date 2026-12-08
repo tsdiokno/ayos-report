@@ -30,7 +30,7 @@ export const ReportCopyIdButton: React.FC<ReportCopyIdButtonProps> = ({ reportId
       className={`font-semibold tabular-nums tracking-wider ${
         idCopied
           ? 'text-positive'
-          : 'text-stone-700 hover:text-stone-950'
+          : 'text-stone-700'
       }`}
     >
       <span>#{reportId}</span>

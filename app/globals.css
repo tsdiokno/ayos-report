@@ -151,14 +151,6 @@
       inset 0 1px 0 rgba(255, 253, 248, 0.55);
   }
 
-  .neu-raised:hover:not(:disabled) {
-    background-color: #E5E0D5;
-    box-shadow:
-      5px 5px 10px rgba(124, 117, 104, 0.48),
-      -3px -3px 7px rgba(255, 253, 248, 0.98),
-      inset 0 1px 0 rgba(255, 253, 248, 0.65);
-  }
-
   .neu-raised:active:not(:disabled),
   .neu-raised.neu-pressed {
     background-color: #E0DBD0;
@@ -174,14 +166,6 @@
       4px 4px 8px rgba(124, 117, 104, 0.4),
       -2.5px -2.5px 6px rgba(255, 253, 248, 0.96),
       inset 0 1px 0 rgba(255, 253, 248, 0.65);
-  }
-
-  .neu-raised-surface:hover:not(:disabled) {
-    background-color: #EBE7DE;
-    box-shadow:
-      5px 5px 10px rgba(124, 117, 104, 0.46),
-      -3px -3px 7px rgba(255, 253, 248, 1),
-      inset 0 1px 0 rgba(255, 253, 248, 0.7);
   }
 
   .neu-raised-surface:active:not(:disabled),
@@ -201,15 +185,6 @@
       inset 0 1px 0 rgba(255, 253, 248, 0.5);
   }
 
-  .neu-raised-sm:hover:not(:disabled) {
-    background-color: #E5E0D5;
-    color: #1A1A18;
-    box-shadow:
-      4px 4px 8px rgba(124, 117, 104, 0.44),
-      -2.5px -2.5px 6px rgba(255, 253, 248, 0.95),
-      inset 0 1px 0 rgba(255, 253, 248, 0.6);
-  }
-
   .neu-raised-sm:active:not(:disabled),
   .neu-raised-sm.neu-pressed {
     background-color: #E0DBD0;
@@ -221,13 +196,6 @@
 
   .neu-ghost {
     background-color: transparent;
-  }
-
-  .neu-ghost:hover:not(:disabled) {
-    background-color: #EAE6DD;
-    box-shadow:
-      2px 2px 5px rgba(124, 117, 104, 0.32),
-      -1.5px -1.5px 4px rgba(255, 253, 248, 0.86);
   }
 
   .neu-ghost:active:not(:disabled),
@@ -270,14 +238,6 @@
       inset 1px 1px 1px rgba(255, 255, 255, 0.22);
   }
 
-  .neu-positive:hover:not(:disabled) {
-    background-color: #5c5617;
-    box-shadow:
-      4px 4px 9px rgba(70, 65, 18, 0.42),
-      -2px -2px 6px rgba(255, 253, 248, 0.85),
-      inset 1px 1px 1px rgba(255, 255, 255, 0.22);
-  }
-
   .neu-positive:active:not(:disabled),
   .neu-positive.neu-pressed {
     background-color: #5c5617;
@@ -292,14 +252,6 @@
     box-shadow:
       3px 3px 7px rgba(130, 18, 18, 0.34),
       -2px -2px 6px rgba(255, 253, 248, 0.78),
-      inset 1px 1px 1px rgba(255, 255, 255, 0.22);
-  }
-
-  .neu-danger:hover:not(:disabled) {
-    background-color: #9f1515;
-    box-shadow:
-      4px 4px 9px rgba(130, 18, 18, 0.4),
-      -2px -2px 6px rgba(255, 253, 248, 0.85),
       inset 1px 1px 1px rgba(255, 255, 255, 0.22);
   }
 
@@ -319,13 +271,6 @@
       0 2px 6px rgba(26, 26, 24, 0.16);
   }
 
-  .neu-accent:hover:not(:disabled) {
-    background-color: #cf6904;
-    box-shadow:
-      0 8px 16px rgba(135, 62, 9, 0.44),
-      0 3px 8px rgba(26, 26, 24, 0.2);
-  }
-
   .neu-accent:active:not(:disabled),
   .neu-accent.neu-pressed {
     background-color: #cf6904;
@@ -338,10 +283,6 @@
     box-shadow:
       0 4px 12px rgba(0, 0, 0, 0.35),
       inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  }
-
-  .neu-overlay:hover:not(:disabled) {
-    background-color: rgba(26, 26, 24, 0.94);
   }
 
   .neu-overlay:active:not(:disabled) {

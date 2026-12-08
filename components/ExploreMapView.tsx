@@ -205,7 +205,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
                 shape="square"
                 onClick={() => setSelectedReport(null)}
                 aria-label="Close pin preview"
-                className="w-6 h-6 -mr-1 -mt-1 text-stone-500 hover:text-stone-950"
+                className="w-6 h-6 -mr-1 -mt-1 text-stone-500"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
@@ -227,7 +227,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
                 variant="link"
                 size="inline"
                 onClick={() => setDetailsReport(selectedReport)}
-                className="text-xs font-bold text-stone-950 hover:underline gap-1 shrink-0"
+                className="text-xs font-bold text-stone-950 gap-1 shrink-0"
               >
                 <span>Open</span>
                 <ArrowRight className="w-3.5 h-3.5" />
