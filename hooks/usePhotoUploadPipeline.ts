@@ -32,8 +32,13 @@ import { decideRedactionGate } from '@/lib/photoRedaction/gate';
 import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
 
 import type { ModerationErrorCode } from '@/lib/moderation/types';
+import type { PhotoPipelineStep } from '@/lib/photoCheckPhase';
 
-export type PhotoPipelineStage = 'stage1_quality' | 'stage1_redaction' | 'stage1_clip';
+export type PhotoPipelineStage =
+  | 'stage1_quality'
+  | 'stage1_compress'
+  | 'stage1_redaction'
+  | 'stage1_clip';
 
 export interface PhotoRejectionMeta {
   stage: PhotoPipelineStage;
@@ -104,6 +109,8 @@ export function usePhotoUploadPipeline() {
   /** What happened to the last staged photo: shown in the UI and sent as an attestation. */
   const [redactionRecord, setRedactionRecord] = useState<RedactionRecord | null>(null);
   const [isModeratingPhoto, setIsModeratingPhoto] = useState(false);
+  /** Which visible step owns the wait, so the preview overlay never guesses from a flag. */
+  const [pipelineStep, setPipelineStep] = useState<PhotoPipelineStep | null>(null);
   const [clientClipChecked, setClientClipChecked] = useState(false);
   /** Local preview shown while verification runs: object URL first, then the compressed frame. */
   const [previewUrl, setPreviewUrl] = useState('');
@@ -151,6 +158,7 @@ export function usePhotoUploadPipeline() {
     setRedactionStatus(null);
     setRedactionRecord(null);
     setIsModeratingPhoto(false);
+    setPipelineStep(null);
     setClientClipChecked(false);
   };
 
@@ -215,6 +223,9 @@ export function usePhotoUploadPipeline() {
     setClientClipChecked(false);
     setRedactionRecord(null);
     setIsCompressing(true);
+    // The first visible step covers the picker hand-off, the EXIF read, the HEIC probe, the
+    // single decode, the preview paint and the blank check.
+    setPipelineStep('validation');
     revokePendingObjectUrl();
     setPreviewUrl('');
     callbacks.onBeforeProcess?.();
@@ -314,6 +325,7 @@ export function usePhotoUploadPipeline() {
 
       if (await ensureRedactionReady()) {
         if (!isCurrent()) return;
+        setPipelineStep('redaction');
         setIsRedacting(true);
         try {
           outcome = await redactPhoto(working.canvas, REDACTION_STYLE);
@@ -349,6 +361,7 @@ export function usePhotoUploadPipeline() {
       }
 
       let compressed: CompressionResult;
+      setPipelineStep('compress');
       try {
         compressed = await compressImage(uploadSource, IMAGE_UPLOAD_MAX_PX, IMAGE_UPLOAD_QUALITY, {
           originalSizeBytes: prepared.originalSizeBytes,
@@ -388,6 +401,7 @@ export function usePhotoUploadPipeline() {
 
       setIsCompressing(false);
       setIsModeratingPhoto(true);
+      setPipelineStep('relevance');
 
       const clipResult = await classifyImageWithLazyClip(compressed.moderationDataUrl);
       if (!isCurrent()) return;
@@ -429,6 +443,7 @@ export function usePhotoUploadPipeline() {
         setIsPreparingImage(false);
         setIsRedacting(false);
         setIsModeratingPhoto(false);
+        setPipelineStep(null);
       }
     }
   };
@@ -456,6 +471,8 @@ export function usePhotoUploadPipeline() {
     redactionStatus,
     redactionRecord,
     isModeratingPhoto,
+    /** Step owning the current wait (`null` between steps); drives the preview overlay copy. */
+    pipelineStep,
     clientClipChecked,
     setClientClipChecked,
     previewUrl,

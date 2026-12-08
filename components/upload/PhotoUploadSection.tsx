@@ -1,15 +1,11 @@
 'use client';
 
-import React from 'react';
-import { AlertTriangle, Camera, Image as ImageIcon } from 'lucide-react';
+import React, { useRef } from 'react';
+import { Camera, Image as ImageIcon } from 'lucide-react';
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
-import { formatCoordPair } from '@/lib/phBounds';
-import { PhotoLocationMetadata } from '@/lib/photoMetadata';
+import type { PhotoOverlayState } from '@/lib/photoCheckPhase';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
-import { TechnicalDetailLine } from '../ModalPrimitives';
-import { getPhotoRetryCopy, type PhotoCheckPhase } from '@/lib/photoCheckPhase';
-import type { RedactionNotice } from '@/lib/photoRedaction/notices';
 import { PhotoPreviewFrame } from './PhotoPreviewFrame';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
@@ -23,56 +19,41 @@ const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
 interface PhotoUploadSectionProps {
   /** Local preview URL (object URL → compressed frame). Falls back to the submitted image. */
   previewUrl: string;
-  /** Single verification phase driving the continuous spinner overlay. */
-  phase: PhotoCheckPhase;
-  /** Optional stage hint shown under the spinner while verifying. */
-  verifyStageLabel?: string;
-  imageSizeKb?: number;
-  isExtractingLocation: boolean;
-  requiresExplicitPhPin: boolean;
-  hasUserPinnedInPh: boolean;
-  isMapPinInPh: boolean;
-  detectedLocationMeta: PhotoLocationMetadata | null;
-  photoError?: string;
-  photoErrorStage?: string;
-  photoErrorDetail?: string;
-  /** Advisory copy when the automatic face/plate blur did not run (see lib/photoRedaction). */
-  redactionNotice?: RedactionNotice | null;
-  /** Re-runs the pipeline on the retained photo; only offered for retryable outcomes. */
-  onRetryRedaction?: () => void;
   /**
-   * Live download percentage of the forced redaction setup, or `null` once it is done. While
-   * set, the preview shows "Setting things up for you…" with this number.
+   * The single state the preview reports: the running step, the failed step with its remedy, or
+   * a best-effort advisory. Resolved by the owning hook via `resolvePhotoOverlay`.
    */
-  setupPercent?: number | null;
-  /** Offered after a retryable failure ("Retry upload" / "Check photo again"). */
-  onRetryPhoto?: () => void;
+  overlay: PhotoOverlayState | null;
+  /**
+   * Re-runs the failed step. "Choose Another Photo" is handled inside this section because the
+   * file inputs live here, so the caller only has to own the retry.
+   */
+  onRetryStep: () => void;
+  imageSizeKb?: number;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
 
 export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   previewUrl,
-  phase,
-  verifyStageLabel,
+  overlay,
+  onRetryStep,
   imageSizeKb = 0,
-  isExtractingLocation,
-  requiresExplicitPhPin,
-  hasUserPinnedInPh,
-  isMapPinInPh,
-  detectedLocationMeta,
-  photoError,
-  photoErrorStage,
-  photoErrorDetail,
-  redactionNotice,
-  onRetryRedaction,
-  setupPercent = null,
-  onRetryPhoto,
   onFileChange,
   onPresetSelect,
 }) => {
-  const isVerifying = phase === 'verifying';
-  const retryCopy = getPhotoRetryCopy(phase);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const isBusy = overlay?.kind === 'busy';
+
+  /** The overlay's single CTA: re-pick here, retry the step in the owning form. */
+  const handleOverlayAction = () => {
+    if (overlay && overlay.kind !== 'busy' && overlay.action.kind === 'choose_another') {
+      galleryInputRef.current?.click();
+      return;
+    }
+    onRetryStep();
+  };
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -80,7 +61,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           Photo <span className="text-stone-500 font-semibold">(1 max, WebP)</span>
         </label>
         <div className="flex items-center gap-2">
-          {imageSizeKb > 0 && !isVerifying && (
+          {imageSizeKb > 0 && !isBusy && (
             <span className="text-[11px] font-mono text-stone-500 tabular-nums">
               {imageSizeKb} KB WebP
             </span>
@@ -91,10 +72,9 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
       <div className="border border-stone-200 rounded-xl bg-stone-100 p-2.5 space-y-2.5">
         <PhotoPreviewFrame
           previewUrl={previewUrl}
-          phase={phase}
-          stageLabel={verifyStageLabel}
-          setupPercent={setupPercent}
-          hasError={Boolean(photoError)}
+          overlay={overlay}
+          onOverlayAction={handleOverlayAction}
+          hasError={overlay?.kind === 'error'}
         />
 
         {/* Upload Buttons: Environment Camera + Gallery Picker */}
@@ -127,6 +107,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
             <ImageIcon className="w-4 h-4 text-stone-700" />
             <span>Choose Photo</span>
             <input
+              ref={galleryInputRef}
               type="file"
               accept="image/*"
               onChange={(e) => onFileChange(e, 'upload')}
@@ -160,114 +141,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           )}
         </div>
       </div>
-
-      {photoError && (
-        <div
-          role="alert"
-          className="p-2.5 rounded-xl border border-stone-200 bg-stone-100 text-stone-800 space-y-0.5"
-        >
-          {photoErrorStage && (
-            <div className="text-[10px] font-black uppercase tracking-wider text-stone-500">
-              {photoErrorStage}
-            </div>
-          )}
-          <p className="text-[11px] font-semibold leading-snug">{photoError}</p>
-          {photoErrorDetail && <TechnicalDetailLine detail={photoErrorDetail} />}
-        </div>
-      )}
-
-      {!photoError && redactionNotice && (
-        <div
-          role="status"
-          className="p-3 rounded-xl border border-yellow-300 bg-yellow-50 text-yellow-950 text-xs flex items-start justify-between gap-2.5"
-        >
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
-            <p className="text-[11px] font-semibold leading-snug">{redactionNotice.message}</p>
-          </div>
-          <div className="flex flex-col items-stretch gap-1.5 shrink-0">
-            {redactionNotice.retryable && onRetryRedaction && (
-              <Button
-                variant="surface"
-                size="xs"
-                onClick={onRetryRedaction}
-                className="shrink-0 whitespace-nowrap"
-              >
-                Try again
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {retryCopy && (
-        <div
-          role="status"
-          className="p-3 rounded-xl border border-stone-200 bg-stone-100 text-stone-800 text-xs flex items-start justify-between gap-2.5"
-        >
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <div className="font-bold">{retryCopy.title}</div>
-              <p className="text-[11px] leading-snug opacity-90">{retryCopy.body}</p>
-            </div>
-          </div>
-          {onRetryPhoto && (
-            <Button
-              variant="surface"
-              size="xs"
-              onClick={onRetryPhoto}
-              className="shrink-0 whitespace-nowrap"
-            >
-              {retryCopy.action}
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* Metadata verification flag for outside-PH or missing EXIF photos */}
-      {previewUrl &&
-        !isVerifying &&
-        !isExtractingLocation &&
-        requiresExplicitPhPin && (
-        <div
-          className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 transition-colors ${
-            hasUserPinnedInPh && isMapPinInPh
-              ? 'bg-positive-50 border-positive-300 text-positive-900'
-              : detectedLocationMeta?.metadataStatus === 'outside_ph'
-              ? 'bg-danger-50 border-danger-200 text-danger-900'
-              : 'bg-yellow-50 border-yellow-300 text-yellow-950'
-          }`}
-        >
-          <AlertTriangle
-            className={`w-4 h-4 shrink-0 mt-0.5 ${
-              hasUserPinnedInPh && isMapPinInPh
-                ? 'text-positive'
-                : detectedLocationMeta?.metadataStatus === 'outside_ph'
-                ? 'text-danger'
-                : 'text-yellow-600'
-            }`}
-          />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="font-bold">
-              {detectedLocationMeta?.metadataStatus === 'outside_ph'
-                ? `Photo metadata is outside the Philippines${
-                    detectedLocationMeta.exifCoordinates
-                      ? ` (${formatCoordPair(
-                          detectedLocationMeta.exifCoordinates.lat,
-                          detectedLocationMeta.exifCoordinates.lng
-                        )})`
-                      : ''
-                  }`
-                : 'No location metadata found in this photo'}
-            </div>
-            <p className="text-[11px] leading-snug opacity-90">
-              {hasUserPinnedInPh && isMapPinInPh
-                ? 'Location confirmed inside the Philippines on the map below.'
-                : 'If this is a legitimate Philippine photo, tap or drag the map pin below inside the Philippines before posting.'}
-            </p>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
+

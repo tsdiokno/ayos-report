@@ -15,7 +15,7 @@ import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
 import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
-import { describeRedactionOutcome, describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
@@ -56,13 +56,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     onUpvoteExistingReport,
   });
   const gate = useSubmissionGate({ action: 'create_report' });
-  const redactionNotice = describeRedactionStatus(form.redactionStatus);
-  /**
-   * While the forced setup is still downloading, the preview shows "Setting things up for
-   * you…" with the live byte percentage instead of a stage hint. `null` means done or failed.
-   */
-  const setupPercent =
-    form.redactionSetup.phase === 'downloading' ? form.redactionSetup.percent : null;
 
   // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
   // Gates the map/detected-address readout and all AI-derived description cards.
@@ -85,10 +78,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const baseAssignedAgency = AGENCIES[form.assignedAgency] || AGENCIES.LGU_BARANGAY;
   const resolvedAgency = resolveRegionalAgencyInfo(baseAssignedAgency, agencyLocationContext);
   // The hook sets submitError and fieldErrors[field] to the same message for field-tagged
-  // failures. When that message already renders inline, skip the bottom banner to avoid a duplicate alert.
+  // failures. Skip the bottom banner only when that message already renders somewhere else: as a
+  // photo-step error inside the preview overlay, or inline in the description card. A server-side
+  // photo rejection has no photo step, so it must keep the banner.
   const isSubmitErrorShownInline =
     Boolean(form.submitError) &&
-    Object.values(form.fieldErrors).some((message) => message === form.submitError);
+    (form.photoOverlay?.kind === 'error' ||
+      form.fieldErrors.description === form.submitError);
   const showAgencyAdjustmentControls =
     hasStagedPhoto && !form.isManualOverride && Boolean(form.agencyAdjustment);
 
@@ -138,47 +134,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           <SubmissionGate gate={gate}>
           <PhotoUploadSection
             previewUrl={form.previewUrl}
-            phase={form.photoCheckPhase}
-            verifyStageLabel={
-              form.isPreparingImage
-                ? 'Preparing photo…'
-                : form.isRedacting
-                  ? 'Blurring faces and plates…'
-                  : form.isCompressing
-                    ? 'Compressing photo…'
-                    : form.isModeratingPhoto
-                      ? 'Checking photo…'
-                      : form.isAnalyzingPhoto
-                        ? 'Checking photo with AI…'
-                        : undefined
-            }
+            overlay={form.photoOverlay}
+            onRetryStep={form.handleRetryPhotoStep}
             imageSizeKb={form.imageSizeKb}
-            isExtractingLocation={form.isExtractingLocation}
-            requiresExplicitPhPin={hasStagedPhoto && form.requiresExplicitPhPin}
-            hasUserPinnedInPh={form.hasUserPinnedInPh}
-            isMapPinInPh={form.isMapPinInPh}
-            detectedLocationMeta={form.detectedLocationMeta}
-            photoError={form.fieldErrors.photo}
-            photoErrorStage={
-              form.fieldErrors.photo ? form.validationFailure?.stageLabel : undefined
-            }
-            photoErrorDetail={
-              form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
-            }
-            redactionNotice={redactionNotice}
-            setupPercent={setupPercent}
-            onRetryRedaction={() => {
-              void form.handleRetryPhotoRedaction();
-            }}
-            onRetryPhoto={() => {
-              if (form.photoCheckPhase === 'upload_failed') {
-                void form.handleRetryPhotoUpload();
-              } else if (form.photoCheckPhase === 'redaction_blocked') {
-                void form.handleRetryPhotoRedaction();
-              } else {
-                void form.handleRetryPhotoCheck();
-              }
-            }}
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />

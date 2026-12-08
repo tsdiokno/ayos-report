@@ -161,10 +161,12 @@ export function buildNewReportPayload(params: {
 
 export type ValidationGateStage =
   | 'stage1_quality'
+  | 'stage1_compress'
   | 'stage1_redaction'
   | 'stage1_clip'
   | 'stage2_security'
   | 'stage3_ai'
+  | 'stage3_relevance'
   | 'pre_submit_location'
   | 'pre_submit_text'
   | 'pre_submit_turnstile'
@@ -173,10 +175,14 @@ export type ValidationGateStage =
 
 const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage1_quality: 'Stage 1 · Photo Quality Check',
+  stage1_compress: 'Stage 1 · Photo Optimization',
   stage1_redaction: 'Stage 1 · On-Device Face & Plate Blur',
   stage1_clip: 'Stage 1 · On-Device Content Check',
   stage2_security: 'Stage 2 · Storage & Security Scan',
   stage3_ai: 'Photo Check',
+  // Same combined vision call, different outcome: a content verdict (spam, selfie, meme) the
+  // citizen can only answer by picking another photo, not a transient check failure.
+  stage3_relevance: 'Photo Check · Content Match',
   pre_submit_location: 'Pre-Submit · Location Gate',
   pre_submit_text: 'Pre-Submit · Description Check',
   pre_submit_turnstile: 'Pre-Submit · Human Verification',
@@ -192,12 +198,25 @@ const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
  * raw string still travels through technicalDetail for bug reports, and the compressor only
  * reaches the budget error after every ladder step missed the hard ceiling.
  */
-export function describePhotoPipelineFailure(err: unknown): string {
+const PHOTO_ENCODE_FAILURE_MESSAGE =
+  'This photo has too much fine detail to compress. Try again from a little farther away, or upload a smaller photo.';
+const PHOTO_READ_FAILURE_MESSAGE =
+  'Could not read this image. Please try another photo (JPG, PNG, or WebP).';
+
+/**
+ * Names which visible step a pipeline exception belongs to: an encode/budget failure is the
+ * optimization step, anything else is the read/quality step. The photo preview overlay keys its
+ * copy on the step, so the two must not be inferred from the message a second time.
+ */
+export function classifyPhotoPipelineFailure(err: unknown): {
+  message: string;
+  stage: 'stage1_compress' | 'stage1_quality';
+} {
   const raw = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
   if (raw.includes('budget') || raw.includes('compress')) {
-    return 'This photo has too much fine detail to compress. Try again from a little farther away, or upload a smaller photo.';
+    return { message: PHOTO_ENCODE_FAILURE_MESSAGE, stage: 'stage1_compress' };
   }
-  return 'Could not read this image. Please try another photo (JPG, PNG, or WebP).';
+  return { message: PHOTO_READ_FAILURE_MESSAGE, stage: 'stage1_quality' };
 }
 
 /**
@@ -242,14 +261,13 @@ export function formatValidationGateError(params: {
     } else if (lower.includes('blank') || lower.includes('solid')) {
       message =
         'Photo looks blank or solid-colored. Please upload a real photo of the infrastructure issue.';
-    } else if (lower.includes('compress') || lower.includes('budget')) {
-      // A size-budget or encode failure is deterministic for that file and the format is
-      // fine, so never answer with "try another photo (JPG, PNG, or WebP)".
-      message =
-        'This photo has too much fine detail to compress. Try again from a little farther away, or upload a smaller photo.';
     } else if (!message) {
       message = 'Could not read or compress this image. Please try another photo.';
     }
+  } else if (stage === 'stage1_compress') {
+    // An encode/budget failure is deterministic for that file and the format is fine, so never
+    // answer with "try another photo (JPG, PNG, or WebP)".
+    message = PHOTO_ENCODE_FAILURE_MESSAGE;
   } else if (stage === 'stage1_clip') {
     if (code === 'NSFW_OR_EXPLICIT') {
       message =
@@ -260,7 +278,7 @@ export function formatValidationGateError(params: {
           ? 'Selfie or portrait detected — not an infrastructure photo. Please upload an infra photo or submit a clearer one.'
           : 'Screenshot, meme, or flyer detected — not an infrastructure photo. Please upload an on-site photo of the issue.';
     }
-  } else if (stage === 'stage3_ai') {
+  } else if (stage === 'stage3_ai' || stage === 'stage3_relevance') {
     if (code === 'SPAM_OR_OFF_TOPIC' && !message) {
       message =
         lower.includes('flyer') || lower.includes('promo') || lower.includes('qr')

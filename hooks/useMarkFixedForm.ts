@@ -11,7 +11,7 @@ import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
 import { sanitizeUsername } from '@/lib/security';
 import { moderateText } from '@/lib/moderation/text';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
-import { isWithinPhilippines } from '@/lib/phBounds';
+import { formatCoordPair, isWithinPhilippines } from '@/lib/phBounds';
 import { GeocodedAddress, getCoordinatesForReport, PhotoMetadataStatus } from '@/lib/photoMetadata';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { resolveLocationAcquisition } from '@/lib/photoLocationSource';
@@ -21,8 +21,22 @@ import {
   PHOTO_UPLOAD_FAILED_MESSAGE,
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
-import { describePhotoPipelineFailure, takeFileInputSelection } from '@/lib/uploadFormHelpers';
-import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import {
+  classifyPhotoPipelineFailure,
+  takeFileInputSelection,
+  type ValidationGateStage,
+} from '@/lib/uploadFormHelpers';
+import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import {
+  PHOTO_STEP_BY_FAILURE_STAGE,
+  PHOTO_STEP_COPY,
+  isPhotoFailurePhase,
+  resolvePhotoOverlay,
+  type PhotoCheckPhase,
+  type PhotoOverlayAdvisory,
+  type PhotoOverlayFailure,
+  type PhotoPipelineStep,
+} from '@/lib/photoCheckPhase';
 import type { CompressionResult } from '@/lib/imageCompressor';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import {
@@ -85,6 +99,13 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const [isInferringGeo, setIsInferringGeo] = useState(false);
   /** Verification phase for the fix proof photo (no AI stage: ends after Stage 2). */
   const [photoCheckPhase, setPhotoCheckPhase] = useState<PhotoCheckPhase>('idle');
+  /** Failure stage of the last photo step, so the overlay shows that step's copy + remedy. */
+  const [photoFailureStage, setPhotoFailureStage] = useState<ValidationGateStage | null>(null);
+  /**
+   * Step owned by this hook rather than by `usePhotoUploadPipeline` (Stage 2 storage, then the
+   * EXIF/geo read). The two never overlap, so exactly one source names the current wait.
+   */
+  const [ownedStep, setOwnedStep] = useState<PhotoPipelineStep | null>(null);
   /** CLIP result carried with the frame so submit never reads stale hook state. */
   const clipCheckedRef = useRef(false);
   /** Compressed proof + capture metadata kept so a failed R2 upload can be retried. */
@@ -148,6 +169,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setGeoInference(null);
     setIsInferringGeo(false);
     setPhotoCheckPhase('idle');
+    setOwnedStep(null);
+    setPhotoFailureStage(null);
     clipCheckedRef.current = false;
     fixArtifactRef.current = null;
     setNotes('');
@@ -186,6 +209,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   }) => {
     const { compressed, captureMeta, isCurrent } = params;
     setIsInferringGeo(true);
+    setOwnedStep('upload');
+    setPhotoFailureStage(null);
     try {
       const stage2 = await uploadDraftPhotoAndProbe451({
         folder: 'fixes',
@@ -219,6 +244,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
           return;
         }
         setPhotoCheckPhase('upload_failed');
+        setPhotoFailureStage('stage2_security');
         setErrorMessage(PHOTO_UPLOAD_FAILED_MESSAGE);
         setErrorTechnicalDetail(stage2.technicalDetail || stage2.error || '');
         return;
@@ -226,6 +252,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
 
       draftR2Ref.current = stage2.draft ?? null;
 
+      setOwnedStep('location');
       // Stage-0 EXIF GPS: no re-read of the original file after compression.
       const inferred = await buildFixGeoInferenceFromGps(captureMeta.gps);
       if (!isCurrent()) return;
@@ -253,6 +280,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     } finally {
       if (isCurrent()) {
         setIsInferringGeo(false);
+        setOwnedStep(null);
       }
     }
   };
@@ -283,6 +311,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       setFieldErrors((prev) => ({ ...prev, photo: undefined }));
       setIsInferringGeo(true);
       setPhotoCheckPhase('verifying');
+      // The pipeline owns every stage it runs; clear this hook's stage and last failure.
+      setOwnedStep(null);
+      setPhotoFailureStage(null);
       clipCheckedRef.current = false;
     },
     onRejected: (message: string, meta?: PhotoRejectionMeta) => {
@@ -292,11 +323,13 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         // Retryable (`require` policy only): keep the proof so the citizen can retry or draw
         // their own boxes instead of re-picking the file.
         setPhotoCheckPhase('redaction_blocked');
+        setPhotoFailureStage(meta.stage);
         setErrorMessage(message);
         return;
       }
       fixArtifactRef.current = null;
       setPhotoCheckPhase('rejected');
+      setPhotoFailureStage(meta?.stage || 'stage1_quality');
       setPhotoDataUrl(null);
       setPhotoBlob(null);
       setPhotoBytes(0);
@@ -318,9 +351,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     },
     onError: (err) => {
       console.error('Image processing failed:', err);
+      // An encode/budget failure is the optimization step; anything else is the read step.
+      const failure = classifyPhotoPipelineFailure(err);
       fixArtifactRef.current = null;
       setPhotoCheckPhase('rejected');
-      setErrorMessage(describePhotoPipelineFailure(err));
+      setPhotoFailureStage(failure.stage);
+      setErrorMessage(failure.message);
       setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
       setIsInferringGeo(false);
     },
@@ -350,6 +386,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     const last = lastSelectionRef.current;
     if (!last) return;
     setPhotoCheckPhase('verifying');
+    // The pipeline owns every stage it re-runs; clear this hook's stage so it cannot override.
+    setOwnedStep(null);
     await runFixPipeline(last.file, last.captureSource);
   };
 
@@ -364,6 +402,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setGeoInference(null);
     setIsInferringGeo(false);
     setPhotoCheckPhase('idle');
+    setOwnedStep(null);
+    setPhotoFailureStage(null);
     clipCheckedRef.current = false;
     setFlaggedFixMetaStatus(null);
     setFlaggedFixCoords(undefined);
@@ -504,6 +544,95 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       (flaggedFixMetaStatus === 'outside_ph' || flaggedFixMetaStatus === 'missing_metadata')
   );
 
+  /**
+   * The failed step the preview reports. A terminal block owns the whole modal body
+   * (`TerminalBlockCard`, Close only) and submission-time failures are form-level copy, so only
+   * a real photo-stage failure reaches the overlay.
+   */
+  const photoFailure = useMemo<PhotoOverlayFailure | null>(() => {
+    if (!photoFailureStage || terminalBlockMessage || !isPhotoFailurePhase(photoCheckPhase)) {
+      return null;
+    }
+    const step = PHOTO_STEP_BY_FAILURE_STAGE[photoFailureStage];
+    if (!step) return null;
+    return {
+      step,
+      body: errorMessage || undefined,
+      technicalDetail: errorTechnicalDetail || undefined,
+    };
+  }, [photoFailureStage, terminalBlockMessage, photoCheckPhase, errorMessage, errorTechnicalDetail]);
+
+  /** A skipped blur or an unconfirmed pin is a strip, never a scrim: the proof stays visible. */
+  const photoAdvisory = useMemo<PhotoOverlayAdvisory | null>(() => {
+    if (photoFailure || !photoDataUrl) return null;
+    const redactionNotice = describeRedactionStatus(photoPipeline.redactionStatus);
+    if (redactionNotice) {
+      return {
+        step: 'redaction',
+        message: redactionNotice.message,
+        actionLabel: redactionNotice.retryable ? 'Try again' : undefined,
+      };
+    }
+    if (!requiresExplicitFixPin || (hasUserPinnedFixInPh && isFixPinInPh)) {
+      return null;
+    }
+    if (flaggedFixMetaStatus === 'outside_ph') {
+      return {
+        step: 'location',
+        message: `Photo metadata is outside the Philippines${
+          flaggedFixCoords
+            ? ` (${formatCoordPair(flaggedFixCoords.lat, flaggedFixCoords.lng)})`
+            : ''
+        }. Please choose another or enter the fix location manually on the map below.`,
+      };
+    }
+    return { step: 'location', message: PHOTO_STEP_COPY.location.error };
+  }, [
+    photoFailure,
+    photoPipeline.redactionStatus,
+    photoDataUrl,
+    requiresExplicitFixPin,
+    hasUserPinnedFixInPh,
+    isFixPinInPh,
+    flaggedFixMetaStatus,
+    flaggedFixCoords,
+  ]);
+
+  /** The one state the preview renders; copy and precedence live in `lib/photoCheckPhase.ts`. */
+  const photoOverlay = useMemo(
+    () =>
+      resolvePhotoOverlay({
+        phase: photoCheckPhase,
+        setupPercent:
+          photoPipeline.redactionSetup.phase === 'downloading'
+            ? photoPipeline.redactionSetup.percent
+            : null,
+        // Pipeline stages and this hook's stages never overlap, so `??` is one owner per wait.
+        activeStep: ownedStep ?? photoPipeline.pipelineStep,
+        failure: photoFailure,
+        advisory: photoAdvisory,
+      }),
+    [
+      photoCheckPhase,
+      photoPipeline.redactionSetup,
+      photoPipeline.pipelineStep,
+      ownedStep,
+      photoFailure,
+      photoAdvisory,
+    ]
+  );
+
+  /** Re-runs the failed step on the retained proof (non-retryable steps re-pick instead). */
+  const handleRetryPhotoStep = () => {
+    if (!photoOverlay || photoOverlay.kind === 'busy') return;
+    if (photoOverlay.action.kind !== 'retry') return;
+    if (photoOverlay.step === 'upload') {
+      void handleRetryPhotoUpload();
+      return;
+    }
+    void handleRetryPhotoRedaction();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (terminalBlockMessage) return;
@@ -585,6 +714,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     handleLocationPermissionAllow,
     handleLocationPermissionDismiss,
     photoCheckPhase,
+    /** The single state the photo preview renders (copy + precedence in lib/photoCheckPhase). */
+    photoOverlay,
+    handleRetryPhotoStep,
     handleRetryPhotoUpload,
     handleRetryPhotoRedaction,
     showLikelihoodCard: Boolean(photoDataUrl) || notes.trim().length > 0 || isInferringGeo,
