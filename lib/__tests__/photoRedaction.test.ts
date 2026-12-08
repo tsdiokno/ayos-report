@@ -7,7 +7,15 @@ import {
   planRedactionFrame,
 } from '@/lib/photoRedaction/geometry';
 import { decodeYuNetOutputs, sigmoid, type YuNetTensor } from '@/lib/photoRedaction/yunet';
-import type { RedactionBox } from '@/lib/photoRedaction/types';
+import { decodePlateOutputs, type PlateTensor } from '@/lib/photoRedaction/plates';
+import { decideRedactionGate } from '@/lib/photoRedaction/gate';
+import {
+  containImageRect,
+  toDisplayRect,
+  toNormalizedBox,
+  toSourceBoxes,
+} from '@/lib/photoRedaction/manualBoxes';
+import type { RedactionBox, RedactionSkipReason } from '@/lib/photoRedaction/types';
 
 function box(partial: Partial<RedactionBox>): RedactionBox {
   return { kind: 'face', score: 0.9, x: 0, y: 0, w: 10, h: 10, ...partial };
@@ -147,5 +155,213 @@ describe('YuNet output decoding', () => {
     // stride 16, prior 0 => row 0, col 0, centred at (8, 8) with a 16 px box.
     const coarse = boxes.find((candidate) => candidate.w === 16);
     expect(coarse?.x).toBeCloseTo(0, 5);
+  });
+});
+
+/**
+ * The redaction policy matrix. `best_effort` must never block (a citizen on a 2G phone still
+ * has to be able to file a report), and `require` must never let an unredacted photo through —
+ * except when this deployment ships no weights at all, where blocking would be unpostable.
+ */
+describe('redaction gate', () => {
+  const detectionReasons: RedactionSkipReason[] = [
+    'skipped_connection',
+    'models_unavailable',
+    'budget_exceeded',
+  ];
+
+  it('always allows a photo the detectors resolved', () => {
+    for (const policy of ['best_effort', 'require'] as const) {
+      expect(decideRedactionGate({ applied: true }, policy)).toEqual({
+        action: 'allow',
+        unredacted: false,
+      });
+      expect(decideRedactionGate({ applied: false, reason: 'no_detections' }, policy)).toEqual({
+        action: 'allow',
+        unredacted: false,
+      });
+    }
+  });
+
+  it('passes a deployment with no weights, flagged as unredacted, under both policies', () => {
+    for (const policy of ['best_effort', 'require'] as const) {
+      expect(decideRedactionGate({ applied: false, reason: 'disabled' }, policy)).toEqual({
+        action: 'allow',
+        unredacted: true,
+      });
+    }
+  });
+
+  it('lets best_effort continue with a flagged photo when the step could not run', () => {
+    for (const reason of detectionReasons) {
+      expect(decideRedactionGate({ applied: false, reason }, 'best_effort')).toEqual({
+        action: 'allow',
+        unredacted: true,
+      });
+    }
+    expect(decideRedactionGate({ applied: false, reason: 'unsupported' }, 'best_effort')).toEqual({
+      action: 'allow',
+      unredacted: true,
+    });
+  });
+
+  it('blocks under require, and only marks an unsupported browser as non-retryable', () => {
+    for (const reason of detectionReasons) {
+      expect(decideRedactionGate({ applied: false, reason }, 'require')).toEqual({
+        action: 'block',
+        reason,
+        retryable: true,
+      });
+    }
+    expect(decideRedactionGate({ applied: false, reason: 'unsupported' }, 'require')).toEqual({
+      action: 'block',
+      reason: 'unsupported',
+      retryable: false,
+    });
+  });
+});
+
+describe('square detect frame (static-input detectors)', () => {
+  it('pads a 4:3 photo into an exact square without distortion', () => {
+    const plan = planRedactionFrame({ width: 4000, height: 3000 }, 320, { mode: 'square' });
+    expect(plan.frameWidth).toBe(320);
+    expect(plan.frameHeight).toBe(320);
+    expect(plan.contentWidth).toBe(320);
+    expect(plan.contentHeight).toBe(240);
+    expect(plan.offsetX).toBe(0);
+    expect(plan.offsetY).toBe(40);
+    expect(plan.scale).toBeCloseTo(0.08, 6);
+  });
+
+  it('never upscales a small photo and still returns the square frame', () => {
+    const plan = planRedactionFrame({ width: 200, height: 100 }, 320, { mode: 'square' });
+    expect(plan.scale).toBe(1);
+    expect(plan.contentWidth).toBe(200);
+    expect(plan.contentHeight).toBe(100);
+    expect(plan.offsetX).toBe(60);
+    expect(plan.offsetY).toBe(110);
+  });
+});
+
+describe('plate output decoding', () => {
+  const frame = { width: 640, height: 640 };
+  const options = { scoreThreshold: 0.4, minPx: 18, minAspect: 1.5, maxAspect: 8 };
+
+  function rows(values: number[][]): PlateTensor {
+    return {
+      name: 'dets',
+      dims: [1, values.length, 6],
+      data: new Float32Array(values.flat()),
+    };
+  }
+
+  it('decodes row-major detections and drops a low score', () => {
+    const boxes = decodePlateOutputs(
+      [
+        rows([
+          [100, 200, 220, 240, 0.9, 0], // 120x40 => 3:1
+          [10, 10, 60, 50, 0.1, 0], // below threshold
+        ]),
+      ],
+      frame,
+      options
+    );
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toMatchObject({ kind: 'plate', x: 100, y: 200, w: 120, h: 40 });
+  });
+
+  it('decodes the transposed [1, 6, N] export identically', () => {
+    const source = [
+      [100, 200, 220, 240, 0.9, 0],
+      [10, 10, 60, 50, 0.1, 0],
+    ];
+    const rowCount = source.length;
+    const data = new Float32Array(rowCount * 6);
+    for (let column = 0; column < 6; column += 1) {
+      for (let row = 0; row < rowCount; row += 1) {
+        data[column * rowCount + row] = source[row][column];
+      }
+    }
+    const boxes = decodePlateOutputs(
+      [{ name: 'dets', dims: [1, 6, rowCount], data }],
+      frame,
+      options
+    );
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toMatchObject({ x: 100, y: 200, w: 120, h: 40 });
+  });
+
+  it('rejects a square, a sub-minimum short side, and a truncated buffer', () => {
+    // 1:1 is a sign or a window, not a plate.
+    expect(decodePlateOutputs([rows([[100, 100, 200, 200, 0.9, 0]])], frame, options)).toHaveLength(
+      0
+    );
+    // 40x10 is below `minPx` on its short side.
+    expect(decodePlateOutputs([rows([[100, 100, 140, 110, 0.9, 0]])], frame, options)).toHaveLength(
+      0
+    );
+    // A buffer shorter than rows*cols must not be read.
+    expect(
+      decodePlateOutputs([{ name: 'dets', dims: [1, 4, 6], data: new Float32Array(6) }], frame, options)
+    ).toHaveLength(0);
+  });
+
+  it('clamps a detection that runs past the frame edge instead of dropping it', () => {
+    const boxes = decodePlateOutputs([rows([[600, 600, 700, 620, 0.9, 0]])], frame, options);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0].w).toBeLessThanOrEqual(40);
+    expect(boxes[0].x + boxes[0].w).toBeLessThanOrEqual(640);
+  });
+});
+
+describe('manual redaction geometry', () => {
+  it('maps the drawn photo into an object-contain container', () => {
+    const rect = containImageRect({ width: 2000, height: 1000 }, { width: 800, height: 450 });
+    expect(rect).toMatchObject({ x: 0, y: 25, w: 800, h: 400 });
+    expect(rect.scale).toBeCloseTo(0.4, 6);
+  });
+
+  it('normalizes a drag, clips it to the photo, and rejects a mis-tap', () => {
+    const rect = containImageRect({ width: 2000, height: 1000 }, { width: 800, height: 450 });
+
+    // A drag starting on the letterbox padding is clipped to the photo edge.
+    const box = toNormalizedBox({ x: -40, y: 25, w: 240, h: 200 }, rect);
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeCloseTo(0, 6);
+    expect(box!.y).toBeCloseTo(0, 6);
+    expect(box!.w).toBeCloseTo(0.25, 6);
+    expect(box!.h).toBeCloseTo(0.5, 6);
+
+    // Dragged right-to-left and bottom-to-top still produces a positive box.
+    const reversed = toNormalizedBox({ x: 600, y: 300, w: -200, h: -100 }, rect);
+    expect(reversed!.x).toBeCloseTo(0.5, 6);
+    expect(reversed!.w).toBeCloseTo(0.25, 6);
+
+    // Too small on screen: a mis-tap, not a redaction.
+    expect(toNormalizedBox({ x: 100, y: 100, w: 6, h: 6 }, rect)).toBeNull();
+  });
+
+  it('converts normalized boxes to source pixels with a minimum size and a clamp', () => {
+    const boxes = toSourceBoxes([{ x: 0.5, y: 0.5, w: 0.25, h: 0.25 }], { w: 400, h: 200 }, 24);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toMatchObject({ kind: 'manual', x: 200, y: 100, w: 100, h: 50 });
+
+    // A hairline selection is grown so the upload downscale cannot leave it readable.
+    const tiny = toSourceBoxes([{ x: 0.5, y: 0.5, w: 0.001, h: 0.001 }], { w: 400, h: 200 }, 24);
+    expect(tiny[0].w).toBeGreaterThanOrEqual(24);
+    expect(tiny[0].h).toBeGreaterThanOrEqual(24);
+
+    // Nothing visible survives an off-photo box.
+    expect(toSourceBoxes([{ x: 2, y: 2, w: 0.1, h: 0.1 }], { w: 400, h: 200 }, 24)).toHaveLength(0);
+  });
+
+  it('round-trips a normalized box back to the same screen rectangle', () => {
+    const rect = containImageRect({ width: 2000, height: 1000 }, { width: 800, height: 450 });
+    expect(toDisplayRect({ x: 0.25, y: 0.5, w: 0.5, h: 0.5 }, rect)).toMatchObject({
+      x: 200,
+      y: 225,
+      w: 400,
+      h: 200,
+    });
   });
 });

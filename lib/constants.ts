@@ -28,6 +28,10 @@ export const MAP_PIN_COLORS = {
 } as const;
 
 export const IMAGE_UPLOAD_MAX_PX = 1200;
+// The upload ceiling is also the single working-canvas ceiling (`lib/photoCanvas.ts`): the
+// pipeline decodes the selection once at this size and shares that canvas between the
+// redaction step and the compressor, so a 12 MP HEIC costs two decodes instead of three and
+// never gets resampled twice. Keeping them one constant is what guarantees that.
 export const IMAGE_UPLOAD_QUALITY = 0.75;
 // Preferred size; the compressor stops as soon as it fits.
 export const IMAGE_UPLOAD_TARGET_BYTES = 110 * 1024;
@@ -92,22 +96,36 @@ export const HEIC_DECODE_FAILED_MESSAGE =
 //
 // Models are static assets, never bundled into the Worker script, and are fetched once per
 // origin with the immutable cache rule in `public/_headers`. `REDACTION_PLATE_ENABLED` stays
-// false until a license-clean plate detector clears the Phase 0 gate; the plate seams below
-// are already wired so enabling it is a one-line change.
+// false until a license-clean plate detector clears the gate in
+// `public/models/redaction/README.md`; the plate seams below are already wired, so enabling it
+// is a one-line change.
 export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx';
 export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
 export const REDACTION_PLATE_ENABLED = false;
 export const REDACTION_STYLE = 'auto' as const;
-// One shared budget for detect + draw. A photo with no faces must never hold the citizen's
-// spinner: the step hard-skips (fail-open, notice + retry) instead of overrunning.
-export const REDACTION_TOTAL_BUDGET_MS = 4000;
-/** Bound on the one-time model fetch + ORT init, inside the total budget. */
+// `best_effort` lets the photo through when this client genuinely cannot blur it (slow
+// connection, cold model fetch, no canvas) and leans on the citizen notice plus the manual
+// blur tool; `require` blocks the upload instead. The default stays `best_effort` until a
+// first-visit preload can guarantee a warm session — flipping this one constant must never be
+// the reason a citizen cannot post a report.
+export const REDACTION_POLICY = 'best_effort' as const;
+// Warm session = the models and ORT are already loaded by `warmRedaction()`, so this bounds
+// detect + draw only.
+export const REDACTION_WARM_BUDGET_MS = 2500;
+// Cold session = this page has never loaded the models, so the budget also covers the one-time
+// weights fetch + ORT init. Only the first photo of a visit can pay this.
+export const REDACTION_COLD_BUDGET_MS = 8000;
+/** Bound on the one-time model fetch + ORT init inside the cold budget. */
 export const REDACTION_MODEL_TIMEOUT_MS = 2500;
 // Detection frame: the longest source side is fitted into this square, then padded up to a
 // 32 px multiple (YuNet's coarsest stride). Detection resolution only — the stored photo keeps
 // its own IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
 export const REDACTION_DETECT_MAX_PX = 640;
+// A Philippine plate is much smaller than a face on a street photo, so the plate pass needs a
+// finer frame than the face pass. Static-input detectors receive this as a square letterbox.
+export const REDACTION_PLATE_DETECT_MAX_PX = 1024;
 // Redaction canvas ceiling before compression re-sizes it; keeps peak RGBA memory bounded.
+// An over-budget detect pass draws at IMAGE_UPLOAD_MAX_PX instead of paying this ceiling.
 export const REDACTION_DRAW_MAX_PX = 1600;
 export const REDACTION_FACE_SCORE_THRESHOLD = 0.6;
 export const REDACTION_PLATE_SCORE_THRESHOLD = 0.4;
@@ -122,7 +140,13 @@ export const REDACTION_PLATE_PAD_RATIO = 0.15;
 // fully covered after the upload downscale.
 export const REDACTION_FACE_MIN_PX = 24;
 export const REDACTION_PLATE_MIN_PX = 18;
+// A plate is wide and short (roughly 2:1 to 5:1, motorcycle plates nearer 1.5:1); this rejects
+// the long thin text/edge boxes a generic detector also fires on.
+export const REDACTION_PLATE_MIN_ASPECT = 1.5;
+export const REDACTION_PLATE_MAX_ASPECT = 8;
 export const REDACTION_MOSAIC_BLOCK_PX = 14;
+// A drag shorter than this on screen is a mis-tap, not a redaction.
+export const REDACTION_MANUAL_MIN_DISPLAY_PX = 12;
 
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;

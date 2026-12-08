@@ -9,12 +9,15 @@ import { Button } from '../Button';
 interface UploadSuccessViewProps {
   report: UrbanReport;
   mode?: 'submitted' | 'confirmed_existing';
+  /** What the on-device blur actually did, shown so the citizen is never guessing. */
+  redactionSummary?: string | null;
   onDone: () => void;
 }
 
 export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
   report,
   mode = 'submitted',
+  redactionSummary,
   onDone,
 }) => {
   const isConfirmedExisting = mode === 'confirmed_existing';
@@ -54,6 +57,9 @@ export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
             <p className="text-[11px] text-stone-700 mt-1.5 leading-snug">
               We added your &ldquo;I&apos;ve been here&rdquo; confirmation to this report instead of creating a duplicate.
             </p>
+          )}
+          {redactionSummary && (
+            <p className="text-[11px] text-stone-600 mt-1.5 leading-snug">{redactionSummary}</p>
           )}
         </div>
       </div>

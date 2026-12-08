@@ -10,6 +10,8 @@ import { Button, buttonVariants } from '../Button';
 import { TechnicalDetailLine } from '../ModalPrimitives';
 import { getPhotoRetryCopy, type PhotoCheckPhase } from '@/lib/photoCheckPhase';
 import type { RedactionNotice } from '@/lib/photoRedaction/notices';
+import type { ManualRedactionController } from '@/hooks/useManualRedaction';
+import { ManualRedactionEditor } from './ManualRedactionEditor';
 import { PhotoPreviewFrame } from './PhotoPreviewFrame';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
@@ -40,6 +42,11 @@ interface PhotoUploadSectionProps {
   redactionNotice?: RedactionNotice | null;
   /** Re-runs the pipeline on the retained photo; only offered for retryable outcomes. */
   onRetryRedaction?: () => void;
+  /**
+   * Citizen-drawn blur ("Blur it myself"). When present, the notice offers it and the editor
+   * replaces the preview while open. It is the only redaction path that needs no model.
+   */
+  manualRedaction?: ManualRedactionController;
   /** Offered after a retryable failure ("Retry upload" / "Check photo again"). */
   onRetryPhoto?: () => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
@@ -61,12 +68,14 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   photoErrorDetail,
   redactionNotice,
   onRetryRedaction,
+  manualRedaction,
   onRetryPhoto,
   onFileChange,
   onPresetSelect,
 }) => {
   const isVerifying = phase === 'verifying';
   const retryCopy = getPhotoRetryCopy(phase);
+  const isManualEditorOpen = Boolean(manualRedaction?.isOpen && previewUrl);
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -83,12 +92,25 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
       </div>
 
       <div className="border border-stone-200 rounded-xl bg-stone-100 p-2.5 space-y-2.5">
-        <PhotoPreviewFrame
-          previewUrl={previewUrl}
-          phase={phase}
-          stageLabel={verifyStageLabel}
-          hasError={Boolean(photoError)}
-        />
+        {isManualEditorOpen && manualRedaction ? (
+          <ManualRedactionEditor
+            previewUrl={previewUrl}
+            boxes={manualRedaction.boxes}
+            busy={isVerifying}
+            onAdd={manualRedaction.add}
+            onUndo={manualRedaction.undo}
+            onClear={manualRedaction.clear}
+            onApply={manualRedaction.apply}
+            onCancel={manualRedaction.cancel}
+          />
+        ) : (
+          <PhotoPreviewFrame
+            previewUrl={previewUrl}
+            phase={phase}
+            stageLabel={verifyStageLabel}
+            hasError={Boolean(photoError)}
+          />
+        )}
 
         {/* Upload Buttons: Environment Camera + Gallery Picker */}
         <div className="flex flex-wrap items-center gap-2.5">
@@ -178,16 +200,28 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
             <p className="text-[11px] font-semibold leading-snug">{redactionNotice.message}</p>
           </div>
-          {redactionNotice.retryable && onRetryRedaction && (
-            <Button
-              variant="surface"
-              size="xs"
-              onClick={onRetryRedaction}
-              className="shrink-0 whitespace-nowrap"
-            >
-              Try again
-            </Button>
-          )}
+          <div className="flex flex-col items-stretch gap-1.5 shrink-0">
+            {redactionNotice.manual && manualRedaction && !manualRedaction.isOpen && (
+              <Button
+                variant="default"
+                size="xs"
+                onClick={manualRedaction.begin}
+                className="whitespace-nowrap"
+              >
+                Blur it myself
+              </Button>
+            )}
+            {redactionNotice.retryable && onRetryRedaction && (
+              <Button
+                variant="surface"
+                size="xs"
+                onClick={onRetryRedaction}
+                className="shrink-0 whitespace-nowrap"
+              >
+                Try again
+              </Button>
+            )}
+          </div>
         </div>
       )}
 

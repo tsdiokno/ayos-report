@@ -42,7 +42,7 @@ export const PhotoPreviewFrame: React.FC<PhotoPreviewFrameProps> = ({
         <img
           src={previewUrl}
           alt={alt}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-contain"
           referrerPolicy="no-referrer"
         />
       ) : (

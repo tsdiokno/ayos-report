@@ -140,6 +140,29 @@ export const DeviceSessionPostSchema = z.object({
   restoreHandle: z.string().trim().max(64).optional(),
 });
 
+/**
+ * Client attestation of the on-device face/plate blur.
+ *
+ * The R2 object is uploaded browser→R2 before any server code sees it, so this is a record,
+ * not proof: it lets the server (and the `[vision]` ledger) see that a photo arrived with a
+ * degraded blur instead of silently assuming every upload was redacted. It is bound into the
+ * photo clearance token so the submit-time gate can require it later.
+ */
+const RedactionAttestationSchema = z.object({
+  status: z.enum([
+    'applied',
+    'no_detections',
+    'skipped_connection',
+    'models_unavailable',
+    'budget_exceeded',
+    'unsupported',
+    'disabled',
+  ]),
+  faces: z.number().int().min(0).max(64),
+  plates: z.number().int().min(0).max(64),
+  detector: z.string().trim().max(32),
+});
+
 export const AnalyzePhotoRequestSchema = z
   .object({
     imageDataUrl: z
@@ -150,6 +173,7 @@ export const AnalyzePhotoRequestSchema = z
     r2Key: R2MediaKeySchema.optional(),
     csamProbeToken: BoundedTokenSchema.optional(),
     draftDeleteToken: BoundedTokenSchema.optional(),
+    redaction: RedactionAttestationSchema.optional(),
   })
   .superRefine((data, ctx) => {
     if (!data.imageDataUrl && !data.r2Key) {

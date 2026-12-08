@@ -15,7 +15,7 @@ import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
 import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
-import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { describeRedactionOutcome, describeRedactionStatus } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
@@ -109,6 +109,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         <UploadSuccessView
           report={form.submittedReport}
           mode={form.submittedAsExisting ? 'confirmed_existing' : 'submitted'}
+          redactionSummary={describeRedactionOutcome(form.redactionRecord)}
           onDone={form.handleModalClose}
         />
       ) : form.terminalBlockMessage ? (
@@ -159,12 +160,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
             }
             redactionNotice={redactionNotice}
+            manualRedaction={form.manualRedaction}
             onRetryRedaction={() => {
               void form.handleRetryPhotoRedaction();
             }}
             onRetryPhoto={() => {
               if (form.photoCheckPhase === 'upload_failed') {
                 void form.handleRetryPhotoUpload();
+              } else if (form.photoCheckPhase === 'redaction_blocked') {
+                void form.handleRetryPhotoRedaction();
               } else {
                 void form.handleRetryPhotoCheck();
               }

@@ -23,6 +23,7 @@ import {
 } from '@/lib/constants';
 import { describePhotoPipelineFailure, takeFileInputSelection } from '@/lib/uploadFormHelpers';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import type { NormalizedBox } from '@/lib/photoRedaction';
 import type { CompressionResult } from '@/lib/imageCompressor';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import {
@@ -33,7 +34,12 @@ import {
 } from '@/lib/r2ClientUpload';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { getVerifySessionToken } from '@/lib/verifySession';
-import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
+import {
+  usePhotoUploadPipeline,
+  type PhotoPipelineCallbacks,
+  type PhotoRejectionMeta,
+} from './usePhotoUploadPipeline';
+import { useManualRedaction } from './useManualRedaction';
 import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -269,55 +275,81 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   };
 
   /**
+   * Callbacks shared by every pass through the proof waterfall (first run, retry, manual blur).
+   */
+  const fixPipelineCallbacks = (): PhotoPipelineCallbacks => ({
+    onBeforeProcess: () => {
+      cleanupDraftPhoto();
+      setErrorMessage('');
+      setErrorTechnicalDetail('');
+      setFieldErrors((prev) => ({ ...prev, photo: undefined }));
+      setIsInferringGeo(true);
+      setPhotoCheckPhase('verifying');
+      clipCheckedRef.current = false;
+    },
+    onRejected: (message: string, meta?: PhotoRejectionMeta) => {
+      cleanupDraftPhoto();
+      setIsInferringGeo(false);
+      if (meta?.keepPhoto) {
+        // Retryable (`require` policy only): keep the proof so the citizen can retry or draw
+        // their own boxes instead of re-picking the file.
+        setPhotoCheckPhase('redaction_blocked');
+        setErrorMessage(message);
+        return;
+      }
+      fixArtifactRef.current = null;
+      setPhotoCheckPhase('rejected');
+      setPhotoDataUrl(null);
+      setPhotoBlob(null);
+      setPhotoBytes(0);
+      setModerationImageDataUrl(null);
+      setGeoInference(null);
+      setFlaggedFixMetaStatus(null);
+      setFlaggedFixCoords(undefined);
+      setFieldErrors((prev) => ({ ...prev, photo: message }));
+      setErrorMessage(message);
+    },
+    onCompressed: async (compressed, _selectionId, isCurrent, clipChecked, captureMeta) => {
+      clipCheckedRef.current = clipChecked;
+      fixArtifactRef.current = { compressed, captureMeta };
+      setPhotoDataUrl(compressed.dataUrl);
+      setPhotoBlob(compressed.blob);
+      setPhotoBytes(compressed.compressedSizeBytes);
+      setModerationImageDataUrl(compressed.moderationDataUrl);
+      await runFixStage2({ compressed, captureMeta, isCurrent });
+    },
+    onError: (err) => {
+      console.error('Image processing failed:', err);
+      fixArtifactRef.current = null;
+      setPhotoCheckPhase('rejected');
+      setErrorMessage(describePhotoPipelineFailure(err));
+      setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
+      setIsInferringGeo(false);
+    },
+  });
+
+  /**
+   * "Blur it myself" for a fix proof: the same waterfall with the citizen's boxes added.
+   */
+  const manualRedaction = useManualRedaction(async (boxes) => {
+    const last = lastSelectionRef.current;
+    if (!last) return;
+    setPhotoCheckPhase('verifying');
+    await photoPipeline.reapplyRedaction(last.file, boxes, fixPipelineCallbacks());
+  });
+
+  /**
    * Runs the client-side proof pipeline for one selection. Extracted from the file input
    * handler so a skipped blur can be retried on the retained file.
    */
-  const runFixPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
+  const runFixPipeline = async (
+    file: File,
+    captureSource: PhotoCaptureSource,
+    extraBoxes: readonly NormalizedBox[] = manualRedaction.boxes
+  ) => {
     captureSourceRef.current = captureSource;
-
-    await photoPipeline.processSelectedPhoto(file, {
-      onBeforeProcess: () => {
-        cleanupDraftPhoto();
-        setErrorMessage('');
-        setErrorTechnicalDetail('');
-        setFieldErrors((prev) => ({ ...prev, photo: undefined }));
-        setIsInferringGeo(true);
-        setPhotoCheckPhase('verifying');
-        clipCheckedRef.current = false;
-      },
-      onRejected: (message) => {
-        cleanupDraftPhoto();
-        fixArtifactRef.current = null;
-        setPhotoCheckPhase('rejected');
-        setPhotoDataUrl(null);
-        setPhotoBlob(null);
-        setPhotoBytes(0);
-        setModerationImageDataUrl(null);
-        setGeoInference(null);
-        setFlaggedFixMetaStatus(null);
-        setFlaggedFixCoords(undefined);
-        setFieldErrors((prev) => ({ ...prev, photo: message }));
-        setErrorMessage(message);
-        setIsInferringGeo(false);
-      },
-      onCompressed: async (compressed, _selectionId, isCurrent, clipChecked, captureMeta) => {
-        clipCheckedRef.current = clipChecked;
-        fixArtifactRef.current = { compressed, captureMeta };
-        setPhotoDataUrl(compressed.dataUrl);
-        setPhotoBlob(compressed.blob);
-        setPhotoBytes(compressed.compressedSizeBytes);
-        setModerationImageDataUrl(compressed.moderationDataUrl);
-        await runFixStage2({ compressed, captureMeta, isCurrent });
-      },
-      onError: (err) => {
-        console.error('Image processing failed:', err);
-        fixArtifactRef.current = null;
-        setPhotoCheckPhase('rejected');
-        setErrorMessage(describePhotoPipelineFailure(err));
-        setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
-        setIsInferringGeo(false);
-      },
-    });
+    lastSelectionRef.current = { file, captureSource };
+    await photoPipeline.processSelectedPhoto(file, fixPipelineCallbacks(), { extraBoxes });
   };
 
   const handleFileChange = async (
@@ -546,6 +578,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     isCompressing: photoPipeline.isCompressing,
     isRedacting: photoPipeline.isRedacting,
     redactionStatus: photoPipeline.redactionStatus,
+    /** Citizen-drawn blur ("Blur it myself") for the proof photo. */
+    manualRedaction,
     isSubmitting,
     errorMessage,
     setErrorMessage,

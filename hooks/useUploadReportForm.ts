@@ -37,6 +37,7 @@ import {
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import type { NormalizedBox, RedactionRecord } from '@/lib/photoRedaction';
 import {
   buildNewReportPayload,
   computeImageFingerprint,
@@ -57,7 +58,12 @@ import {
 } from '@/lib/r2ClientUpload';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { getVerifySessionToken } from '@/lib/verifySession';
-import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
+import {
+  usePhotoUploadPipeline,
+  type PhotoPipelineCallbacks,
+  type PhotoRejectionMeta,
+} from './usePhotoUploadPipeline';
+import { useManualRedaction } from './useManualRedaction';
 import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -171,6 +177,10 @@ export function useUploadReportForm({
   const [imageSizeKb, setImageSizeKb] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 : 0);
   const [imageBytes, setImageBytes] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 * 1024 : 0);
   const primaryPipeline = usePhotoUploadPipeline();
+
+  /** What the redaction step actually did, sent as an attestation with the AI check. */
+  const redactionRecordRef = useRef<RedactionRecord | null>(null);
+  const [redactionRecord, setRedactionRecord] = useState<RedactionRecord | null>(null);
 
   const [detectedLocationMeta, setDetectedLocationMeta] =
     useState<PhotoLocationMetadata>(initialPresetMeta);
@@ -677,6 +687,9 @@ export function useUploadReportForm({
             r2Key: draftMeta?.r2Key,
             csamProbeToken: draftMeta?.csamProbeToken,
             draftDeleteToken: draftMeta?.draftDeleteToken,
+            // Attestation only (the server never sees the bytes before R2): it records what
+            // the client's blur step actually did, so a degrade is visible instead of silent.
+            redaction: redactionRecordRef.current ?? undefined,
           },
           { signal: controller.signal }
         );
@@ -1075,90 +1088,133 @@ export function useUploadReportForm({
   };
 
   /**
-   * Runs the whole client-side photo pipeline for one selection. Extracted from the file
-   * input handler so a skipped blur can be retried on the retained file.
+   * Callbacks shared by every pass through the photo waterfall: a fresh selection, a retry,
+   * and the manual re-blur all use the same wiring, so they cannot diverge.
    */
-  const runPhotoPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
-    await primaryPipeline.processSelectedPhoto(file, {
-      onBeforeProcess: () => {
-        handleLocationPermissionDismiss();
-        aiAbortControllerRef.current?.abort();
-        aiRequestSeqRef.current += 1;
-        cleanupDraftPhoto();
-        setIsPhotoVerified(false);
-        setPhotoCheckPhase('verifying');
-        analysisFrameRef.current = '';
-        clipCheckedRef.current = false;
-        captureMetaRef.current = null;
-        descriptionEditedRef.current = false;
-        categoryEditedRef.current = false;
-        setIsEditingDescription(false);
-        setIsEditingCategory(false);
-        setIsManualOverride(false);
-        setAgencyAdjustment(undefined);
-        setRoadClass('unknown');
-        setRoadType(undefined);
-        setVisualEnvironment('unknown');
-        setVisualContextEvidence('');
-        setAiSuggestedDescription('');
-        setAiSuggestedCategory(null);
-        setDescription('');
-        setDismissedSimilar(false);
-        setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
-        clearValidationErrors();
-      },
-      onRejected: (message, meta) => {
-        cleanupDraftPhoto();
-        setIsAnalyzingPhoto(false);
-        setPhotoCheckPhase('rejected');
-        clearPhotoArtifacts();
+  const photoPipelineCallbacks = (
+    captureSource: PhotoCaptureSource
+  ): PhotoPipelineCallbacks => ({
+    onBeforeProcess: () => {
+      handleLocationPermissionDismiss();
+      aiAbortControllerRef.current?.abort();
+      aiRequestSeqRef.current += 1;
+      cleanupDraftPhoto();
+      setIsPhotoVerified(false);
+      setPhotoCheckPhase('verifying');
+      analysisFrameRef.current = '';
+      clipCheckedRef.current = false;
+      captureMetaRef.current = null;
+      redactionRecordRef.current = null;
+      setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
+      clearValidationErrors();
+    },
+    /** A fresh selection starts the form over; a manual re-blur keeps what was typed. */
+    onResetForm: () => {
+      descriptionEditedRef.current = false;
+      categoryEditedRef.current = false;
+      setIsEditingDescription(false);
+      setIsEditingCategory(false);
+      setIsManualOverride(false);
+      setAgencyAdjustment(undefined);
+      setRoadClass('unknown');
+      setRoadType(undefined);
+      setVisualEnvironment('unknown');
+      setVisualContextEvidence('');
+      setAiSuggestedDescription('');
+      setAiSuggestedCategory(null);
+      setDescription('');
+      setDismissedSimilar(false);
+    },
+    onRejected: (message: string, meta?: PhotoRejectionMeta) => {
+      cleanupDraftPhoto();
+      setIsAnalyzingPhoto(false);
+      if (meta?.keepPhoto) {
+        // Retryable: the staged photo stays put, so "Try again" or a manual blur can fix it
+        // without re-picking the file.
+        setPhotoCheckPhase('redaction_blocked');
         reportValidationFailure({
-          stage: meta?.stage || 'stage1_quality',
-          code: meta?.code,
+          stage: meta.stage,
+          code: meta.code,
           rawMessage: message,
-          field: 'photo',
         });
-      },
-      onCompressed: async (result, _selectionId, isCurrent, clipChecked, captureMeta) => {
-        // Stage every artifact BEFORE storage so a failed upload stays retryable and
-        // the preview/photo never disappear.
-        analysisFrameRef.current = result.moderationDataUrl;
-        clipCheckedRef.current = clipChecked;
-        captureMetaRef.current = captureMeta;
-        compressedArtifactRef.current = {
-          blob: result.blob,
-          sizeBytes: result.compressedSizeBytes,
-        };
-        captureSourceRef.current = captureSource;
-        setImageDataUrl(result.dataUrl);
-        setPrimaryBlob(result.blob);
-        setModerationImageDataUrl(result.moderationDataUrl);
-        setImageSizeKb(Math.max(1, Math.round(result.compressedSizeBytes / 1024)));
-        setImageBytes(result.compressedSizeBytes);
+        return;
+      }
+      setPhotoCheckPhase('rejected');
+      clearPhotoArtifacts();
+      reportValidationFailure({
+        stage: meta?.stage || 'stage1_quality',
+        code: meta?.code,
+        rawMessage: message,
+        field: 'photo',
+      });
+    },
+    onCompressed: async (result, _selectionId, isCurrent, clipChecked, captureMeta, redaction) => {
+      // Stage every artifact BEFORE storage so a failed upload stays retryable and
+      // the preview/photo never disappear.
+      analysisFrameRef.current = result.moderationDataUrl;
+      clipCheckedRef.current = clipChecked;
+      captureMetaRef.current = captureMeta;
+      redactionRecordRef.current = redaction;
+      setRedactionRecord(redaction);
+      compressedArtifactRef.current = {
+        blob: result.blob,
+        sizeBytes: result.compressedSizeBytes,
+      };
+      captureSourceRef.current = captureSource;
+      setImageDataUrl(result.dataUrl);
+      setPrimaryBlob(result.blob);
+      setModerationImageDataUrl(result.moderationDataUrl);
+      setImageSizeKb(Math.max(1, Math.round(result.compressedSizeBytes / 1024)));
+      setImageBytes(result.compressedSizeBytes);
 
-        await runStage2AndAnalysis({
-          blob: result.blob,
-          sizeBytes: result.compressedSizeBytes,
-          isCurrent,
-        });
-      },
-      onError: (err) => {
-        console.error('Image compression or metadata error:', err);
-        cleanupDraftPhoto();
-        setIsAnalyzingPhoto(false);
-        setPhotoCheckPhase('rejected');
-        clearPhotoArtifacts();
-        reportValidationFailure({
-          stage: 'stage1_quality',
-          // Keep the real reason: an encode/budget failure repeats for that exact file, so the
-          // citizen needs copy that says what to change instead of "try another photo".
-          rawMessage: describePhotoPipelineFailure(err),
-          field: 'photo',
-          technicalDetail: `client pipeline error: ${describeUpstreamError(err)}`,
-        });
-      },
+      await runStage2AndAnalysis({
+        blob: result.blob,
+        sizeBytes: result.compressedSizeBytes,
+        isCurrent,
+      });
+    },
+    onError: (err) => {
+      console.error('Image compression or metadata error:', err);
+      cleanupDraftPhoto();
+      setIsAnalyzingPhoto(false);
+      setPhotoCheckPhase('rejected');
+      clearPhotoArtifacts();
+      reportValidationFailure({
+        stage: 'stage1_quality',
+        // Keep the real reason: an encode/budget failure repeats for that exact file, so the
+        // citizen needs copy that says what to change instead of "try another photo".
+        rawMessage: describePhotoPipelineFailure(err),
+        field: 'photo',
+        technicalDetail: `client pipeline error: ${describeUpstreamError(err)}`,
+      });
+    },
+  });
+
+  const runPhotoPipeline = async (
+    file: File,
+    captureSource: PhotoCaptureSource,
+    extraBoxes: readonly NormalizedBox[]
+  ) => {
+    lastSelectionRef.current = { file, captureSource };
+    await primaryPipeline.processSelectedPhoto(file, photoPipelineCallbacks(captureSource), {
+      extraBoxes,
     });
   };
+
+  /**
+   * "Blur it myself": the citizen's boxes are re-applied through the same waterfall, so the
+   * manual path can never diverge from the automatic one — and it needs no model at all.
+   */
+  const manualRedaction = useManualRedaction(async (boxes) => {
+    const last = lastSelectionRef.current;
+    if (!last) return;
+    setPhotoCheckPhase('verifying');
+    await primaryPipeline.reapplyRedaction(
+      last.file,
+      boxes,
+      photoPipelineCallbacks(last.captureSource)
+    );
+  });
 
   const handleFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -1166,8 +1222,9 @@ export function useUploadReportForm({
   ) => {
     const file = takeFileInputSelection(e.target);
     if (!file) return;
-    lastSelectionRef.current = { file, captureSource };
-    await runPhotoPipeline(file, captureSource);
+    // Boxes are fractions of the previous photo, so a new pick starts from a clean slate.
+    manualRedaction.reset();
+    await runPhotoPipeline(file, captureSource, []);
   };
 
   /**
@@ -1179,7 +1236,7 @@ export function useUploadReportForm({
     const last = lastSelectionRef.current;
     if (!last) return;
     setPhotoCheckPhase('verifying');
-    await runPhotoPipeline(last.file, last.captureSource);
+    await runPhotoPipeline(last.file, last.captureSource, manualRedaction.boxes);
   };
 
   const executeReportSubmission = async () => {
@@ -1422,6 +1479,10 @@ export function useUploadReportForm({
     isPreparingImage: primaryPipeline.isPreparingImage,
     isRedacting: primaryPipeline.isRedacting,
     redactionStatus: primaryPipeline.redactionStatus,
+    /** What the blur step actually did (drives the honest success line + attestation). */
+    redactionRecord,
+    /** Citizen-drawn blur ("Blur it myself"): the guaranteed path for plates. */
+    manualRedaction,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,

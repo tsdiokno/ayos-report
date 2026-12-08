@@ -11,6 +11,14 @@ import type { BoxFrame, RedactionBox } from './types';
 /** YuNet needs both input axes to be a multiple of 32 (the coarsest stride). */
 const DETECT_FRAME_STRIDE = 32;
 
+/**
+ * `fit` letterboxes the photo into a stride-aligned frame (dynamic-input detectors like YuNet);
+ * `square` pads it into an exact `maxPx` square, which is what a static-input detector
+ * (`1x3x320x320` NanoDet-Plus / RT-DETR export) requires — handing it a 320x240 letterbox is a
+ * shape error, not a detection miss.
+ */
+export type DetectFrameMode = 'fit' | 'square';
+
 export interface LetterboxPlan {
   /** Source pixels → detect-frame pixels. */
   scale: number;
@@ -33,18 +41,38 @@ function positive(value: number, fallback: number): number {
 
 /**
  * Fits `source` inside a `maxPx` square without distorting it, then pads the result up to
- * the nearest stride multiple. Small photos are never upscaled past their own size: a
- * 200 px thumbnail stays 200 px of real detail instead of a blurry 640 px interpolation.
+ * the nearest stride multiple (or to an exact square in `square` mode). Small photos are never
+ * upscaled past their own size: a 200 px thumbnail stays 200 px of real detail instead of a
+ * blurry 640 px interpolation.
  */
 export function planRedactionFrame(
   source: { width: number; height: number },
   maxPx: number,
-  stride: number = DETECT_FRAME_STRIDE
+  options: { stride?: number; mode?: DetectFrameMode } = {}
 ): LetterboxPlan {
   const sourceWidth = positive(source.width, 1);
   const sourceHeight = positive(source.height, 1);
   const limit = positive(maxPx, DETECT_FRAME_STRIDE);
-  const step = Math.max(1, Math.round(positive(stride, DETECT_FRAME_STRIDE)));
+  const step = Math.max(1, Math.round(positive(options.stride ?? DETECT_FRAME_STRIDE, DETECT_FRAME_STRIDE)));
+  const mode = options.mode ?? 'fit';
+
+  if (mode === 'square') {
+    const side = Math.max(step, Math.ceil(limit / step) * step);
+    const scale = Math.min(side / sourceWidth, side / sourceHeight, 1);
+    const contentWidth = Math.max(1, Math.round(sourceWidth * scale));
+    const contentHeight = Math.max(1, Math.round(sourceHeight * scale));
+    return {
+      scale,
+      offsetX: Math.floor((side - contentWidth) / 2),
+      offsetY: Math.floor((side - contentHeight) / 2),
+      contentWidth,
+      contentHeight,
+      frameWidth: side,
+      frameHeight: side,
+      sourceWidth,
+      sourceHeight,
+    };
+  }
 
   const scale = Math.min(limit / sourceWidth, limit / sourceHeight, 1);
   const contentWidth = Math.max(1, Math.round(sourceWidth * scale));

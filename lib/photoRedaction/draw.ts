@@ -6,10 +6,14 @@ import type { RedactionBox, RedactionStyle } from './types';
  */
 
 export interface DrawableSource {
-  image: HTMLImageElement;
+  image: CanvasImageSource;
   width: number;
   height: number;
   release: () => void;
+}
+
+function isCanvasSource(source: Blob | HTMLCanvasElement): source is HTMLCanvasElement {
+  return typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement;
 }
 
 function loadImage(blob: Blob): Promise<HTMLImageElement> {
@@ -32,8 +36,19 @@ function loadImage(blob: Blob): Promise<HTMLImageElement> {
  * Decodes the selection once. `width`/`height` are the displayed (EXIF-oriented) dimensions,
  * so boxes detected on this frame map straight onto what the citizen sees and uploads.
  */
-export async function loadDrawableSource(blob: Blob): Promise<DrawableSource> {
-  const image = await loadImage(blob);
+export async function loadDrawableSource(source: Blob | HTMLCanvasElement): Promise<DrawableSource> {
+  // The pipeline already decoded the selection into a working canvas (EXIF applied, bounded),
+  // so a canvas source costs nothing and keeps the waterfall at one decode.
+  if (isCanvasSource(source)) {
+    return {
+      image: source,
+      width: source.width,
+      height: source.height,
+      release: () => {},
+    };
+  }
+
+  const image = await loadImage(source);
   return {
     image,
     width: image.naturalWidth || image.width,
@@ -43,6 +58,8 @@ export async function loadDrawableSource(blob: Blob): Promise<DrawableSource> {
     },
   };
 }
+
+/** Wraps an already-loaded `<img>` (the manual-redaction editor) without decoding it again. */
 
 /** Draws the source into a black letterboxed detect frame of the planned size. */
 export function buildLetterboxCanvas(

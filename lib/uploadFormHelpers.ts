@@ -161,6 +161,7 @@ export function buildNewReportPayload(params: {
 
 export type ValidationGateStage =
   | 'stage1_quality'
+  | 'stage1_redaction'
   | 'stage1_clip'
   | 'stage2_security'
   | 'stage3_ai'
@@ -172,6 +173,7 @@ export type ValidationGateStage =
 
 const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage1_quality: 'Stage 1 · Photo Quality Check',
+  stage1_redaction: 'Stage 1 · On-Device Face & Plate Blur',
   stage1_clip: 'Stage 1 · On-Device Content Check',
   stage2_security: 'Stage 2 · Storage & Security Scan',
   stage3_ai: 'Photo Check',
@@ -459,6 +461,13 @@ export async function requestPhotoAnalysis(
         r2Key?: string;
         csamProbeToken?: string;
         draftDeleteToken?: string;
+        /** Client attestation of the on-device blur step; see `RedactionRecord`. */
+        redaction?: {
+          status: string;
+          faces: number;
+          plates: number;
+          detector: string;
+        };
       },
   signal?: AbortSignal,
   timeoutMs: number = ANALYZE_PHOTO_CLIENT_TIMEOUT_MS

@@ -11,6 +11,7 @@ import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { FixLikelihoodBanner } from './fix/FixLikelihoodBanner';
 import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
+import { ManualRedactionEditor } from './upload/ManualRedactionEditor';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
@@ -108,7 +109,20 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
 
               {form.previewUrl ? (
                 <div className="relative">
-                  <PhotoPreviewFrame
+                  {form.manualRedaction.isOpen ? (
+                    <ManualRedactionEditor
+                      previewUrl={form.previewUrl}
+                      boxes={form.manualRedaction.boxes}
+                      busy={form.photoCheckPhase === 'verifying'}
+                      onAdd={form.manualRedaction.add}
+                      onUndo={form.manualRedaction.undo}
+                      onClear={form.manualRedaction.clear}
+                      onApply={form.manualRedaction.apply}
+                      onCancel={form.manualRedaction.cancel}
+                    />
+                  ) : (
+                    <>
+                      <PhotoPreviewFrame
                     previewUrl={form.previewUrl}
                     phase={form.photoCheckPhase}
                     stageLabel={
@@ -127,29 +141,31 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                     hasError={Boolean(form.fieldErrors.photo)}
                     alt="Fix proof"
                   />
-                  {form.photoCheckPhase !== 'verifying' && (
-                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                      <Button
-                        variant="overlay"
-                        size="xs"
-                        shape="square"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        Change
-                      </Button>
-                      <Button
-                        variant="overlay"
-                        size="xs"
-                        shape="square"
-                        onClick={() => {
-                          form.handleRemovePhoto();
-                          if (fileInputRef.current) fileInputRef.current.value = '';
-                          if (cameraInputRef.current) cameraInputRef.current.value = '';
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </div>
+                      {form.photoCheckPhase !== 'verifying' && (
+                        <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                          <Button
+                            variant="overlay"
+                            size="xs"
+                            shape="square"
+                            onClick={() => fileInputRef.current?.click()}
+                          >
+                            Change
+                          </Button>
+                          <Button
+                            variant="overlay"
+                            size="xs"
+                            shape="square"
+                            onClick={() => {
+                              form.handleRemovePhoto();
+                              if (fileInputRef.current) fileInputRef.current.value = '';
+                              if (cameraInputRef.current) cameraInputRef.current.value = '';
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               ) : (
@@ -198,18 +214,30 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                   <p className="text-[11px] font-semibold leading-snug min-w-0 flex-1">
                     {redactionNotice.message}
                   </p>
-                  {redactionNotice.retryable && (
-                    <Button
-                      variant="surface"
-                      size="xs"
-                      onClick={() => {
-                        void form.handleRetryPhotoRedaction();
-                      }}
-                      className="shrink-0 whitespace-nowrap"
-                    >
-                      Try again
-                    </Button>
-                  )}
+                  <div className="flex flex-col items-stretch gap-1.5 shrink-0">
+                    {redactionNotice.manual && !form.manualRedaction.isOpen && (
+                      <Button
+                        variant="default"
+                        size="xs"
+                        onClick={form.manualRedaction.begin}
+                        className="whitespace-nowrap"
+                      >
+                        Blur it myself
+                      </Button>
+                    )}
+                    {redactionNotice.retryable && (
+                      <Button
+                        variant="surface"
+                        size="xs"
+                        onClick={() => {
+                          void form.handleRetryPhotoRedaction();
+                        }}
+                        className="shrink-0 whitespace-nowrap"
+                      >
+                        Try again
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
 
