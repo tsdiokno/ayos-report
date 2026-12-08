@@ -4,10 +4,18 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { MapPin, RefreshCw, RotateCcw, Check, Navigation, AlertTriangle } from 'lucide-react';
 import { reverseGeocodePinWithProxy, GeocodedAddress } from '@/lib/photoMetadata';
 import { isWithinPhilippines } from '@/lib/phBounds';
-import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
+import {
+  addConfiguredTileLayer,
+  attachCooperativeGestures,
+  createAccentPinIcon,
+  resolveMapGesturePolicy,
+  toMapOptions,
+} from '@/hooks/useLeafletMap';
+import { useMapGestureHint } from '@/hooks/useMapGestureHint';
 import { formatLandmarkProximity } from '@/lib/reportTitle';
 import type * as LeafletType from 'leaflet';
 import { Button } from './Button';
+import { MapGestureHint } from './map/MapGestureHint';
 
 const REVERSE_GEOCODE_DEBOUNCE_MS = 450;
 const INITIAL_GEOCODE_DEBOUNCE_MS = 120;
@@ -47,6 +55,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   hasUserPinned = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  /** Wraps the Leaflet container: the cooperative gesture gate listens here (see useLeafletMap). */
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
   const markerRef = useRef<LeafletType.Marker | null>(null);
 
@@ -54,6 +64,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const [overrideState, setOverrideState] = useState<PinOverrideState | null>(null);
   const [geocodingForKey, setGeocodingForKey] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState<boolean>(false);
+  // Transient cooperative-gesture guidance: shown only when the map blocks a page scroll.
+  const gestureHint = useMapGestureHint();
 
   const activeOverride = overrideState?.forKey === externalKey ? overrideState : null;
   const currentCoords = activeOverride ? activeOverride.coords : initialCoordinates;
@@ -155,6 +167,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   // Initialize Leaflet Map once on mount
   useEffect(() => {
     let isCancelled = false;
+    let detachGestures: (() => void) | null = null;
 
     async function initMap() {
       if (!mapContainerRef.current) return;
@@ -166,7 +179,11 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       const startCoords = latestCoordinatesRef.current;
 
       // Create map
+      const gesturePolicy = resolveMapGesturePolicy('pin-picker');
       const map = L.map(mapContainerRef.current, {
+        // Carries the shared zoom ceiling plus the cooperative gesture gates: one finger scrolls
+        // the sheet, two fingers move/zoom the map, ⌘/Ctrl + wheel zooms on a pointer device.
+        ...toMapOptions(gesturePolicy),
         center: [startCoords.lat, startCoords.lng],
         zoom: 16,
         zoomControl: false,
@@ -179,6 +196,13 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         map.remove();
         return;
       }
+
+      // Attached after the cancel check so a torn-down init never leaves listeners on the wrapper.
+      detachGestures = attachCooperativeGestures(map, {
+        wrapper: wrapperRef.current,
+        policy: gesturePolicy,
+        onBlocked: gestureHint.onBlocked,
+      });
       const customPinIcon = createAccentPinIcon(L, 'md');
 
       const resolvedCoords = latestCoordinatesRef.current;
@@ -231,13 +255,15 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
     return () => {
       isCancelled = true;
+      detachGestures?.();
+      detachGestures = null;
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
         markerRef.current = null;
       }
     };
-  }, [cancelPendingGeocode, handlePositionChange]);
+  }, [cancelPendingGeocode, handlePositionChange, gestureHint.onBlocked]);
 
   // Synchronize Leaflet marker & map pan when external coords or address change
   useEffect(() => {
@@ -340,6 +366,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
       {/* Interactive Map Container */}
       <div
+        ref={wrapperRef}
         className={`relative w-full h-52 sm:h-60 rounded-xl overflow-hidden border bg-stone-100 shadow-2xs transition-colors ${
           !isPinInPh
             ? 'border-danger ring-1 ring-danger/40'
@@ -349,6 +376,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         }`}
       >
         <div ref={mapContainerRef} className="w-full h-full z-0" />
+
+        <MapGestureHint message={gestureHint.message} className="left-2 right-12 top-2" />
 
         {/* Floating Controls Overlay */}
         <div className="absolute top-2.5 right-2.5 z-10 flex flex-col gap-1.5">

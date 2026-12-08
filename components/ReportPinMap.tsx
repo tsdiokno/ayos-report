@@ -4,7 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type * as LeafletType from 'leaflet';
 import { DEFAULT_PH_COORDS } from '@/lib/constants';
-import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
+import { addConfiguredTileLayer, createAccentPinIcon, resolveMapGesturePolicy, toMapOptions } from '@/hooks/useLeafletMap';
 
 interface ReportPinMapProps {
   coordinates: { lat: number; lng: number };
@@ -27,12 +27,13 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
       if (isCancelled || !mapContainerRef.current) return;
 
       const map = L.map(mapContainerRef.current, {
+        // Read-only preview: it sits inside a scrolling report sheet, so it takes no gesture at
+        // all. The OpenStreetMap link below is the way out to a full, interactive map.
+        ...toMapOptions(resolveMapGesturePolicy('read-only')),
         center: [coordinates.lat, coordinates.lng],
         zoom: 16,
         zoomControl: false,
         attributionControl: false,
-        scrollWheelZoom: false,
-        dragging: true,
       });
 
       await addConfiguredTileLayer(L, map);

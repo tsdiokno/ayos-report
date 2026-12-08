@@ -2,12 +2,14 @@ import type * as LeafletType from 'leaflet';
 import {
   CARTO_ATTRIBUTION,
   CARTO_VECTOR_STYLE_URL,
+  MAP_GESTURE_TOUCH_PAN_TOLERANCE_PX,
   MAP_MAX_ZOOM,
   MAP_PIN_COLORS,
   OSM_ATTRIBUTION,
   OSM_TILE_URL,
   PROTOMAPS_ATTRIBUTION,
 } from '@/lib/constants';
+import { detectClientPlatform } from '@/lib/installPlatform';
 
 /**
  * Adds the configured Leaflet map layer, in priority order:
@@ -107,3 +109,188 @@ export function createAccentPinIcon(L: typeof LeafletType, size: 'sm' | 'md' = '
     iconAnchor: [anchorX, anchorY],
   });
 }
+
+/**
+ * Cooperative gesture handling for every Leaflet map in the app.
+ *
+ * Only the gestures that steal page scroll are gated: a bare wheel and a single-finger touch.
+ * Mouse drag never competes with scrolling, so it stays on; a coarse-pointer map pans with two
+ * fingers instead, because Leaflet's `TouchZoom` handler pans from the pinch midpoint as well as
+ * scaling. `ReportPinMap` is the `read-only` surface: a small preview inside a scrolling sheet
+ * must never swallow the sheet's scroll.
+ *
+ * The wheel gate is a capture-phase listener on the element that *wraps* the Leaflet container.
+ * Leaflet binds `wheel` to the container itself, so stopping propagation one level up means an
+ * unmodified wheel never reaches the map and the browser keeps its native page scroll. Leaflet's
+ * own listener is non-passive, so a ⌘/Ctrl wheel (and a trackpad pinch, which the browser reports
+ * as `wheel` + `ctrlKey`) still zooms and is `preventDefault`ed there. Never attach the guard to
+ * an element that is not a live DOM ancestor of the container, and never portal the map away
+ * from it.
+ */
+export type MapGestureSurface = 'explore' | 'pin-picker' | 'read-only';
+
+export type MapGestureBlockedReason = 'wheel' | 'touch-pan';
+
+export interface MapGesturePolicy {
+  surface: MapGestureSurface;
+  /** Mouse drag-to-pan. Off on a coarse pointer, where one finger belongs to the page. */
+  dragPan: boolean;
+  /** Two-finger pan + pinch. The coarse-pointer substitute for dragPan. */
+  touchZoom: boolean;
+  /** `modifier` keeps `scrollWheelZoom` on but requires ⌘/Ctrl for the wheel to reach the map. */
+  wheelZoom: 'off' | 'modifier';
+  doubleClickZoom: boolean;
+  boxZoom: false;
+  keyboard: boolean;
+}
+
+// Copy lives here, not in the components, so every map surface words the guard the same way.
+const MAP_GESTURE_TOUCH_PAN_HINT = 'Use two fingers to move the map';
+const MAP_GESTURE_WHEEL_HINT = 'Use Ctrl + scroll to zoom the map';
+const MAP_GESTURE_WHEEL_HINT_MAC = 'Use ⌘ + scroll to zoom the map';
+
+/** True when the primary input is a finger. A touchscreen laptop keeps its mouse/trackpad answer. */
+function readCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
+export function resolveMapGesturePolicy(
+  surface: MapGestureSurface,
+  coarsePointer: boolean = readCoarsePointer()
+): MapGesturePolicy {
+  if (surface === 'read-only') {
+    return {
+      surface,
+      dragPan: false,
+      touchZoom: false,
+      wheelZoom: 'off',
+      doubleClickZoom: false,
+      boxZoom: false,
+      keyboard: false,
+    };
+  }
+
+  return {
+    surface,
+    dragPan: !coarsePointer,
+    touchZoom: true,
+    wheelZoom: 'modifier',
+    doubleClickZoom: !coarsePointer,
+    boxZoom: false,
+    keyboard: true,
+  };
+}
+
+/**
+ * Map options from a policy. Every map is created through this so the zoom ceiling and the
+ * gesture gates cannot drift between the three surfaces.
+ */
+export function toMapOptions(policy: MapGesturePolicy): LeafletType.MapOptions {
+  return {
+    // Explicit, not derived from the basemap: `MarkerClusterGroup.onAdd` throws
+    // "Map has no maxZoom specified" when `getMaxZoom()` is not finite, and that value only
+    // comes from an explicit map option or from a zoom-bounded *layer*: the Carto vector
+    // basemap (a MapLibre GL `L.Layer`) registers no zoom-bounded layer, so without this
+    // every report pin would fail to render on the hosted deployment.
+    maxZoom: MAP_MAX_ZOOM,
+    dragging: policy.dragPan,
+    touchZoom: policy.touchZoom,
+    scrollWheelZoom: policy.wheelZoom === 'modifier',
+    doubleClickZoom: policy.doubleClickZoom,
+    boxZoom: policy.boxZoom,
+    keyboard: policy.keyboard,
+  };
+}
+
+export interface CooperativeGestureOptions {
+  /** Element wrapping the Leaflet container. Falls back to the container's parent. */
+  wrapper?: HTMLElement | null;
+  policy: MapGesturePolicy;
+  /** Called once per blocked gesture so the surface can show `resolveMapGestureHint`. */
+  onBlocked?: (reason: MapGestureBlockedReason) => void;
+}
+
+/**
+ * Gates the scroll-stealing gestures and reports each blocked attempt. Returns the detach
+ * function the caller must run when it removes the map.
+ */
+export function attachCooperativeGestures(
+  map: LeafletType.Map,
+  { wrapper, policy, onBlocked }: CooperativeGestureOptions
+): () => void {
+  const gatesWheel = policy.wheelZoom === 'modifier';
+  const gatesTouchPan = !policy.dragPan && policy.touchZoom;
+  if (!gatesWheel && !gatesTouchPan) return () => {};
+
+  const host = wrapper ?? map.getContainer().parentElement;
+  if (!host) return () => {};
+
+  let touchStart: { x: number; y: number } | null = null;
+  let reportedTouchPan = false;
+
+  const handleWheel = (event: WheelEvent) => {
+    if (!gatesWheel) return;
+    // ⌘/Ctrl wheel and trackpad pinch belong to the map: Leaflet zooms and preventDefaults.
+    if (event.ctrlKey || event.metaKey) return;
+    // The page keeps its native scroll because the event never reaches the Leaflet container.
+    event.stopPropagation();
+    onBlocked?.('wheel');
+  };
+
+  const handleTouchStart = (event: TouchEvent) => {
+    if (!gatesTouchPan) return;
+    reportedTouchPan = false;
+    touchStart =
+      event.touches.length === 1
+        ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+        : null;
+  };
+
+  const handleTouchMove = (event: TouchEvent) => {
+    if (!gatesTouchPan || reportedTouchPan || !touchStart) return;
+    if (event.touches.length !== 1) {
+      // A second finger took over: that is the two-finger pan/pinch, not a blocked page scroll.
+      touchStart = null;
+      return;
+    }
+    const dx = Math.abs(event.touches[0].clientX - touchStart.x);
+    const dy = Math.abs(event.touches[0].clientY - touchStart.y);
+    if (Math.max(dx, dy) < MAP_GESTURE_TOUCH_PAN_TOLERANCE_PX) return;
+    reportedTouchPan = true;
+    onBlocked?.('touch-pan');
+  };
+
+  const handleTouchEnd = () => {
+    touchStart = null;
+  };
+
+  // Passive: the guard never preventDefaults, it only decides whether the map sees the event.
+  const listenerOptions: AddEventListenerOptions = { capture: true, passive: true };
+  host.addEventListener('wheel', handleWheel, listenerOptions);
+  host.addEventListener('touchstart', handleTouchStart, listenerOptions);
+  host.addEventListener('touchmove', handleTouchMove, listenerOptions);
+  host.addEventListener('touchend', handleTouchEnd, listenerOptions);
+  host.addEventListener('touchcancel', handleTouchEnd, listenerOptions);
+
+  let detached = false;
+  return () => {
+    if (detached) return;
+    detached = true;
+    host.removeEventListener('wheel', handleWheel, listenerOptions);
+    host.removeEventListener('touchstart', handleTouchStart, listenerOptions);
+    host.removeEventListener('touchmove', handleTouchMove, listenerOptions);
+    host.removeEventListener('touchend', handleTouchEnd, listenerOptions);
+    host.removeEventListener('touchcancel', handleTouchEnd, listenerOptions);
+    touchStart = null;
+  };
+}
+
+/** The single source of the cooperative-gesture copy shown by `MapGestureHint`. */
+export function resolveMapGestureHint(reason: MapGestureBlockedReason): string {
+  if (reason === 'touch-pan') return MAP_GESTURE_TOUCH_PAN_HINT;
+  return detectClientPlatform().os === 'macos'
+    ? MAP_GESTURE_WHEEL_HINT_MAC
+    : MAP_GESTURE_WHEEL_HINT;
+}
+

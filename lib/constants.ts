@@ -27,6 +27,13 @@ export const MAP_PIN_COLORS = {
   neutralShadow: 'rgba(26,26,24,0.35)',
 } as const;
 
+// Cooperative map gestures (`hooks/useLeafletMap.ts`). The hint is transient guidance, not a
+// standing banner: it appears on the blocked gesture itself and clears on its own.
+export const MAP_GESTURE_HINT_VISIBLE_MS = 1500;
+// A single finger is panning the page, so the map only reacts once the touch has clearly moved
+// past a tap. Below this threshold the gesture is a tap (pin placement), which must stay silent.
+export const MAP_GESTURE_TOUCH_PAN_TOLERANCE_PX = 12;
+
 export const IMAGE_UPLOAD_MAX_PX = 1200;
 // The upload ceiling is also the single working-canvas ceiling (`lib/photoCanvas.ts`): the
 // pipeline decodes the selection once at this size and shares that canvas between the
