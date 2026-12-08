@@ -59,7 +59,8 @@ export type PhotoPipelineStep =
   | 'upload';
 
 /** How the citizen gets out of a failed step. `retry` re-runs it on the retained photo. */
-type PhotoOverlayRemedy = 'choose_another' | 'retry';
+export type PhotoOverlayRemedy = 'choose_another' | 'retry';
+
 
 export interface PhotoStepCopy {
   /** Shown while the step runs, when this module owns that label. */
@@ -168,7 +169,6 @@ export type PhotoOverlayState =
       title: string;
       /** Cause-specific line (moderation, redaction or storage copy), when it adds anything. */
       body?: string;
-      technicalDetail?: string;
       action: PhotoOverlayAction;
     }
   | {
@@ -185,7 +185,6 @@ export interface PhotoOverlayFailure {
   step: PhotoPipelineStep;
   /** The cause-specific message the pipeline already produced (citizen-facing). */
   body?: string;
-  technicalDetail?: string;
 }
 
 export interface PhotoOverlayAdvisory {
@@ -231,7 +230,6 @@ export function resolvePhotoOverlay(input: PhotoOverlayInput): PhotoOverlayState
       step: failure.step,
       title: copy.error,
       body,
-      technicalDetail: failure.technicalDetail,
       action: { kind: copy.remedy, label: copy.action },
     };
   }

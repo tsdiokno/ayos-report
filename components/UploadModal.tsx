@@ -14,6 +14,7 @@ import { UploadSuccessView } from './upload/UploadSuccessView';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
+import { FailureReferenceLine } from './FailureReferenceLine';
 import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
 import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
@@ -137,6 +138,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             overlay={form.photoOverlay}
             onRetryStep={form.handleRetryPhotoStep}
             imageSizeKb={form.imageSizeKb}
+            failureReport={form.photoFailureReport}
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />
@@ -427,11 +429,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           )}
 
           {form.submitError && !isSubmitErrorShownInline && (
-            <AlertBanner
-              message={form.validationFailure?.message || form.submitError}
-              stageLabel={form.validationFailure?.stageLabel}
-              technicalDetail={form.validationFailure?.technicalDetail}
-            />
+            <div className="space-y-1.5">
+              <AlertBanner message={form.validationFailure?.message || form.submitError} />
+              <FailureReferenceLine facts={form.bannerFailureReport} className="px-1" />
+            </div>
           )}
 
           <div className="pt-2">

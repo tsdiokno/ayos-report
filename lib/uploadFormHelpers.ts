@@ -173,7 +173,7 @@ export type ValidationGateStage =
   | 'pre_submit_capacity'
   | 'server_submit';
 
-const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
+export const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage1_quality: 'Stage 1 · Photo Quality Check',
   stage1_compress: 'Stage 1 · Photo Optimization',
   stage1_redaction: 'Stage 1 · On-Device Face & Plate Blur',

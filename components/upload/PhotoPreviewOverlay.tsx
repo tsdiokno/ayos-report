@@ -5,7 +5,6 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import type { PhotoOverlayState } from '@/lib/photoCheckPhase';
 import { Button } from '../Button';
-import { TechnicalDetailLine } from '../ModalPrimitives';
 
 interface PhotoPreviewOverlayProps {
   overlay: PhotoOverlayState;
@@ -21,7 +20,9 @@ interface PhotoPreviewOverlayProps {
  * - `busy` covers the photo for the length of one step (or the forced blur setup, which adds a
  *   real byte percentage instead of a hint).
  * - `error` covers the photo and always carries exactly one CTA button. A step that cannot be
- *   retried asks for a different photo; a retryable step re-runs on the retained one.
+ *   retried asks for a different photo; a retryable step re-runs on the retained one. The copyable
+ *   failure reference is NOT rendered here: it belongs under the preview, outside this scrim
+ *   (`components/FailureReferenceLine.tsx`), so the error copy always fits the frame.
  * - `advisory` is a strip pinned inside the frame, never a scrim: the citizen still has to look
  *   at the pixels (a blur that did not run, a photo with no GPS tag), and there is nothing to
  *   block — the form stays usable underneath.
@@ -76,11 +77,6 @@ export const PhotoPreviewOverlay: React.FC<PhotoPreviewOverlayProps> = ({ overla
           <p className="text-[11px] font-medium leading-snug text-stone-300 max-w-[36ch]">
             {overlay.body}
           </p>
-        )}
-        {overlay.technicalDetail && (
-          <div className="w-full max-w-[36ch] text-left">
-            <TechnicalDetailLine detail={overlay.technicalDetail} className="text-stone-400" />
-          </div>
         )}
         <Button
           variant="surface"

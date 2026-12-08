@@ -12,6 +12,7 @@ import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
+import { FailureReferenceLine } from './FailureReferenceLine';
 import {
   useMarkFixedForm,
   VoteFixedPayload,
@@ -177,6 +178,9 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 </div>
               )}
 
+              {/* Support reference: under the preview, never inside or over it. */}
+              <FailureReferenceLine facts={form.photoFailureReport} className="px-0.5" />
+
               <input
                 ref={cameraInputRef}
                 type="file"
@@ -272,10 +276,10 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
             )}
 
             {form.errorMessage && !isPhotoErrorShownInOverlay && (
-              <AlertBanner
-                message={form.errorMessage}
-                technicalDetail={form.errorTechnicalDetail || undefined}
-              />
+              <div className="space-y-1.5">
+                <AlertBanner message={form.errorMessage} />
+                <FailureReferenceLine facts={form.bannerFailureReport} className="px-1" />
+              </div>
             )}
 
             <div className="pt-1 flex items-center gap-2.5">

@@ -4,8 +4,10 @@ import React, { useRef } from 'react';
 import { Camera, Image as ImageIcon } from 'lucide-react';
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
 import type { PhotoOverlayState } from '@/lib/photoCheckPhase';
+import type { FailureFacts } from '@/lib/failureManifest';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { Button, buttonVariants } from '../Button';
+import { FailureReferenceLine } from '../FailureReferenceLine';
 import { PhotoPreviewFrame } from './PhotoPreviewFrame';
 
 const SAMPLE_PHOTO_PRESETS = IS_DUMMY_MODE_ENABLED
@@ -30,6 +32,11 @@ interface PhotoUploadSectionProps {
    */
   onRetryStep: () => void;
   imageSizeKb?: number;
+  /**
+   * Support facts for a failed photo step. Rendered as one copyable line UNDER the preview, never
+   * inside the frame, so the error copy in the overlay always fits.
+   */
+  failureReport?: FailureFacts | null;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;
   onPresetSelect: (url: string, sizeKb: number) => void;
 }
@@ -39,6 +46,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   overlay,
   onRetryStep,
   imageSizeKb = 0,
+  failureReport,
   onFileChange,
   onPresetSelect,
 }) => {
@@ -76,6 +84,9 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
           onOverlayAction={handleOverlayAction}
           hasError={overlay?.kind === 'error'}
         />
+
+        {/* Support reference: under the preview, never inside or over it. */}
+        <FailureReferenceLine facts={failureReport} className="px-0.5" />
 
         {/* Upload Buttons: Environment Camera + Gallery Picker */}
         <div className="flex flex-wrap items-center gap-2.5">

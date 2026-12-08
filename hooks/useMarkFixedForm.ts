@@ -24,9 +24,11 @@ import {
 import {
   classifyPhotoPipelineFailure,
   takeFileInputSelection,
+  VALIDATION_STAGE_LABELS,
   type ValidationGateStage,
 } from '@/lib/uploadFormHelpers';
 import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { createFailureFacts, type FailureFacts } from '@/lib/failureManifest';
 import {
   PHOTO_STEP_BY_FAILURE_STAGE,
   PHOTO_STEP_COPY,
@@ -118,7 +120,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   const lastSelectionRef = useRef<{ file: File; captureSource: PhotoCaptureSource } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [errorTechnicalDetail, setErrorTechnicalDetail] = useState('');
+  /** Copyable support facts for the current failure; `null` when there is no diagnostic. */
+  const [failureReport, setFailureReport] = useState<FailureFacts | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
   const [flaggedFixMetaStatus, setFlaggedFixMetaStatus] = useState<PhotoMetadataStatus | null>(null);
@@ -133,6 +136,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   } | null>(null);
 
   const photoPipeline = usePhotoUploadPipeline();
+  /** Stable function identity, so the failure reporter below does not re-create per render. */
+  const { getFailureDiagnostics } = photoPipeline;
+
   const draftR2Ref = useRef<DraftR2UploadMeta | null>(null);
   /** Which input produced the proof: a live "Take Photo" or a gallery pick. */
   const captureSourceRef = useRef<PhotoCaptureSource>('upload');
@@ -155,6 +161,34 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     };
   }, [cleanupDraftPhoto]);
 
+  /**
+   * Records a failure together with the facts a copied support report needs. One call site per
+   * failure keeps the citizen-facing message and the reference row describing the same thing, and
+   * the visible step is derived from the stage so neither can drift.
+   */
+  const reportFailure = useCallback(
+    (params: {
+      stage: ValidationGateStage;
+      message: string;
+      detail?: string;
+      code?: ModerationErrorCode;
+    }) => {
+      setErrorMessage(params.message);
+      setFailureReport(
+        createFailureFacts({
+          surface: 'fix_proof',
+          stage: params.stage,
+          stageLabel: VALIDATION_STAGE_LABELS[params.stage],
+          code: params.code,
+          detail: params.detail,
+          step: PHOTO_STEP_BY_FAILURE_STAGE[params.stage],
+          diagnostics: getFailureDiagnostics(),
+        })
+      );
+    },
+    [getFailureDiagnostics]
+  );
+
   const handleResetAndClose = () => {
     photoPipeline.invalidatePendingPhoto();
     if (!submissionResult?.submitted) {
@@ -176,7 +210,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setNotes('');
     setIsSubmitting(false);
     setErrorMessage('');
-    setErrorTechnicalDetail('');
+    setFailureReport(null);
     setFieldErrors({});
     setTerminalBlockMessage('');
     setFlaggedFixMetaStatus(null);
@@ -245,8 +279,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         }
         setPhotoCheckPhase('upload_failed');
         setPhotoFailureStage('stage2_security');
-        setErrorMessage(PHOTO_UPLOAD_FAILED_MESSAGE);
-        setErrorTechnicalDetail(stage2.technicalDetail || stage2.error || '');
+        reportFailure({
+          stage: 'stage2_security',
+          message: PHOTO_UPLOAD_FAILED_MESSAGE,
+          detail: stage2.technicalDetail || stage2.error,
+        });
         return;
       }
 
@@ -290,7 +327,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     const artifact = fixArtifactRef.current;
     if (!artifact) return;
     setErrorMessage('');
-    setErrorTechnicalDetail('');
+    setFailureReport(null);
     setFieldErrors((prev) => ({ ...prev, photo: undefined }));
     setPhotoCheckPhase('verifying');
     await runFixStage2({
@@ -307,7 +344,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     onBeforeProcess: () => {
       cleanupDraftPhoto();
       setErrorMessage('');
-      setErrorTechnicalDetail('');
+      setFailureReport(null);
       setFieldErrors((prev) => ({ ...prev, photo: undefined }));
       setIsInferringGeo(true);
       setPhotoCheckPhase('verifying');
@@ -356,8 +393,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       fixArtifactRef.current = null;
       setPhotoCheckPhase('rejected');
       setPhotoFailureStage(failure.stage);
-      setErrorMessage(failure.message);
-      setErrorTechnicalDetail(`client pipeline error: ${describeUpstreamError(err)}`);
+      reportFailure({
+        stage: failure.stage,
+        message: failure.message,
+        detail: `client pipeline error: ${describeUpstreamError(err)}`,
+      });
       setIsInferringGeo(false);
     },
   });
@@ -483,8 +523,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
           photos: [{ blob: photoBlob, dataUrl: photoDataUrl, sizeBytes: photoBytes }],
         });
         if (!uploaded.ok) {
-          setErrorMessage(uploaded.error);
-          setErrorTechnicalDetail(uploaded.technicalDetail || '');
+          reportFailure({
+            stage: 'stage2_security',
+            message: uploaded.error,
+            detail: uploaded.technicalDetail,
+          });
           return;
         }
         finalPhotoUrl = uploaded.urls[0] || photoDataUrl;
@@ -526,8 +569,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         }
         const msg = res.error || 'Could not submit fix confirmation. Please try again.';
         if (res.field) setFieldErrors({ [res.field]: msg });
-        setErrorMessage(msg);
-        setErrorTechnicalDetail(res.technicalDetail || '');
+        reportFailure({
+          stage: 'server_submit',
+          message: msg,
+          detail: res.technicalDetail,
+          code: res.code,
+        });
         return;
       }
 
@@ -558,9 +605,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     return {
       step,
       body: errorMessage || undefined,
-      technicalDetail: errorTechnicalDetail || undefined,
     };
-  }, [photoFailureStage, terminalBlockMessage, photoCheckPhase, errorMessage, errorTechnicalDetail]);
+  }, [photoFailureStage, terminalBlockMessage, photoCheckPhase, errorMessage]);
 
   /** A skipped blur or an unconfirmed pin is a strip, never a scrim: the proof stays visible. */
   const photoAdvisory = useMemo<PhotoOverlayAdvisory | null>(() => {
@@ -620,6 +666,24 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       photoFailure,
       photoAdvisory,
     ]
+  );
+
+  /** A failed photo step: the reference row belongs under the preview, never inside the scrim. */
+  const photoFailureReport = useMemo(
+    () =>
+      failureReport &&
+      !terminalBlockMessage &&
+      isPhotoFailurePhase(photoCheckPhase) &&
+      PHOTO_STEP_BY_FAILURE_STAGE[failureReport.stage]
+        ? failureReport
+        : null,
+    [failureReport, terminalBlockMessage, photoCheckPhase]
+  );
+
+  /** Anything else (storage, submit, capacity): the row belongs under the message banner. */
+  const bannerFailureReport = useMemo(
+    () => (failureReport && !photoFailureReport ? failureReport : null),
+    [failureReport, photoFailureReport]
   );
 
   /** Re-runs the failed step on the retained proof (non-retryable steps re-pick instead). */
@@ -695,7 +759,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     isSubmitting,
     errorMessage,
     setErrorMessage,
-    errorTechnicalDetail,
+    /** Copyable support facts; the modal places each one under its own surface. */
+    photoFailureReport,
+    bannerFailureReport,
     fieldErrors,
     setFieldErrors,
     terminalBlockMessage,

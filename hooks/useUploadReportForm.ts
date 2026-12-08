@@ -48,6 +48,11 @@ import {
 import type { RedactionRecord } from '@/lib/photoRedaction';
 import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
 import {
+  createFailureFacts,
+  type FailureDiagnostics,
+  type FailureFacts,
+} from '@/lib/failureManifest';
+import {
   buildNewReportPayload,
   classifyPhotoPipelineFailure,
   computeImageFingerprint,
@@ -82,6 +87,19 @@ export interface UploadModerationActionResult {
   field?: ModerationField;
   code?: ModerationErrorCode;
   terminal?: boolean;
+  /** Bug-report fine print from the server (`HTTP 500 · <diagnostic>`), when provided. */
+  technicalDetail?: string;
+}
+
+/** The failure the form is showing, plus what a copied support report needs about it. */
+interface ValidationFailureState {
+  stage: ValidationGateStage;
+  stageLabel: string;
+  message: string;
+  code?: ModerationErrorCode;
+  technicalDetail?: string;
+  occurredAt: string;
+  diagnostics: FailureDiagnostics;
 }
 
 interface UseUploadReportFormOptions {
@@ -165,12 +183,7 @@ export function useUploadReportForm({
 
   const [dismissedSimilar, setDismissedSimilar] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [validationFailure, setValidationFailure] = useState<{
-    stage: ValidationGateStage;
-    stageLabel: string;
-    message: string;
-    technicalDetail?: string;
-  } | null>(null);
+  const [validationFailure, setValidationFailure] = useState<ValidationFailureState | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -185,6 +198,9 @@ export function useUploadReportForm({
   const [imageSizeKb, setImageSizeKb] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 : 0);
   const [imageBytes, setImageBytes] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 * 1024 : 0);
   const primaryPipeline = usePhotoUploadPipeline();
+  /** Stable function identity, so the failure reporters below do not re-create per render. */
+  const { getFailureDiagnostics } = primaryPipeline;
+
 
   /** What the redaction step actually did, sent as an attestation with the AI check. */
   const redactionRecordRef = useRef<RedactionRecord | null>(null);
@@ -332,14 +348,22 @@ export function useUploadReportForm({
       technicalDetail?: string;
     }) => {
       const formatted = formatValidationGateError(params);
-      setValidationFailure(formatted);
+      // Snapshot the pipeline's stage trace here, at the moment of failure: the pipeline's refs
+      // keep moving (a retry starts a new trace), so the copied report must freeze what happened.
+      const diagnostics = getFailureDiagnostics();
+      setValidationFailure({
+        ...formatted,
+        code: params.code,
+        occurredAt: new Date().toISOString(),
+        diagnostics,
+      });
       setSubmitError(formatted.message);
       if (params.field) {
         setFieldErrors((prev) => ({ ...prev, [params.field!]: formatted.message }));
       }
       return formatted;
     },
-    []
+    [getFailureDiagnostics]
   );
 
   // Ref snapshot of latest coords & location for async photo-analysis completion
@@ -1357,6 +1381,7 @@ export function useUploadReportForm({
           code: result.code,
           rawMessage: msg,
           field: result.field,
+          technicalDetail: result.technicalDetail,
         });
         return;
       }
@@ -1386,9 +1411,44 @@ export function useUploadReportForm({
     return {
       step,
       body: validationFailure.message,
-      technicalDetail: validationFailure.technicalDetail,
     };
   }, [validationFailure, terminalBlockMessage]);
+
+  /**
+   * Facts for the copyable support report. `null` when the failure has no diagnostic (a rejection
+   * whose copy already says everything), so no technical row ever appears without something in it.
+   */
+  const failureFacts = useMemo<FailureFacts | null>(() => {
+    if (!validationFailure) return null;
+    return createFailureFacts({
+      surface: 'report_upload',
+      stage: validationFailure.stage,
+      stageLabel: validationFailure.stageLabel,
+      code: validationFailure.code,
+      detail: validationFailure.technicalDetail,
+      step: PHOTO_STEP_BY_FAILURE_STAGE[validationFailure.stage],
+      diagnostics: validationFailure.diagnostics,
+      occurredAt: validationFailure.occurredAt,
+    });
+  }, [validationFailure]);
+
+  /** A photo-step failure: the reference row belongs under the preview. */
+  const photoFailureReport = useMemo(
+    () =>
+      failureFacts && !terminalBlockMessage && PHOTO_STEP_BY_FAILURE_STAGE[failureFacts.stage]
+        ? failureFacts
+        : null,
+    [failureFacts, terminalBlockMessage]
+  );
+
+  /** A form-level failure: the reference row belongs under the banner. */
+  const bannerFailureReport = useMemo(
+    () =>
+      failureFacts && !terminalBlockMessage && !PHOTO_STEP_BY_FAILURE_STAGE[failureFacts.stage]
+        ? failureFacts
+        : null,
+    [failureFacts, terminalBlockMessage]
+  );
 
   /**
    * Advisories are strips inside the frame, never scrims: the blur is best-effort and a photo
@@ -1502,6 +1562,8 @@ export function useUploadReportForm({
         stage: preCheck.stage,
         stageLabel: preCheck.stageLabel,
         message: preCheck.message,
+        occurredAt: new Date().toISOString(),
+        diagnostics: primaryPipeline.getFailureDiagnostics(),
       });
       setSubmitError(preCheck.message);
       return;
@@ -1590,6 +1652,9 @@ export function useUploadReportForm({
     photoCheckPhase,
     /** The single state the photo preview renders (copy + precedence in lib/photoCheckPhase). */
     photoOverlay,
+    /** Copyable support facts; the modal places each one under its own surface. */
+    photoFailureReport,
+    bannerFailureReport,
     handleRetryPhotoStep,
     handleRetryPhotoCheck,
     handleRetryPhotoUpload,

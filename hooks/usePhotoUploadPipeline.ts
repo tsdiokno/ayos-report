@@ -33,6 +33,12 @@ import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
 
 import type { ModerationErrorCode } from '@/lib/moderation/types';
 import type { PhotoPipelineStep } from '@/lib/photoCheckPhase';
+import type {
+  FailureArtifactFacts,
+  FailureDiagnostics,
+  FailureTraceEntry,
+} from '@/lib/failureManifest';
+
 
 export type PhotoPipelineStage =
   | 'stage1_quality'
@@ -115,6 +121,31 @@ export function usePhotoUploadPipeline() {
   /** Local preview shown while verification runs: object URL first, then the compressed frame. */
   const [previewUrl, setPreviewUrl] = useState('');
 
+  /**
+   * Ordered outcome trace for a copied failure manifest (`lib/failureManifest.ts`): the very stage
+   * boundaries the `[pick]` ledger line already times, recorded instead of discarded, so a report
+   * can state which steps passed and which were skipped. Refs only — recording costs no render.
+   */
+  const stageTraceRef = useRef<FailureTraceEntry[]>([]);
+  const traceStartedAtRef = useRef<number | null>(null);
+  const artifactFactsRef = useRef<FailureArtifactFacts>({});
+
+  const resetFailureTrace = useCallback(() => {
+    stageTraceRef.current = [];
+    traceStartedAtRef.current = null;
+    artifactFactsRef.current = {};
+  }, []);
+
+  /** Snapshot handed to the owning form hook when it reports a failure. */
+  const getFailureDiagnostics = useCallback(
+    (): FailureDiagnostics => ({
+      startedAtMs: traceStartedAtRef.current,
+      trace: [...stageTraceRef.current],
+      artifact: { ...artifactFactsRef.current },
+    }),
+    []
+  );
+
   const revokePendingObjectUrl = useCallback(() => {
     const pending = objectUrlRef.current;
     objectUrlRef.current = null;
@@ -160,6 +191,7 @@ export function usePhotoUploadPipeline() {
     setIsModeratingPhoto(false);
     setPipelineStep(null);
     setClientClipChecked(false);
+    resetFailureTrace();
   };
 
   // Never leak blob memory if the modal unmounts mid-pipeline.
@@ -219,6 +251,10 @@ export function usePhotoUploadPipeline() {
     const selectionId = ++selectionIdRef.current;
     const isCurrent = () => selectionIdRef.current === selectionId;
     const pickAt = nowMs();
+    // A fresh pass owns a fresh trace: a superseded run must not leave steps behind.
+    stageTraceRef.current = [];
+    traceStartedAtRef.current = Date.now();
+    artifactFactsRef.current = {};
 
     setClientClipChecked(false);
     setRedactionRecord(null);
@@ -246,6 +282,11 @@ export function usePhotoUploadPipeline() {
     let working: Awaited<ReturnType<typeof decodeWorkingCanvas>> | null = null;
     /** A decode the native probe already paid for; the working canvas takes it over. */
     let nativeBitmap: ImageBitmap | null = null;
+    /** The step currently running, so a thrown exception is attributed to the right one. */
+    let traceStep: PhotoPipelineStep = 'validation';
+    const recordStage = (entry: FailureTraceEntry) => {
+      if (isCurrent()) stageTraceRef.current.push(entry);
+    };
     try {
       // Stage 0: capture metadata before the canvas re-encode strips EXIF.
       const captureMeta = await extractPhotoCaptureMeta(file);
@@ -260,10 +301,22 @@ export function usePhotoUploadPipeline() {
       if (prepared.ok && prepared.nativeBitmap) nativeBitmap = prepared.nativeBitmap;
       if (!isCurrent()) return;
       const preparedAt = nowMs();
+      // Artifact facts for the failure manifest: counts and container only, never bytes. The
+      // original selection size is the one every decode branch reports as `originalSizeBytes`.
+      artifactFactsRef.current = {
+        container: captureMeta.container,
+        originalBytes: file.size,
+      };
 
       if (!prepared.ok) {
         setIsPreparingImage(false);
         replacePreview('');
+        recordStage({
+          step: 'validation',
+          outcome: 'fail',
+          durationMs: preparedAt - pickAt,
+          detail: `container=${captureMeta.container} decode=heic_unreadable`,
+        });
         callbacks.onRejected(HEIC_DECODE_FAILED_MESSAGE, {
           stage: 'stage1_quality',
           code: 'VALIDATION_ERROR',
@@ -305,12 +358,24 @@ export function usePhotoUploadPipeline() {
 
       if (!blankCheck.ok) {
         replacePreview('');
+        recordStage({
+          step: 'validation',
+          outcome: 'fail',
+          durationMs: blankAt - pickAt,
+          detail: `code=${blankCheck.code}`,
+        });
         callbacks.onRejected(blankCheck.message, {
           stage: 'stage1_quality',
           code: blankCheck.code,
         });
         return;
       }
+      recordStage({
+        step: 'validation',
+        outcome: 'ok',
+        durationMs: blankAt - pickAt,
+        detail: `container=${captureMeta.container}`,
+      });
 
       // Stage 1a.5: blur faces (and plates, once a license-clean model is wired) BEFORE
       // compression — so the R2 object, the preview, the vision-analysis frame, and the CSAM
@@ -326,7 +391,9 @@ export function usePhotoUploadPipeline() {
       if (await ensureRedactionReady()) {
         if (!isCurrent()) return;
         setPipelineStep('redaction');
+        traceStep = 'redaction';
         setIsRedacting(true);
+
         try {
           outcome = await redactPhoto(working.canvas, REDACTION_STYLE);
         } finally {
@@ -349,6 +416,12 @@ export function usePhotoUploadPipeline() {
       setRedactionStatus(status);
       setRedactionRecord(redaction);
       const redactedAt = nowMs();
+      recordStage({
+        step: 'redaction',
+        outcome: status === 'applied' || status === 'no_detections' ? 'ok' : 'skipped',
+        durationMs: redactedAt - blankAt,
+        detail: `status=${status} faces=${redaction.faces} plates=${redaction.plates}`,
+      });
       if (gate.action === 'block') {
         // `require` policy only (`REDACTION_POLICY`). Best-effort never reaches this branch:
         // it keeps the photo, tells the citizen which step was skipped, and lets them continue.
@@ -362,6 +435,8 @@ export function usePhotoUploadPipeline() {
 
       let compressed: CompressionResult;
       setPipelineStep('compress');
+      traceStep = 'compress';
+
       try {
         compressed = await compressImage(uploadSource, IMAGE_UPLOAD_MAX_PX, IMAGE_UPLOAD_QUALITY, {
           originalSizeBytes: prepared.originalSizeBytes,
@@ -374,16 +449,34 @@ export function usePhotoUploadPipeline() {
         }
       }
       if (!isCurrent()) return;
+      const compressedAt = nowMs();
 
       // Defense in depth: the compressor already enforces this ceiling.
       if (compressed.compressedSizeBytes > MAX_PRESIGN_IMAGE_BYTES) {
         replacePreview('');
+        recordStage({
+          step: 'compress',
+          outcome: 'fail',
+          durationMs: compressedAt - redactedAt,
+          detail: `bytes=${compressed.compressedSizeBytes} ceiling=${MAX_PRESIGN_IMAGE_BYTES}`,
+        });
         callbacks.onRejected(
           'This photo is too large to upload. Please try a different photo.',
           { stage: 'stage1_quality', code: 'VALIDATION_ERROR' }
         );
         return;
       }
+
+      artifactFactsRef.current = {
+        ...artifactFactsRef.current,
+        processedBytes: compressed.compressedSizeBytes,
+      };
+      recordStage({
+        step: 'compress',
+        outcome: 'ok',
+        durationMs: compressedAt - redactedAt,
+        detail: `${Math.max(0, compressed.originalSizeBytes)}B -> ${compressed.compressedSizeBytes}B`,
+      });
 
       // The preview now shows exactly the bytes that will be uploaded.
       replacePreview(compressed.dataUrl);
@@ -396,20 +489,28 @@ export function usePhotoUploadPipeline() {
           `exif=${Math.round(exifAt - dismissedAt)}ms probe=${Math.round(preparedAt - exifAt)}ms ` +
           `decode=${Math.round(decodedAt - preparedAt)}ms preview=${Math.round(previewAt - decodedAt)}ms ` +
           `blank=${Math.round(blankAt - previewAt)}ms redact=${Math.round(redactedAt - blankAt)}ms ` +
-          `compress=${Math.round(nowMs() - redactedAt)}ms`
+          `compress=${Math.round(compressedAt - redactedAt)}ms`
       );
 
       setIsCompressing(false);
       setIsModeratingPhoto(true);
       setPipelineStep('relevance');
+      traceStep = 'relevance';
 
       const clipResult = await classifyImageWithLazyClip(compressed.moderationDataUrl);
       if (!isCurrent()) return;
+      const clipAt = nowMs();
 
       if (!clipResult.ok) {
         setClientClipChecked(false);
         setIsModeratingPhoto(false);
         replacePreview('');
+        recordStage({
+          step: 'relevance',
+          outcome: 'fail',
+          durationMs: clipAt - compressedAt,
+          detail: `code=${clipResult.code}`,
+        });
         callbacks.onRejected(clipResult.message, {
           stage: 'stage1_clip',
           code: clipResult.code,
@@ -418,6 +519,12 @@ export function usePhotoUploadPipeline() {
       }
 
       const didClipCheck = Boolean(clipResult.ok && !clipResult.skippedFallback);
+      recordStage({
+        step: 'relevance',
+        outcome: didClipCheck ? 'ok' : 'skipped',
+        durationMs: clipAt - compressedAt,
+        detail: didClipCheck ? 'client clip ran' : 'client clip skipped',
+      });
       setClientClipChecked(didClipCheck);
 
       await callbacks.onCompressed(
@@ -431,6 +538,9 @@ export function usePhotoUploadPipeline() {
     } catch (err) {
       if (isCurrent()) {
         replacePreview('');
+        // The exception's own message travels as the manifest `detail`; the trace only records
+        // which step threw, so a pasted report never has to guess.
+        recordStage({ step: traceStep, outcome: 'fail' });
         callbacks.onError?.(err);
       }
     } finally {
@@ -478,6 +588,8 @@ export function usePhotoUploadPipeline() {
     previewUrl,
     replacePreview,
     invalidatePendingPhoto,
+    /** Stage outcomes + byte counts for a copied failure manifest; stable identity. */
+    getFailureDiagnostics,
     processSelectedPhoto,
     retryPhotoStages,
   };

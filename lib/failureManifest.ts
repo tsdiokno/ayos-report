@@ -1,0 +1,296 @@
+/**
+ * Support-facing failure manifest: the one owner of what a citizen copies when a photo step or a
+ * submission fails.
+ *
+ * Two surfaces read from this module and nowhere else:
+ * - `buildFailureReference` → the single line under the photo preview (or under the form-level
+ *   message), e.g. `UPLOAD · presign HTTP 404`. It is a *derived* label: the pipeline step id and
+ *   the stage id are the codebase-search keys an agent can `rg` for, so no second numbering scheme
+ *   (`IMG.04.BLUR_504`) is invented here.
+ * - `buildFailureManifest` → the clipboard payload, built only when the citizen taps copy, and
+ *   formatted as XML-tagged Markdown so a coding agent can parse the identity/timing/artifact
+ *   facts without reading prose.
+ *
+ * Why XML and not JSON: the tags carry the meaning (identity vs. trace vs. boundary), so a model
+ * can jump straight to `stage2_security` / `upload` instead of guessing which field is the cause.
+ *
+ * Allow-list, not redaction (durable invariant): a manifest never carries the device handle or id,
+ * GPS coordinates, R2 keys, `csamProbeToken` / `photoClearanceToken` / `draftDeleteToken`, the
+ * photo bytes or data URL, or the moderated text. Only stage outcomes, durations and byte counts
+ * leave the device — a copied report must never widen what the citizen already shared.
+ *
+ * There is deliberately no decoy masking: a terminal safety block never reaches this module (it
+ * replaces the modal body with `TerminalBlockCard`, which has no copy line), and the non-terminal
+ * verdicts masking could hide are already on screen, so a decoy would only turn a real bug report
+ * into a false one.
+ */
+import { APP_NAME } from './brand';
+import { FAILURE_MANIFEST_MAX_TRACE_ENTRIES, FAILURE_REFERENCE_MAX_CHARS } from './constants';
+import { detectClientPlatform } from './installPlatform';
+import type { ModerationErrorCode } from './moderation/types';
+import { PHOTO_STEP_COPY, type PhotoOverlayRemedy, type PhotoPipelineStep } from './photoCheckPhase';
+import type { ValidationGateStage } from './uploadFormHelpers';
+
+export type FailureSurface = 'report_upload' | 'fix_proof';
+
+/** How the citizen gets past this failure; inherited from the visible step, never re-declared. */
+type FailureRemedy = PhotoOverlayRemedy;
+
+/** One step that ran (or did not) before the failure. `skipped` is a fact, not a hidden `ok`. */
+export interface FailureTraceEntry {
+  step: string;
+  outcome: 'ok' | 'fail' | 'skipped';
+  durationMs?: number;
+  /** Short, non-sensitive fact about the step (container, bytes, verdict). */
+  detail?: string;
+}
+
+/** Byte-level facts about the photo; counts only, never the bytes themselves. */
+export interface FailureArtifactFacts {
+  container?: string;
+  originalBytes?: number;
+  processedBytes?: number;
+}
+
+/** What the photo pipeline measured while the selection was running. */
+export interface FailureDiagnostics {
+  /** Wall clock at the pick, so `duration_ms` is the citizen's real wait. */
+  startedAtMs: number | null;
+  trace: readonly FailureTraceEntry[];
+  artifact: FailureArtifactFacts;
+}
+
+/** Everything a rendered reference line and a copied manifest need. */
+export interface FailureFacts {
+  surface: FailureSurface;
+  stage: ValidationGateStage;
+  /** Human stage label, for the pasted report only — it is no longer an on-screen eyebrow. */
+  stageLabel?: string;
+  /** Visible pipeline step, when the failure belongs to one. */
+  step?: PhotoPipelineStep;
+  code?: ModerationErrorCode | 'CLIENT_PIPELINE';
+  /** The existing `technicalDetail` string: what actually went wrong. */
+  detail: string;
+  occurredAt: string;
+  durationMs?: number;
+  artifact?: FailureArtifactFacts;
+  trace?: readonly FailureTraceEntry[];
+  /** Test seam; production always reads the live environment. */
+  environment?: FailureEnvironment;
+}
+
+interface FailureEnvironment {
+  os: string;
+  browser: string;
+  network?: string;
+  saveData?: boolean;
+  displayMode?: string;
+}
+
+const SURFACE_TITLES: Record<FailureSurface, string> = {
+  report_upload: 'Photo upload failure',
+  fix_proof: 'Fix proof failure',
+};
+
+/**
+ * Where the failure sits, in the terms a maintainer debugs with. Keyed by the stage union, so a new
+ * stage fails the typecheck here instead of shipping an unhinted manifest.
+ */
+const FAILURE_BOUNDARY_HINTS: Record<ValidationGateStage, string> = {
+  stage1_quality:
+    'Client photo validation (picker hand-off, EXIF read, HEIC probe, single decode, blank check). No network call was made and nothing was uploaded, so this is a file/browser problem.',
+  stage1_compress:
+    'Client WebP encode. Every ladder step missed the upload budget, so no bytes were sent; the file itself is the cause.',
+  stage1_redaction:
+    'On-device face/plate blur (ORT session + detector). The policy blocked before compression, so no pixels left the device.',
+  stage1_clip:
+    'On-device CLIP verdict from the bounded analysis frame. No network call was made; the remedy is a different photo.',
+  stage2_security:
+    'Stage 2 boundary: /api/uploads/presign then the direct R2 PUT (plus the optional 451 CSAM cache probe). Compression already succeeded, so look at presign/R2 rather than at the client canvas.',
+  stage3_ai:
+    'Stage 3 boundary: the combined vision call at /api/gemini/analyze-photo and its server ladder (buildVisionSteps / withUpstreamDeadline). The R2 draft exists; a retry re-runs only this call.',
+  stage3_relevance:
+    'Content verdict returned by the same combined vision call (spam / selfie / meme / blank). This is not a transport failure, so the remedy is a different photo.',
+  pre_submit_location:
+    'Client pre-submit gate before any write: the map pin must be inside the Philippines.',
+  pre_submit_text:
+    'Client text moderation (lib/moderation/text) before any write; nothing reached the server.',
+  pre_submit_turnstile:
+    'Human-verification gate (Turnstile exchanged for a device-bound verify_session).',
+  pre_submit_capacity:
+    'Spike/capacity gate (lib/spikeProtection.ts and the system_config limits row): the write was refused on purpose.',
+  server_submit:
+    'Server submission route (writeGuard → moderation → persistence). The request reached the Worker and was answered with a non-2xx status; the transport accepted the client payload.',
+};
+
+/** Bound on the pasted detail string; the reference line is bounded separately. */
+const MAX_DETAIL_CHARS = 200;
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeDetail(detail: string | undefined): string {
+  return (detail || '').replace(/\s+/g, ' ').trim().slice(0, MAX_DETAIL_CHARS);
+}
+
+function readEnvironment(): FailureEnvironment {
+  const { os, browser } = detectClientPlatform();
+  const environment: FailureEnvironment = { os, browser };
+  if (typeof navigator === 'undefined') return environment;
+
+  const connection = (
+    navigator as Navigator & { connection?: { effectiveType?: string; saveData?: boolean } }
+  ).connection;
+  if (connection?.effectiveType) environment.network = connection.effectiveType;
+  if (typeof connection?.saveData === 'boolean') environment.saveData = connection.saveData;
+
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    environment.displayMode = window.matchMedia('(display-mode: standalone)').matches
+      ? 'standalone'
+      : 'browser';
+  }
+  return environment;
+}
+
+/**
+ * Assembles the facts for one failure, or `null` when there is nothing to report (a rejection whose
+ * copy already says everything). Kept here so both form hooks store the same shape.
+ */
+export function createFailureFacts(params: {
+  surface: FailureSurface;
+  stage: ValidationGateStage;
+  stageLabel?: string;
+  code?: ModerationErrorCode | 'CLIENT_PIPELINE';
+  detail?: string;
+  step?: PhotoPipelineStep;
+  diagnostics?: FailureDiagnostics;
+  occurredAt?: string;
+}): FailureFacts | null {
+  const detail = normalizeDetail(params.detail);
+  if (!detail) return null;
+
+  const { diagnostics, step } = params;
+  const trace = diagnostics ? [...diagnostics.trace] : [];
+  // The failing step belongs in the trace even when the pipeline never reached it (Stage 2/3 run
+  // outside it), so the pasted trace always ends on the step that failed — but never twice, because
+  // the pipeline already records the steps it fails inside.
+  if (step) {
+    const last = trace[trace.length - 1];
+    if (!last || last.step !== step || last.outcome !== 'fail') {
+      trace.push({ step, outcome: 'fail' });
+    }
+  }
+
+  const durationMs =
+    step && diagnostics?.startedAtMs
+      ? Math.max(0, Date.now() - diagnostics.startedAtMs)
+      : undefined;
+
+  return {
+    surface: params.surface,
+    stage: params.stage,
+    stageLabel: params.stageLabel,
+    step,
+    code: params.code,
+    detail,
+    occurredAt: params.occurredAt || new Date().toISOString(),
+    durationMs,
+    artifact: diagnostics?.artifact,
+    trace: trace.length > 0 ? trace : undefined,
+  };
+}
+
+/** The one visible line. Empty when there is no diagnostic, so the line never renders alone. */
+export function buildFailureReference(facts: FailureFacts | null | undefined): string {
+  const detail = normalizeDetail(facts?.detail);
+  if (!facts || !detail) return '';
+  const identity = (facts.step || facts.stage).toUpperCase();
+  const line = `${identity} · ${detail}`;
+  return line.length > FAILURE_REFERENCE_MAX_CHARS
+    ? `${line.slice(0, FAILURE_REFERENCE_MAX_CHARS - 1)}…`
+    : line;
+}
+
+function formatTraceLine(entry: FailureTraceEntry, index: number): string {
+  const parts: string[] = [];
+  if (typeof entry.durationMs === 'number') {
+    parts.push(`${Math.max(0, Math.round(entry.durationMs))}ms`);
+  }
+  if (entry.detail) parts.push(entry.detail);
+  const suffix = parts.length > 0 ? ` (${parts.join('; ')})` : '';
+  return `    ${String(index + 1).padStart(2, '0')}:${entry.step} -> ${entry.outcome.toUpperCase()}${suffix}`;
+}
+
+/** The clipboard payload. Returns '' when the facts carry no diagnostic. */
+export function buildFailureManifest(facts: FailureFacts | null | undefined): string {
+  const detail = normalizeDetail(facts?.detail);
+  if (!facts || !detail) return '';
+
+  const environment = facts.environment ?? readEnvironment();
+  const remedy: FailureRemedy | undefined = facts.step
+    ? PHOTO_STEP_COPY[facts.step].remedy
+    : undefined;
+
+  const identityAttrs = [
+    `surface="${facts.surface}"`,
+    `stage="${facts.stage}"`,
+    facts.stageLabel ? `stage_label="${escapeXml(facts.stageLabel)}"` : null,
+    facts.step ? `step="${facts.step}"` : null,
+    facts.code ? `code="${escapeXml(facts.code)}"` : null,
+    remedy ? `remedy="${remedy}"` : null,
+  ].filter(Boolean);
+
+  const timingAttrs = [
+    `occurred_at="${escapeXml(facts.occurredAt)}"`,
+    typeof facts.durationMs === 'number'
+      ? `duration_ms="${Math.max(0, Math.round(facts.durationMs))}"`
+      : null,
+  ].filter(Boolean);
+
+  const artifact = facts.artifact;
+  const artifactAttrs = artifact
+    ? [
+        artifact.container ? `container="${escapeXml(artifact.container)}"` : null,
+        typeof artifact.originalBytes === 'number'
+          ? `original_bytes="${Math.round(artifact.originalBytes)}"`
+          : null,
+        typeof artifact.processedBytes === 'number'
+          ? `processed_bytes="${Math.round(artifact.processedBytes)}"`
+          : null,
+      ].filter(Boolean)
+    : [];
+
+  const environmentAttrs = [
+    `os="${escapeXml(environment.os)}"`,
+    `browser="${escapeXml(environment.browser)}"`,
+    environment.network ? `network="${escapeXml(environment.network)}"` : null,
+    typeof environment.saveData === 'boolean' ? `save_data="${environment.saveData}"` : null,
+    environment.displayMode ? `display_mode="${escapeXml(environment.displayMode)}"` : null,
+  ].filter(Boolean);
+
+  const trace = (facts.trace ?? []).slice(0, FAILURE_MANIFEST_MAX_TRACE_ENTRIES);
+
+  const lines = [
+    `### ${APP_NAME} · ${SURFACE_TITLES[facts.surface]}`,
+    '<error_manifest>',
+    `  <identity ${identityAttrs.join(' ')} />`,
+    `  <timing ${timingAttrs.join(' ')} />`,
+    ...(artifactAttrs.length > 0 ? [`  <artifact ${artifactAttrs.join(' ')} />`] : []),
+    `  <environment ${environmentAttrs.join(' ')} />`,
+    ...(trace.length > 0
+      ? ['  <state_trace>', ...trace.map(formatTraceLine), '  </state_trace>']
+      : []),
+    `  <suspected_boundary>${escapeXml(FAILURE_BOUNDARY_HINTS[facts.stage])}</suspected_boundary>`,
+    `  <detail>${escapeXml(detail)}</detail>`,
+    '</error_manifest>',
+  ];
+
+  return lines.join('\n');
+}

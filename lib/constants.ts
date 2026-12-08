@@ -330,6 +330,16 @@ export const PHOTO_UPLOAD_FAILED_MESSAGE =
 // Seconds the destructive delete-view confirmation stays disabled before it can be confirmed.
 export const DELETE_FILTER_PRESET_COOLDOWN_SECONDS = 5;
 
+// Copied-state confirmation. One value for every "tap to copy" control (`ReportCopyIdButton`, the
+// failure reference line), because a second number would drift and read as a stuck state.
+export const COPY_CONFIRM_RESET_MS = 2000;
+// Visual bound on the failure reference line (`lib/failureManifest.ts`). The row already truncates
+// with CSS; this only keeps the built string — and its `title` — from growing without end.
+export const FAILURE_REFERENCE_MAX_CHARS = 72;
+// Bound on the `<state_trace>` rows in a copied failure manifest: the pasted block stays readable
+// (and the clipboard write stays small) even if a future stage starts recording more steps.
+export const FAILURE_MANIFEST_MAX_TRACE_ENTRIES = 12;
+
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-4-hydrogen';

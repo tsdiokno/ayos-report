@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import { Check, Copy } from 'lucide-react';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { useClipboardCopy } from '@/hooks/useClipboardCopy';
 import { Button } from '../Button';
 
 interface ReportCopyIdButtonProps {
@@ -10,21 +10,14 @@ interface ReportCopyIdButtonProps {
 }
 
 export const ReportCopyIdButton: React.FC<ReportCopyIdButtonProps> = ({ reportId }) => {
-  const [idCopied, setIdCopied] = useState(false);
-
-  const handleCopyId = async () => {
-    const copied = await copyTextToClipboard(reportId);
-    if (!copied) return;
-    setIdCopied(true);
-    setTimeout(() => setIdCopied(false), 2000);
-  };
+  const { copied: idCopied, copy } = useClipboardCopy();
 
   return (
     <Button
       variant="subtle"
       size="xs"
       shape="square"
-      onClick={handleCopyId}
+      onClick={() => void copy(reportId)}
       aria-label={`Copy report ID #${reportId}`}
       title={`Tap to copy #${reportId}`}
       className={`font-semibold tabular-nums tracking-wider ${
