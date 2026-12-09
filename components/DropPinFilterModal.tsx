@@ -76,7 +76,7 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
 
         <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3 bg-stone-100/60">
           <p className="text-xs text-stone-600 leading-relaxed">
-            Tap anywhere on the map or drag the pin to browse reported issues near that neighborhood.
+            Move the map so the pin sits on the neighborhood you want to browse.
           </p>
 
           <LocationMapPicker

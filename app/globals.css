@@ -143,16 +143,11 @@
 /*
  * Cooperative map gestures.
  *
- * The pin picker gates map dragging on touch (`resolveMapGesturePolicy` in
- * hooks/useLeafletMap.ts), so one finger scrolls the surrounding sheet. The draggable pin keeps
- * its own gesture with `touch-action: none` on the marker element Leaflet marks
- * `leaflet-marker-draggable`: a touch that starts on the pin moves the pin, a touch anywhere else
- * scrolls the page. Without this the browser would take the swipe for a scroll and cancel the
- * drag. Unlayered so it wins over the imported `leaflet.css`.
+ * The pin picker is a center-fixed lollipop: the map itself is the location control, so on touch
+ * one finger scrolls the surrounding sheet while two fingers move the map (see
+ * `resolveMapGesturePolicy` in hooks/useLeafletMap.ts). No surface places a draggable marker, so
+ * nothing here has to win a touch-action fight with `leaflet.css`.
  */
-.leaflet-marker-draggable {
-  touch-action: none;
-}
 
 @layer components {
   /* Warm-stone neumorphic elevation tokens (borderless soft tactile relief + inset press) */

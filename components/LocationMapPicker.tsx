@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { MapPin, RefreshCw, RotateCcw, Check, Navigation, AlertTriangle } from 'lucide-react';
+import { MapPin, RefreshCw, RotateCcw, Check, Plus, Minus, AlertTriangle } from 'lucide-react';
 import { reverseGeocodePinWithProxy, GeocodedAddress } from '@/lib/photoMetadata';
 import { isWithinPhilippines } from '@/lib/phBounds';
+import { MAP_PIN_COLORS } from '@/lib/constants';
 import {
   addConfiguredTileLayer,
   attachCooperativeGestures,
-  createAccentPinIcon,
   resolveMapGesturePolicy,
   toMapOptions,
 } from '@/hooks/useLeafletMap';
@@ -19,6 +19,9 @@ import { MapGestureHint } from './map/MapGestureHint';
 
 const REVERSE_GEOCODE_DEBOUNCE_MS = 450;
 const INITIAL_GEOCODE_DEBOUNCE_MS = 120;
+// A settled map view only re-pins when it actually moved: 1e-6° ≈ 11 cm, far below any phone fix
+// and far above the jitter of a `moveend` that only zoomed.
+const CENTER_MOVE_EPSILON = 1e-6;
 
 function formatRoadClassLabel(roadClass?: GeocodedAddress['roadClass']): string | null {
   if (roadClass === 'national_highway') return 'National highway';
@@ -27,6 +30,22 @@ function formatRoadClassLabel(roadClass?: GeocodedAddress['roadClass']): string 
   return null;
 }
 
+/**
+ * Location picker with a center-fixed lollipop pin.
+ *
+ * The pin never moves: it is painted at the exact centre of the map view and the citizen moves the
+ * map beneath it. The stem tip and the contact dot sit on the precise centre pixel whose
+ * coordinates are reverse geocoded, so the marker can never drift away from the address it is
+ * confirming, and placing a pin is one gesture (move the map) instead of two (drag the pin, then
+ * pan after it).
+ *
+ * The cooperative gesture seam is untouched (`resolveMapGesturePolicy('pin-picker')` +
+ * `attachCooperativeGestures`): a bare wheel still scrolls the surrounding sheet, ⌘/Ctrl + wheel
+ * (and trackpad pinch) zooms, a mouse drag pans, and a coarse pointer pans with two fingers. Only
+ * `moveend` — never `move` — re-pins, so one settled view costs exactly one reverse-geocode
+ * request. Programmatic moves (external coordinates, reset, the resize pan) are flagged so they
+ * never masquerade as a citizen pin (`isUserAction`).
+ */
 interface LocationMapPickerProps {
   initialCoordinates: { lat: number; lng: number };
   initialAddress?: GeocodedAddress | null;
@@ -58,7 +77,12 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   /** Wraps the Leaflet container: the cooperative gesture gate listens here (see useLeafletMap). */
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
-  const markerRef = useRef<LeafletType.Marker | null>(null);
+  /** The last centre this picker reported: the map view the pin currently stands on. */
+  const lastCenterRef = useRef<{ lat: number; lng: number }>({ ...initialCoordinates });
+  /** Set while the map is jumped programmatically, so that `moveend` is not read as a citizen pin. */
+  const programmaticCenterRef = useRef<{ lat: number; lng: number } | null>(null);
+  /** Set while the synchronous `invalidateSize` pan runs, which must not count as a citizen pin. */
+  const suppressMoveEndRef = useRef(false);
 
   const externalKey = `${initialCoordinates.lat.toFixed(6)},${initialCoordinates.lng.toFixed(6)}:${initialAddress?.formattedAddress || ''}`;
   const [overrideState, setOverrideState] = useState<PinOverrideState | null>(null);
@@ -164,6 +188,53 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     [cancelPendingGeocode]
   );
 
+  /**
+   * The settled centre is the pin. `moveend` (not `move`) keeps this to one reverse-geocode request
+   * per completed gesture, and a programmatic jump is consumed here instead of reported as a citizen
+   * action.
+   */
+  const handleMoveEnd = useCallback(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const center = map.getCenter();
+    const programmatic = programmaticCenterRef.current;
+    programmaticCenterRef.current = null;
+
+    const moved =
+      Math.abs(lastCenterRef.current.lat - center.lat) >= CENTER_MOVE_EPSILON ||
+      Math.abs(lastCenterRef.current.lng - center.lng) >= CENTER_MOVE_EPSILON;
+    lastCenterRef.current = { lat: center.lat, lng: center.lng };
+
+    // A zoom-only `moveend` left the pin where it was: the address on screen is still right.
+    if (!moved) return;
+
+    // A resize pan moved the view without the citizen touching it: report the new centre, but never
+    // as a confirmed pin (that flag gates `requiresExplicitPin`).
+    if (suppressMoveEndRef.current) {
+      suppressMoveEndRef.current = false;
+      handlePositionChange(center.lat, center.lng, false);
+      return;
+    }
+
+    if (
+      programmatic &&
+      Math.abs(programmatic.lat - center.lat) < CENTER_MOVE_EPSILON &&
+      Math.abs(programmatic.lng - center.lng) < CENTER_MOVE_EPSILON
+    ) {
+      return;
+    }
+    handlePositionChange(center.lat, center.lng, true);
+  }, [handlePositionChange]);
+
+  /** Programmatic jump (external coordinates, reset): flagged so `moveend` never counts as a pin. */
+  const moveMapTo = useCallback((lat: number, lng: number) => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    programmaticCenterRef.current = { lat, lng };
+    lastCenterRef.current = { lat, lng };
+    map.setView([lat, lng], map.getZoom(), { animate: true });
+  }, []);
+
   // Initialize Leaflet Map once on mount
   useEffect(() => {
     let isCancelled = false;
@@ -190,7 +261,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         attributionControl: false,
       });
 
-      // Add configured tile layer & high-contrast accent pin icon
+      // Add the configured tile layer (the pin itself is painted by the wrapper, not Leaflet)
       await addConfiguredTileLayer(L, map);
       if (isCancelled) {
         map.remove();
@@ -203,39 +274,19 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         policy: gesturePolicy,
         onBlocked: gestureHint.onBlocked,
       });
-      const customPinIcon = createAccentPinIcon(L, 'md');
+
+      mapInstanceRef.current = map;
+      lastCenterRef.current = { lat: startCoords.lat, lng: startCoords.lng };
+
+      // The lollipop is painted at the centre of the view, so the settled centre *is* the location.
+      map.on('moveend', handleMoveEnd);
 
       const resolvedCoords = latestCoordinatesRef.current;
       const resolvedInitialAddress = latestInitialAddressRef.current;
 
-      // Add draggable Marker
-      const marker = L.marker([resolvedCoords.lat, resolvedCoords.lng], {
-        draggable: true,
-        icon: customPinIcon,
-      }).addTo(map);
-
-      if (
-        resolvedCoords.lat !== startCoords.lat ||
-        resolvedCoords.lng !== startCoords.lng
-      ) {
-        map.setView([resolvedCoords.lat, resolvedCoords.lng], 16);
+      if (resolvedCoords.lat !== startCoords.lat || resolvedCoords.lng !== startCoords.lng) {
+        moveMapTo(resolvedCoords.lat, resolvedCoords.lng);
       }
-
-      // Handle marker drag
-      marker.on('dragend', () => {
-        const pos = marker.getLatLng();
-        handlePositionChange(pos.lat, pos.lng, true);
-      });
-
-      // Handle map click to reposition pin
-      map.on('click', (e: LeafletType.LeafletMouseEvent) => {
-        marker.setLatLng(e.latlng);
-        map.panTo(e.latlng, { animate: true, duration: 0.4 });
-        handlePositionChange(e.latlng.lat, e.latlng.lng, true);
-      });
-
-      mapInstanceRef.current = map;
-      markerRef.current = marker;
 
       if (resolvedInitialAddress) {
         cancelPendingGeocode();
@@ -243,11 +294,14 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         handlePositionChange(resolvedCoords.lat, resolvedCoords.lng, false);
       }
 
-      // Invalidate size to ensure crisp rendering inside modals
+      // Invalidate size to ensure crisp rendering inside modals. Leaflet pans by the size delta and
+      // fires `moveend` synchronously, so the flag brackets the call exactly.
       setTimeout(() => {
-        if (!isCancelled && mapInstanceRef.current) {
-          mapInstanceRef.current.invalidateSize();
-        }
+        const currentMap = mapInstanceRef.current;
+        if (isCancelled || !currentMap) return;
+        suppressMoveEndRef.current = true;
+        currentMap.invalidateSize();
+        suppressMoveEndRef.current = false;
       }, 200);
     }
 
@@ -260,61 +314,61 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
-        markerRef.current = null;
       }
     };
-  }, [cancelPendingGeocode, handlePositionChange, gestureHint.onBlocked]);
+  }, [cancelPendingGeocode, handlePositionChange, handleMoveEnd, moveMapTo, gestureHint.onBlocked]);
 
-  // Synchronize Leaflet marker & map pan when external coords or address change
+  // Follow external coordinates (preset, device fix, reset) without counting as a citizen pin. When
+  // the centre is already the one this picker just reported, the citizen's own move already asked
+  // for the address, so re-geocoding here would be the same request twice.
   useEffect(() => {
-    if (!markerRef.current || !mapInstanceRef.current) return;
-    markerRef.current.setLatLng([initialCoordinates.lat, initialCoordinates.lng]);
-    mapInstanceRef.current.panTo([initialCoordinates.lat, initialCoordinates.lng], { animate: true });
+    if (!mapInstanceRef.current) return;
+    const alreadyCentered =
+      Math.abs(lastCenterRef.current.lat - initialCoordinates.lat) < CENTER_MOVE_EPSILON &&
+      Math.abs(lastCenterRef.current.lng - initialCoordinates.lng) < CENTER_MOVE_EPSILON;
+
+    if (!alreadyCentered) moveMapTo(initialCoordinates.lat, initialCoordinates.lng);
 
     if (initialAddress) {
       cancelPendingGeocode();
-    } else {
-      handlePositionChange(initialCoordinates.lat, initialCoordinates.lng, false);
+      return;
     }
+    if (alreadyCentered) return;
+    handlePositionChange(initialCoordinates.lat, initialCoordinates.lng, false);
   }, [
     initialCoordinates.lat,
     initialCoordinates.lng,
     initialAddress,
     cancelPendingGeocode,
     handlePositionChange,
+    moveMapTo,
   ]);
 
-  // Reset marker to original photo coordinates
+  // Move the map back to the original photo coordinates
   const handleResetToPhoto = () => {
     const target = originalPhotoCoordinates || initialCoordinates;
-    if (markerRef.current && mapInstanceRef.current) {
-      markerRef.current.setLatLng([target.lat, target.lng]);
-      mapInstanceRef.current.panTo([target.lat, target.lng], { animate: true });
-      setOverrideState(null);
-      setGeocodingForKey(null);
+    if (!mapInstanceRef.current) return;
+    moveMapTo(target.lat, target.lng);
+    setOverrideState(null);
+    setGeocodingForKey(null);
 
-      if (initialAddress) {
-        cancelPendingGeocode();
-        onLocationChangeRef.current(
-          {
-            ...initialAddress,
-            lat: target.lat,
-            lng: target.lng,
-          },
-          false
-        );
-      } else {
-        handlePositionChange(target.lat, target.lng, false);
-      }
+    if (initialAddress) {
+      cancelPendingGeocode();
+      onLocationChangeRef.current(
+        {
+          ...initialAddress,
+          lat: target.lat,
+          lng: target.lng,
+        },
+        false
+      );
+    } else {
+      handlePositionChange(target.lat, target.lng, false);
     }
   };
 
-  // Recenter on pin
-  const handleRecenter = () => {
-    if (mapInstanceRef.current && markerRef.current) {
-      mapInstanceRef.current.panTo(markerRef.current.getLatLng(), { animate: true });
-    }
-  };
+  const handleZoomIn = () => mapInstanceRef.current?.zoomIn();
+  const handleZoomOut = () => mapInstanceRef.current?.zoomOut();
 
   const latDms = `${Math.abs(currentCoords.lat).toFixed(4)}° ${currentCoords.lat >= 0 ? 'N' : 'S'}`;
   const lngDms = `${Math.abs(currentCoords.lng).toFixed(4)}° ${currentCoords.lng >= 0 ? 'E' : 'W'}`;
@@ -341,7 +395,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             </span>
           ) : requiresExplicitPin && !hasUserPinned ? (
             <span className="text-[11px] font-bold text-yellow-900 bg-yellow-100 border border-yellow-300 px-2 py-0.5 rounded-md">
-              Tap or drag pin in PH
+              Move map into PH
             </span>
           ) : justSaved ? (
             <span className="text-[11px] font-black text-white bg-positive px-2 py-0.5 rounded-md flex items-center gap-1 animate-in fade-in duration-150">
@@ -377,19 +431,64 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       >
         <div ref={mapContainerRef} className="w-full h-full z-0" />
 
+        {/* Center-fixed lollipop: the map moves under the pin, so the stem tip never drifts away
+            from the coordinates in the readout below. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-full flex-col items-center"
+        >
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-full border-[3px] shadow-md"
+            style={{
+              backgroundColor: MAP_PIN_COLORS.accent,
+              borderColor: MAP_PIN_COLORS.neutralLight,
+            }}
+          >
+            <span
+              className="block h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: MAP_PIN_COLORS.neutralLight }}
+            />
+          </div>
+          <span
+            className="block h-3.5 w-[3px] rounded-b-full"
+            style={{ backgroundColor: MAP_PIN_COLORS.accent }}
+          />
+        </div>
+
+        {/* Contact point: the exact centre pixel that gets reverse geocoded. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+        >
+          <span
+            className="block h-2 w-2 rounded-full ring-2 ring-stone-50/90 shadow-sm"
+            style={{ backgroundColor: MAP_PIN_COLORS.accent }}
+          />
+        </div>
+
         <MapGestureHint message={gestureHint.message} className="left-2 right-12 top-2" />
 
-        {/* Floating Controls Overlay */}
+        {/* Zoom controls: with the wheel gated, this is the pointer-free way to fine-tune a placement. */}
         <div className="absolute top-2.5 right-2.5 z-10 flex flex-col gap-1.5">
           <Button
             variant="surface"
             size="icon-xs"
-            onClick={handleRecenter}
-            title="Center on pin"
-            aria-label="Center on pin"
+            onClick={handleZoomIn}
+            title="Zoom in"
+            aria-label="Zoom in"
             className="w-8 h-8"
           >
-            <Navigation className="w-4 h-4 text-stone-800" />
+            <Plus className="w-4 h-4 text-stone-800" />
+          </Button>
+          <Button
+            variant="surface"
+            size="icon-xs"
+            onClick={handleZoomOut}
+            title="Zoom out"
+            aria-label="Zoom out"
+            className="w-8 h-8"
+          >
+            <Minus className="w-4 h-4 text-stone-800" />
           </Button>
         </div>
 
@@ -398,8 +497,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           <div className="bg-stone-950/85 backdrop-blur-xs text-stone-50 text-[10px] font-medium px-2.5 py-1 rounded-lg flex items-center justify-between shadow-sm">
             <span>
               {!isPinInPh
-                ? 'Move pin inside the Philippines'
-                : 'Tap anywhere or drag the pin inside the Philippines'}
+                ? 'Move the map into the Philippines'
+                : 'Move the map to place the pin'}
             </span>
             <span className="text-yellow-400 font-bold ml-1 shrink-0">© OSM</span>
           </div>
