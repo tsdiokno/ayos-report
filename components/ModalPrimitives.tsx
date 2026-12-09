@@ -53,48 +53,25 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
 };
 
 interface AlertBannerProps {
+  /** User-facing cause copy. Technical diagnostics never render here: see
+   * `components/FailureReferenceLine.tsx` for the one copyable reference row. */
   message: string;
-  stageLabel?: string;
-  /** Fine-print diagnostic for bug reports (e.g. "Gemini HTTP 503 after 3 attempts"). */
-  technicalDetail?: string;
   compact?: boolean;
 }
 
-export const AlertBanner: React.FC<AlertBannerProps> = ({
-  message,
-  stageLabel,
-  technicalDetail,
-  compact = false,
-}) => {
+export const AlertBanner: React.FC<AlertBannerProps> = ({ message, compact = false }) => {
   return (
     <div
       role="alert"
       className={`${
         compact ? 'p-2.5' : 'p-3'
-      } bg-stone-100 border border-stone-200 rounded-xl text-xs text-stone-800 space-y-0.5`}
+      } bg-stone-100 border border-stone-200 rounded-xl text-xs text-stone-800`}
     >
-      {stageLabel && (
-        <div className="text-[10px] font-black uppercase tracking-wider text-stone-500">
-          {stageLabel}
-        </div>
-      )}
       <p className="font-bold leading-snug">{message}</p>
-      {technicalDetail && <TechnicalDetailLine detail={technicalDetail} />}
     </div>
   );
 };
 
-/** Fine-print technical detail for bug reports. Rendered under user-facing error copy. */
-export const TechnicalDetailLine: React.FC<{ detail: string; className?: string }> = ({
-  detail,
-  className = '',
-}) => (
-  <p
-    className={`text-[10px] font-mono font-normal leading-snug opacity-75 break-words ${className}`.trim()}
-  >
-    Technical detail: {detail}
-  </p>
-);
 
 interface TerminalBlockCardProps {
   message: string;

@@ -1,40 +1,45 @@
 'use client';
 
 import React from 'react';
-import { Camera, RefreshCw } from 'lucide-react';
-import { useReducedMotion } from 'motion/react';
-import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
+import { Camera } from 'lucide-react';
+import type { PhotoOverlayState } from '@/lib/photoCheckPhase';
+import { PhotoPreviewOverlay } from './PhotoPreviewOverlay';
 
 interface PhotoPreviewFrameProps {
   /** Always a client-local URL: object URL first, then the compressed frame. */
   previewUrl: string;
-  phase: PhotoCheckPhase;
-  /** Optional single-line stage hint under the spinner (the spinner itself never unmounts). */
-  stageLabel?: string;
+  /**
+   * The one state the preview is reporting (loading step, step failure, or a best-effort
+   * advisory). Resolved by `resolvePhotoOverlay` in the owning hook — this component never
+   * decides copy or precedence.
+   */
+  overlay: PhotoOverlayState | null;
+  /** Runs the overlay's CTA: retry the step, or open the picker for another photo. */
+  onOverlayAction: () => void;
   hasError?: boolean;
   alt?: string;
 }
 
 /**
- * Preview box shared by the report and fix flows: the photo mounts immediately from
- * a local object URL and a single continuous spinner overlay covers the whole
- * verification pipeline (compress → content check → security scan → AI check).
+ * Preview box shared by the report and fix flows: the photo mounts immediately from a local
+ * URL, and a single continuous overlay covers the whole verification pipeline. The overlay's
+ * action stays inside the frame, so a failed step offers its remedy where the citizen is
+ * already looking instead of in a banner underneath the photo.
  */
 export const PhotoPreviewFrame: React.FC<PhotoPreviewFrameProps> = ({
   previewUrl,
-  phase,
-  stageLabel,
+  overlay,
+  onOverlayAction,
   hasError = false,
   alt = 'Uploaded photo',
 }) => {
-  const prefersReducedMotion = useReducedMotion();
-  const isVerifying = phase === 'verifying';
+  const isBusy = overlay?.kind === 'busy';
 
   return (
     <div
-      aria-busy={isVerifying}
+      aria-busy={isBusy}
       className={`relative w-full aspect-[16/9] rounded-xl overflow-hidden bg-stone-50 flex items-center justify-center border ${
-        hasError ? 'border-danger' : 'border-stone-200'
+        hasError && !isBusy ? 'border-danger' : 'border-stone-200'
       }`}
     >
       {previewUrl ? (
@@ -42,8 +47,10 @@ export const PhotoPreviewFrame: React.FC<PhotoPreviewFrameProps> = ({
         <img
           src={previewUrl}
           alt={alt}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-contain"
           referrerPolicy="no-referrer"
+          /* Decoding must never hold up the paint that follows a picker dismissal. */
+          decoding="async"
         />
       ) : (
         <div className="text-stone-400 text-xs flex flex-col items-center">
@@ -52,21 +59,8 @@ export const PhotoPreviewFrame: React.FC<PhotoPreviewFrameProps> = ({
         </div>
       )}
 
-      {isVerifying && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute inset-0 bg-stone-950/70 flex flex-col items-center justify-center gap-2 px-4 text-center text-stone-50"
-        >
-          <RefreshCw
-            className={`w-6 h-6 text-yellow-400 ${prefersReducedMotion ? '' : 'animate-spin'}`}
-          />
-          <div className="text-xs font-bold">Verifying photo…</div>
-          {stageLabel && (
-            <div className="text-[10px] font-medium text-stone-300 leading-snug">{stageLabel}</div>
-          )}
-        </div>
-      )}
+      {overlay && <PhotoPreviewOverlay overlay={overlay} onAction={onOverlayAction} />}
     </div>
   );
 };
+

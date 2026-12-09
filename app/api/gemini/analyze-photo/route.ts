@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { imageDataUrl, r2Key, csamProbeToken, draftDeleteToken } = reqCheck.data;
+    const { imageDataUrl, r2Key, csamProbeToken, draftDeleteToken, redaction } = reqCheck.data;
     const ipHash = await hashClientIp(ip);
 
     // Stage 2 gate: when Cloudflare CSAM scanning is active, verify or run 451 probe BEFORE Gemini
@@ -234,7 +234,11 @@ export async function POST(req: NextRequest) {
     const analysisCacheKey = `${imageHash}:${visionProvider.id}`;
     const cached = getCachedAnalyzePhotoResult(analysisCacheKey);
     if (cached) {
-      const photoClearanceToken = createPhotoClearanceToken({ imageSha256: imageHash, r2Key });
+      const photoClearanceToken = createPhotoClearanceToken({
+        imageSha256: imageHash,
+        r2Key,
+        redaction: redaction?.status,
+      });
       return NextResponse.json({
         ok: true,
         category: cached.category,
@@ -296,7 +300,11 @@ export async function POST(req: NextRequest) {
       visualContextEvidence: vision.visualContextEvidence,
     });
 
-    const photoClearanceToken = createPhotoClearanceToken({ imageSha256: imageHash, r2Key });
+    const photoClearanceToken = createPhotoClearanceToken({
+      imageSha256: imageHash,
+      r2Key,
+      redaction: redaction?.status,
+    });
     return NextResponse.json({
       ok: true,
       category: vision.category,

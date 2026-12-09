@@ -147,7 +147,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
           variant="ghost"
           size="sm"
           onClick={onSuppressPermanently}
-          className="text-xs text-stone-600 hover:text-stone-950"
+          className="text-xs text-stone-600"
         >
           Don&apos;t show again
         </Button>

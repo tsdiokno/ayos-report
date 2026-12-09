@@ -62,10 +62,16 @@ export function verifyCsamProbeClearanceToken(
 export function createPhotoClearanceToken(params: {
   imageSha256: string;
   r2Key?: string;
+  /**
+   * Attestation of the on-device blur step (`RedactionRecord.status`). Recorded, not verified:
+   * the server never sees the bytes before R2. Storing it keeps a degraded upload visible.
+   */
+  redaction?: string;
 }): string {
   return signPayload('photo_ai', {
     imageSha256: params.imageSha256.toLowerCase(),
     r2Key: params.r2Key || '',
+    redaction: params.redaction || '',
     exp: Date.now() + PHOTO_TOKEN_TTL_MS,
   });
 }

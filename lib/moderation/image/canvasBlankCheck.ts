@@ -115,28 +115,50 @@ export function evaluatePixelVarianceMetrics(metrics: PixelVarianceMetrics): Gat
   return { ok: true };
 }
 
+/** True for the pre-decoded sources the pipeline can hand over, so nothing re-decodes the file. */
+function isDrawableSource(source: unknown): source is CanvasImageSource {
+  if (typeof window === 'undefined') return false;
+  return (
+    (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement) ||
+    (typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement) ||
+    (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) ||
+    (typeof OffscreenCanvas !== 'undefined' && source instanceof OffscreenCanvas)
+  );
+}
+
 /**
  * Browser-only <canvas> RGB pixel variance check (0 KB extra deps, <5 ms on 32x32 sample).
  * Fails open gracefully if browser canvas APIs are unavailable.
+ *
+ * Pass an already-decoded source (the pipeline's shared working canvas) to skip the extra
+ * full-resolution decode of the same file. The heuristic, its thresholds and the 32x32 grid are
+ * identical either way: this samples the same photo, just without decoding it again.
  */
-export async function checkCanvasBlankOrDummy(source: File | string): Promise<GatekeeperResult> {
+export async function checkCanvasBlankOrDummy(
+  source: File | string | CanvasImageSource
+): Promise<GatekeeperResult> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { ok: true };
   }
 
   let objectUrl: string | null = null;
   try {
-    const srcUrl =
-      typeof source === 'string'
-        ? source
-        : ((objectUrl = URL.createObjectURL(source)), objectUrl);
+    let drawable: CanvasImageSource;
+    if (isDrawableSource(source)) {
+      drawable = source;
+    } else {
+      const srcUrl =
+        typeof source === 'string'
+          ? source
+          : ((objectUrl = URL.createObjectURL(source)), objectUrl);
 
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image decode failed'));
-      el.src = srcUrl;
-    });
+      drawable = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image decode failed'));
+        el.src = srcUrl;
+      });
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = 32;
@@ -144,7 +166,7 @@ export async function checkCanvasBlankOrDummy(source: File | string): Promise<Ga
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return { ok: true };
 
-    ctx.drawImage(img, 0, 0, 32, 32);
+    ctx.drawImage(drawable, 0, 0, 32, 32);
     const { data } = ctx.getImageData(0, 0, 32, 32);
     const metrics = computeRgbaVarianceMetrics(data);
     return evaluatePixelVarianceMetrics(metrics);

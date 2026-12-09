@@ -148,6 +148,17 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 variant="segment"
                 size="sm"
                 shape="square"
+                active={sortMode === 'recent'}
+                onClick={() => setSortMode('recent')}
+                className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
+              >
+                <Clock className={`w-3.5 h-3.5 ${sortMode === 'recent' ? 'text-stone-950' : 'text-stone-500'}`} />
+                <span>Newest</span>
+              </Button>
+              <Button
+                variant="segment"
+                size="sm"
+                shape="square"
                 active={sortMode === 'most_upvotes'}
                 onClick={() => setSortMode('most_upvotes')}
                 className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
@@ -156,17 +167,6 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                   className={`w-3.5 h-3.5 stroke-[3] ${sortMode === 'most_upvotes' ? 'text-stone-950' : 'text-stone-700'}`}
                 />
                 <span>Top Voted</span>
-              </Button>
-              <Button
-                variant="segment"
-                size="sm"
-                shape="square"
-                active={sortMode === 'recent'}
-                onClick={() => setSortMode('recent')}
-                className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
-              >
-                <Clock className={`w-3.5 h-3.5 ${sortMode === 'recent' ? 'text-stone-950' : 'text-stone-500'}`} />
-                <span>Newest</span>
               </Button>
               <Button
                 variant="segment"
@@ -316,7 +316,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 variant="link"
                 size="inline"
                 onClick={onClearAllFilters}
-                className="filter-control-text font-bold text-stone-600 hover:text-stone-950 underline"
+                className="filter-control-text font-bold text-stone-600 underline"
               >
                 Reset
               </Button>

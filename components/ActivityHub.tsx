@@ -173,7 +173,7 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
             aria-label="Filter your activity"
             value={activeFilter}
             onChange={(e) => setActiveFilter(e.target.value as ActivityFilter)}
-            className="w-full h-11 pl-10 pr-9 text-xs font-bold bg-stone-50 hover:bg-stone-200/50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors appearance-none cursor-pointer truncate shadow-2xs"
+            className="w-full h-11 pl-10 pr-9 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors appearance-none cursor-pointer truncate shadow-2xs"
           >
             <option value="all">All Activity ({counts.all})</option>
             <option value="submitted">My Reports ({counts.submitted})</option>

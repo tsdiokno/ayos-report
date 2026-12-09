@@ -149,9 +149,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     return getBarangaysForCity(selectedCity);
   }, [selectedCity]);
 
+  // A pinned/Near Me view defaults to nearest-to-furthest; every other view defaults to newest.
+  const defaultSortMode: SortMode = geoFilter ? 'nearest' : 'recent';
+  const isDefaultSort = sortMode === defaultSortMode;
+
   const activeFiltersCount = [
     statusFilter !== 'all',
-    sortMode !== 'most_upvotes',
+    !isDefaultSort,
     selectedRegion !== 'all',
     selectedCity !== 'all',
     selectedBarangay !== 'all',
@@ -255,7 +259,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               aria-label="Feed view"
               value={feedSelectValue}
               onChange={(e) => handleFeedSelectChange(e.target.value)}
-              className="w-full h-11 pl-10 pr-9 filter-control-text font-bold bg-stone-100 hover:bg-stone-200/70 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors appearance-none cursor-pointer truncate"
+              className="w-full h-11 pl-10 pr-9 filter-control-text font-bold bg-stone-100 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors appearance-none cursor-pointer truncate"
             >
               <option value="all">All Reports</option>
               <option value="near_me">Near Me</option>
@@ -300,7 +304,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               variant="default"
               size="md"
               onClick={() => setIsDeletePresetOpen(true)}
-              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap text-red-700 hover:text-red-800"
+              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap text-red-700"
               aria-label="Delete this saved view"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -320,7 +324,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
             <span>Filters</span>
             {activeFiltersCount > 0 && (
-              <span className="min-w-[20px] h-5 px-1 rounded-full bg-stone-950 text-stone-50 font-black text-[11px] flex items-center justify-center tabular-nums">
+              <span className="min-w-[20px] h-5 px-1 rounded-full bg-stone-950 text-stone-50 font-black filter-control-text flex items-center justify-center tabular-nums">
                 {activeFiltersCount}
               </span>
             )}
@@ -344,7 +348,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 size="icon-xs"
                 shape="square"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-stone-400 hover:text-stone-700"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-stone-400"
                 aria-label="Clear search"
               >
                 <X className="w-4 h-4" />
@@ -357,7 +361,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               variant="default"
               size="icon-md"
               onClick={onClearAllFilters}
-              className="text-stone-600 hover:text-stone-950 shrink-0"
+              className="text-stone-600 shrink-0"
               title="Reset all filters"
               aria-label="Reset all filters"
             >
@@ -372,7 +376,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <MapPin className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
               <span className="text-stone-800 font-semibold truncate">
-                Within <span className="tabular-nums font-bold">{geoFilter.radiusKm} km</span> of{' '}
+                Near{' '}
                 {geoFilter.source === 'gps'
                   ? 'your current location'
                   : geoFilter.label || 'pinned neighborhood'}
@@ -384,7 +388,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 variant="link"
                 size="inline"
                 onClick={onOpenPinModal}
-                className="font-bold text-stone-700 hover:text-stone-950 underline whitespace-nowrap"
+                className="font-bold text-stone-700 underline whitespace-nowrap"
               >
                 Adjust pin
               </Button>
@@ -393,8 +397,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 size="icon-xs"
                 shape="square"
                 onClick={onClearGeoFilter}
-                className="w-6 h-6 text-stone-500 hover:text-stone-950"
-                aria-label="Clear location radius"
+                className="w-6 h-6 text-stone-500"
+                aria-label="Clear location filter"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
@@ -414,17 +418,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               />
             )}
 
-            {sortMode !== 'most_upvotes' && (
+            {!isDefaultSort && (
               <FilterChip
                 label={`Order: ${
-                  sortMode === 'recent'
-                    ? 'Newest'
+                  sortMode === 'most_upvotes'
+                    ? 'Top Voted'
                     : sortMode === 'nearest'
                     ? 'Nearest'
+                    : sortMode === 'recent'
+                    ? 'Newest'
                     : 'Dangerous'
                 }`}
                 tone={sortMode === 'critical' ? 'danger' : 'yellow'}
-                onRemove={() => setSortMode('most_upvotes')}
+                onRemove={() => setSortMode(defaultSortMode)}
                 removeAriaLabel="Reset sort mode"
               />
             )}
@@ -500,7 +506,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 variant="link"
                 size="inline"
                 onClick={onClearAllFilters}
-                className="text-stone-700 hover:text-stone-950 font-bold text-xs gap-1"
+                className="text-stone-700 font-bold filter-control-text gap-1"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Clear filters</span>
@@ -520,8 +526,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 active={viewMode === 'list'}
                 onClick={() => onChangeViewMode('list')}
                 aria-pressed={viewMode === 'list'}
-                className={`h-7 px-2.5 text-[11px] gap-1 rounded-md ${
-                  viewMode === 'list' ? 'text-stone-950' : 'text-stone-500 hover:text-stone-950'
+                className={`h-7 px-2.5 filter-control-text gap-1 rounded-md ${
+                  viewMode === 'list' ? 'text-stone-950' : 'text-stone-500'
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
@@ -533,8 +539,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 active={viewMode === 'map'}
                 onClick={() => onChangeViewMode('map')}
                 aria-pressed={viewMode === 'map'}
-                className={`h-7 px-2.5 text-[11px] gap-1 rounded-md ${
-                  viewMode === 'map' ? 'text-stone-950' : 'text-stone-500 hover:text-stone-950'
+                className={`h-7 px-2.5 filter-control-text gap-1 rounded-md ${
+                  viewMode === 'map' ? 'text-stone-950' : 'text-stone-500'
                 }`}
               >
                 <MapIcon className="w-3.5 h-3.5" />

@@ -3,7 +3,6 @@
 import React, { useRef } from 'react';
 import { CheckCircle2, Upload, Camera } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
-import { getPhotoRetryCopy } from '@/lib/photoCheckPhase';
 import { formatCoordPair } from '@/lib/phBounds';
 import { LocationMapPicker } from './LocationMapPicker';
 import { isTurnstileMissingInProd } from './TurnstileWidget';
@@ -12,7 +11,8 @@ import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
-import { AlertBanner, ModalHeader, TechnicalDetailLine, TerminalBlockCard } from './ModalPrimitives';
+import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
+import { FailureReferenceLine } from './FailureReferenceLine';
 import {
   useMarkFixedForm,
   VoteFixedPayload,
@@ -38,8 +38,22 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const form = useMarkFixedForm({ report, onClose, onVoteFixed });
-  const fixRetryCopy = getPhotoRetryCopy(form.photoCheckPhase);
   const gate = useSubmissionGate({ action: 'submit_fix' });
+  /** The photo-step error already renders inside the preview overlay, so skip the banner. */
+  const isPhotoErrorShownInOverlay = form.photoOverlay?.kind === 'error';
+
+  /** Overlay CTA: re-pick here (the inputs live here), retry the step in the form hook. */
+  const handleOverlayAction = () => {
+    if (
+      form.photoOverlay &&
+      form.photoOverlay.kind !== 'busy' &&
+      form.photoOverlay.action.kind === 'choose_another'
+    ) {
+      fileInputRef.current?.click();
+      return;
+    }
+    form.handleRetryPhotoStep();
+  };
 
   return (
     <ModalShell
@@ -97,33 +111,18 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 <label className="text-xs font-bold text-stone-950">
                   1. Snap the Fix <span className="text-stone-500 font-semibold">(Optional)</span>
                 </label>
-                {form.isModeratingPhoto && (
-                  <span className="text-[11px] font-medium text-stone-500">
-                    Verifying photo...
-                  </span>
-                )}
               </div>
 
-              {form.previewUrl ? (
+              {form.previewUrl || form.photoOverlay ? (
                 <div className="relative">
                   <PhotoPreviewFrame
-                    previewUrl={form.previewUrl}
-                    phase={form.photoCheckPhase}
-                    stageLabel={
-                      form.isPreparingImage
-                        ? 'Preparing photo…'
-                        : form.isCompressing
-                          ? 'Compressing photo…'
-                          : form.isModeratingPhoto
-                            ? 'Checking photo…'
-                            : form.isInferringGeo
-                              ? 'Reading photo location…'
-                              : undefined
-                    }
-                    hasError={Boolean(form.fieldErrors.photo)}
+                    previewUrl={form.previewUrl || ''}
+                    overlay={form.photoOverlay}
+                    onOverlayAction={handleOverlayAction}
+                    hasError={isPhotoErrorShownInOverlay}
                     alt="Fix proof"
                   />
-                  {form.photoCheckPhase !== 'verifying' && (
+                  {form.photoOverlay?.kind !== 'busy' && (
                     <div className="absolute top-2 right-2 flex items-center gap-1.5">
                       <Button
                         variant="overlay"
@@ -133,18 +132,20 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                       >
                         Change
                       </Button>
-                      <Button
-                        variant="overlay"
-                        size="xs"
-                        shape="square"
-                        onClick={() => {
-                          form.handleRemovePhoto();
-                          if (fileInputRef.current) fileInputRef.current.value = '';
-                          if (cameraInputRef.current) cameraInputRef.current.value = '';
-                        }}
-                      >
-                        Remove
-                      </Button>
+                      {form.previewUrl && (
+                        <Button
+                          variant="overlay"
+                          size="xs"
+                          shape="square"
+                          onClick={() => {
+                            form.handleRemovePhoto();
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                            if (cameraInputRef.current) cameraInputRef.current.value = '';
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -171,42 +172,14 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                       className="flex-1 min-w-[130px] min-h-[40px] text-stone-900"
                     >
                       <Upload className="w-4 h-4" />
-                      <span>{form.isCompressing ? 'Processing...' : 'Choose Photo'}</span>
+                      <span>Choose Photo</span>
                     </Button>
                   </div>
                 </div>
               )}
 
-              {form.fieldErrors.photo && (
-                <p className="text-[11px] font-semibold text-stone-600 leading-snug">
-                  {form.fieldErrors.photo}
-                </p>
-              )}
-              {form.fieldErrors.photo && form.errorTechnicalDetail && (
-                <TechnicalDetailLine detail={form.errorTechnicalDetail} />
-              )}
-
-              {fixRetryCopy && (
-                <div
-                  role="status"
-                  className="p-3 rounded-xl border border-stone-200 bg-stone-100 text-stone-800 text-xs flex items-start justify-between gap-2.5"
-                >
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="font-bold">{fixRetryCopy.title}</div>
-                      <p className="text-[11px] leading-snug opacity-90">{fixRetryCopy.body}</p>
-                    </div>
-                  </div>
-                  <Button
-                    variant="surface"
-                    size="xs"
-                    onClick={() => void form.handleRetryPhotoUpload()}
-                    className="shrink-0 whitespace-nowrap"
-                  >
-                    {fixRetryCopy.action}
-                  </Button>
-                </div>
-              )}
+              {/* Support reference: under the preview, never inside or over it. */}
+              <FailureReferenceLine facts={form.photoFailureReport} className="px-0.5" />
 
               <input
                 ref={cameraInputRef}
@@ -302,11 +275,11 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               />
             )}
 
-            {form.errorMessage && (
-              <AlertBanner
-                message={form.errorMessage}
-                technicalDetail={form.errorTechnicalDetail || undefined}
-              />
+            {form.errorMessage && !isPhotoErrorShownInOverlay && (
+              <div className="space-y-1.5">
+                <AlertBanner message={form.errorMessage} />
+                <FailureReferenceLine facts={form.bannerFailureReport} className="px-1" />
+              </div>
             )}
 
             <div className="pt-1 flex items-center gap-2.5">

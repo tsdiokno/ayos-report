@@ -10,6 +10,8 @@
  * Cost discipline:
  * - Native decode is probed first. Every iOS browser is WebKit and decodes HEIC
  *   natively, so the ~2 MiB wasm bundle is fetched only when that probe fails.
+ * - The probe keeps the frame it decoded (`nativeBitmap`), so stage 0.75 draws from it and a
+ *   native HEIC costs ONE full-resolution decode instead of two.
  * - The decoder is a dynamic import, so it never enters the initial bundle.
  * - Source size and wall-clock are capped, and one selection is transcoded once even
  *   though two pipeline stages (blank check, compressor) need its pixels.
@@ -40,6 +42,11 @@ export interface PreparedPhotoSuccess {
   originalSizeBytes: number;
   /** True only when the pixels came from the wasm decoder. */
   transcoded: boolean;
+  /**
+   * A full-resolution decode the native probe already paid for. Stage 0.75 draws from it and
+   * closes it, so a natively decodable HEIC costs one full decode instead of two.
+   */
+  nativeBitmap?: ImageBitmap;
 }
 
 interface PreparedPhotoFailure {
@@ -79,11 +86,15 @@ async function withDeadline<T>(work: Promise<T>, timeoutMs: number): Promise<T |
 }
 
 /**
- * Probes whether this browser can draw the file natively. `<img>` is used instead of
- * `createImageBitmap` because `<img>` is what the blank check and the compressor use,
- * so the probe answers exactly the question that matters.
+ * Probes whether this browser can draw the file natively, and keeps the decode when it can.
+ *
+ * `createImageBitmap` is the probe now: it hands back the frame itself, so stage 0.75 reuses this
+ * decode instead of paying for a second full-resolution one, it applies EXIF orientation by
+ * default, and it is the same image decoder an `<img>` uses. The `<img>` probe stays as the
+ * fallback for a browser without `createImageBitmap`; there the answer is only a boolean and the
+ * working canvas decodes again (correct, just one decode more).
  */
-function probeNativeDecode(file: Blob): Promise<boolean> {
+function probeWithImageElement(file: Blob): Promise<boolean> {
   return new Promise((resolve) => {
     let objectUrl: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -108,6 +119,29 @@ function probeNativeDecode(file: Blob): Promise<boolean> {
       finish(false);
     }
   });
+}
+
+interface NativeProbeResult {
+  ok: boolean;
+  /** The decoded frame, when the probe could keep one. Ownership moves to the caller. */
+  bitmap: ImageBitmap | null;
+}
+
+async function probeNativeDecode(file: Blob): Promise<NativeProbeResult> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await withDeadline(createImageBitmap(file), HEIC_NATIVE_PROBE_TIMEOUT_MS);
+      if (bitmap !== TIMEOUT) {
+        if (bitmap.width > 0 && bitmap.height > 0) return { ok: true, bitmap };
+        bitmap.close();
+        return { ok: false, bitmap: null };
+      }
+      return { ok: false, bitmap: null };
+    } catch {
+      // Fall through to the <img> probe.
+    }
+  }
+  return { ok: await probeWithImageElement(file), bitmap: null };
 }
 
 
@@ -253,22 +287,40 @@ function toJpegFileName(name: string): string {
  * Only HEIC/HEIF is ever transcoded: JPEG, PNG, WebP and AVIF decode natively on every
  * browser this app supports, so they pass straight through untouched. Never throws —
  * an undecodable selection is reported so the caller can reject it.
+ *
+ * `container` may be supplied by the caller (stage 0 already sniffed the very same file), which
+ * keeps one selection to a single container read instead of two.
  */
-export async function prepareDecodablePhoto(file: File): Promise<PreparedPhoto> {
-  const container = await detectImageContainer(file);
-  const passthrough: PreparedPhotoSuccess = {
-    ok: true,
-    container,
-    file,
-    originalSizeBytes: file.size,
-    transcoded: false,
-  };
+export async function prepareDecodablePhoto(
+  file: File,
+  options: { container?: PhotoContainerFormat } = {}
+): Promise<PreparedPhoto> {
+  const container = options.container ?? (await detectImageContainer(file));
 
-  if (container !== 'heic') return passthrough;
+  if (container !== 'heic') {
+    return {
+      ok: true,
+      container,
+      file,
+      originalSizeBytes: file.size,
+      transcoded: false,
+    };
+  }
   if (!isBrowser()) return { ok: false, container, reason: 'not_browser' };
 
-  // Safari (and every iOS browser) decodes HEIC natively: never download the decoder.
-  if (await probeNativeDecode(file)) return passthrough;
+  // Safari (and every iOS browser) decodes HEIC natively: never download the decoder. The probe
+  // keeps the frame it drew, so stage 0.75 does not decode the same photo a second time.
+  const probe = await probeNativeDecode(file);
+  if (probe.ok) {
+    return {
+      ok: true,
+      container,
+      file,
+      originalSizeBytes: file.size,
+      transcoded: false,
+      nativeBitmap: probe.bitmap ?? undefined,
+    };
+  }
   if (file.size > HEIC_SOURCE_MAX_BYTES) return { ok: false, container, reason: 'too_large' };
 
   const outcome = await transcodeOnce(file);

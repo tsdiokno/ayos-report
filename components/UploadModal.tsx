@@ -14,7 +14,9 @@ import { UploadSuccessView } from './upload/UploadSuccessView';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
+import { FailureReferenceLine } from './FailureReferenceLine';
 import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
+import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
@@ -77,10 +79,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const baseAssignedAgency = AGENCIES[form.assignedAgency] || AGENCIES.LGU_BARANGAY;
   const resolvedAgency = resolveRegionalAgencyInfo(baseAssignedAgency, agencyLocationContext);
   // The hook sets submitError and fieldErrors[field] to the same message for field-tagged
-  // failures. When that message already renders inline, skip the bottom banner to avoid a duplicate alert.
+  // failures. Skip the bottom banner only when that message already renders somewhere else: as a
+  // photo-step error inside the preview overlay, or inline in the description card. A server-side
+  // photo rejection has no photo step, so it must keep the banner.
   const isSubmitErrorShownInline =
     Boolean(form.submitError) &&
-    Object.values(form.fieldErrors).some((message) => message === form.submitError);
+    (form.photoOverlay?.kind === 'error' ||
+      form.fieldErrors.description === form.submitError);
   const showAgencyAdjustmentControls =
     hasStagedPhoto && !form.isManualOverride && Boolean(form.agencyAdjustment);
 
@@ -107,6 +112,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         <UploadSuccessView
           report={form.submittedReport}
           mode={form.submittedAsExisting ? 'confirmed_existing' : 'submitted'}
+          redactionSummary={describeRedactionOutcome(form.redactionRecord)}
           onDone={form.handleModalClose}
         />
       ) : form.terminalBlockMessage ? (
@@ -129,38 +135,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           <SubmissionGate gate={gate}>
           <PhotoUploadSection
             previewUrl={form.previewUrl}
-            phase={form.photoCheckPhase}
-            verifyStageLabel={
-              form.isPreparingImage
-                ? 'Preparing photo…'
-                : form.isCompressing
-                  ? 'Compressing photo…'
-                  : form.isModeratingPhoto
-                    ? 'Checking photo…'
-                    : form.isAnalyzingPhoto
-                      ? 'Checking photo with AI…'
-                      : undefined
-            }
+            overlay={form.photoOverlay}
+            onRetryStep={form.handleRetryPhotoStep}
             imageSizeKb={form.imageSizeKb}
-            isExtractingLocation={form.isExtractingLocation}
-            requiresExplicitPhPin={hasStagedPhoto && form.requiresExplicitPhPin}
-            hasUserPinnedInPh={form.hasUserPinnedInPh}
-            isMapPinInPh={form.isMapPinInPh}
-            detectedLocationMeta={form.detectedLocationMeta}
-            photoError={form.fieldErrors.photo}
-            photoErrorStage={
-              form.fieldErrors.photo ? form.validationFailure?.stageLabel : undefined
-            }
-            photoErrorDetail={
-              form.fieldErrors.photo ? form.validationFailure?.technicalDetail : undefined
-            }
-            onRetryPhoto={() => {
-              if (form.photoCheckPhase === 'upload_failed') {
-                void form.handleRetryPhotoUpload();
-              } else {
-                void form.handleRetryPhotoCheck();
-              }
-            }}
+            failureReport={form.photoFailureReport}
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />
@@ -199,7 +177,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleResetDescriptionToAi}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                    className="text-[11px] text-stone-500 underline font-medium"
                   >
                     Auto
                   </Button>
@@ -208,7 +186,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   variant="link"
                   size="inline"
                   onClick={form.handleToggleDescriptionEdit}
-                  className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                  className="text-[11px] text-stone-500 underline font-medium"
                 >
                   {form.isEditingDescription ? 'Done' : 'Change'}
                 </Button>
@@ -291,7 +269,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleResetCategoryToAi}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                    className="text-[11px] text-stone-500 underline font-medium"
                   >
                     Auto
                   </Button>
@@ -301,7 +279,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleToggleCategoryEdit}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium"
+                    className="text-[11px] text-stone-500 underline font-medium"
                   >
                     {form.isEditingCategory ? 'Done' : 'Change'}
                   </Button>
@@ -358,7 +336,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleUseMapAgency}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium whitespace-nowrap"
+                    className="text-[11px] text-stone-500 underline font-medium whitespace-nowrap"
                   >
                     Use{' '}
                     {
@@ -374,7 +352,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     variant="link"
                     size="inline"
                     onClick={form.handleToggleManualAgency}
-                    className="text-[11px] text-stone-500 hover:text-stone-950 underline font-medium shrink-0"
+                    className="text-[11px] text-stone-500 underline font-medium shrink-0"
                   >
                     {form.isManualOverride ? 'Auto' : 'Change'}
                   </Button>
@@ -417,7 +395,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           {hasStagedPhoto && (
           <div
             onClick={() => form.setIsSevere(!form.isSevere)}
-            className="flex items-center justify-between p-3 bg-stone-100 rounded-xl cursor-pointer hover:bg-stone-200/45 transition-colors shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
+            className="flex items-center justify-between p-3 bg-stone-100 rounded-xl cursor-pointer shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
           >
             <div>
               <span className="text-xs font-bold text-stone-950 block">Severe or dangerous</span>
@@ -438,7 +416,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 form.setIsSevere(!form.isSevere);
               }}
               className={`relative inline-flex h-6 w-11 p-0.5 shrink-0 justify-start transition-colors duration-200 ease-in-out ${
-                form.isSevere ? 'neu-danger' : 'neu-well hover:bg-stone-200/70'
+                form.isSevere ? 'neu-danger' : 'neu-well'
               }`}
             >
               <span
@@ -451,11 +429,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           )}
 
           {form.submitError && !isSubmitErrorShownInline && (
-            <AlertBanner
-              message={form.validationFailure?.message || form.submitError}
-              stageLabel={form.validationFailure?.stageLabel}
-              technicalDetail={form.validationFailure?.technicalDetail}
-            />
+            <div className="space-y-1.5">
+              <AlertBanner message={form.validationFailure?.message || form.submitError} />
+              <FailureReferenceLine facts={form.bannerFailureReport} className="px-1" />
+            </div>
           )}
 
           <div className="pt-2">

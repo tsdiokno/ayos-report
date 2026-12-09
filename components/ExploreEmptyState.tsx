@@ -125,7 +125,7 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
       <EmptyStateCard
         descriptionWidthClass="max-w-sm"
         icon={<MapPin className="w-9 h-9 text-stone-500 mx-auto" />}
-        title={`No reports within ${geoFilter.radiusKm} km`}
+        title="No reports near this location"
         description="Try moving your map pin to another neighborhood, clearing secondary filters, or reporting a hazard nearby."
         action={
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">

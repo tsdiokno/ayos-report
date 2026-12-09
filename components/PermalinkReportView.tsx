@@ -132,7 +132,7 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
 
           <Link
             href="/"
-            className="inline-flex items-center gap-2 font-black text-base tracking-tight text-stone-950 hover:text-stone-700 transition-colors"
+            className="inline-flex items-center gap-2 font-black text-base tracking-tight text-stone-950"
           >
             <span className="w-7 h-7 rounded-xl bg-yellow-400 text-white flex items-center justify-center shadow-xs">
               <Megaphone className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -164,7 +164,7 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                 className={`-mr-2 -mt-2 shrink-0 ${
                   isSaved
                     ? 'text-stone-950'
-                    : 'text-stone-400 hover:text-stone-900'
+                    : 'text-stone-400 '
                 }`}
               >
                 <Bookmark

@@ -8,10 +8,18 @@ import { NormalizedGeoFilter, UrbanReport } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/agencies';
 import { formatFullLocationReadout } from '@/lib/reportTitle';
 import { getCoordinatesForReport } from '@/lib/photoMetadata';
-import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletMap';
+import {
+  addConfiguredTileLayer,
+  attachCooperativeGestures,
+  createAccentPinIcon,
+  resolveMapGesturePolicy,
+  toMapOptions,
+} from '@/hooks/useLeafletMap';
+import { useMapGestureHint } from '@/hooks/useMapGestureHint';
 import { DEFAULT_PH_COORDS } from '@/lib/constants';
 import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
+import { MapGestureHint } from './map/MapGestureHint';
 
 const ReportDetailsModal = dynamic(
   () => import('./ReportDetailsModal').then((m) => m.ReportDetailsModal),
@@ -30,6 +38,8 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   onSelectAgency,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  /** Wraps the Leaflet container: the cooperative wheel gate listens here (see useLeafletMap). */
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
   const clusterGroupRef = useRef<LeafletType.LayerGroup | null>(null);
 
@@ -37,9 +47,12 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   const [mapInstance, setMapInstance] = useState<LeafletType.Map | null>(null);
   const [selectedReport, setSelectedReport] = useState<UrbanReport | null>(null);
   const [detailsReport, setDetailsReport] = useState<UrbanReport | null>(null);
+  // Transient cooperative-gesture guidance: the map only shows it when it blocks a page scroll.
+  const gestureHint = useMapGestureHint();
 
   useEffect(() => {
     let isCancelled = false;
+    let detachGestures: (() => void) | null = null;
 
     async function initMap() {
       if (!mapContainerRef.current || mapInstanceRef.current) return;
@@ -56,7 +69,10 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         ? [geoFilter.lat, geoFilter.lng]
         : [DEFAULT_PH_COORDS.lat, DEFAULT_PH_COORDS.lng];
 
+      const gesturePolicy = resolveMapGesturePolicy('explore');
       const map = L.map(mapContainerRef.current, {
+        // Carries the shared zoom ceiling plus the cooperative gesture gates.
+        ...toMapOptions(gesturePolicy),
         center: startCenter,
         zoom: geoFilter ? 13 : 11,
         zoomControl: true,
@@ -68,6 +84,16 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         map.remove();
         return;
       }
+
+      // An unmodified wheel and a single finger belong to the page (see
+      // `attachCooperativeGestures`). Attached after the cancel check so a torn-down init never
+      // leaves listeners behind on the wrapper.
+      detachGestures = attachCooperativeGestures(map, {
+        wrapper: wrapperRef.current,
+        policy: gesturePolicy,
+        onBlocked: gestureHint.onBlocked,
+      });
+
       mapInstanceRef.current = map;
       setMapInstance(map);
 
@@ -82,6 +108,8 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
     return () => {
       isCancelled = true;
+      detachGestures?.();
+      detachGestures = null;
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
@@ -89,7 +117,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       }
       setMapInstance(null);
     };
-  }, [geoFilter]);
+  }, [geoFilter, gestureHint.onBlocked]);
 
   useEffect(() => {
     if (!mapInstance) return;
@@ -113,7 +141,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         markerClusterGroup: (opts?: Record<string, unknown>) => LeafletType.LayerGroup;
       };
 
-      const clusterGroup =
+      const clusteredGroup =
         typeof LeafletWithCluster.markerClusterGroup === 'function'
           ? LeafletWithCluster.markerClusterGroup({
               chunkedLoading: true,
@@ -125,6 +153,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
       const pinIcon = createAccentPinIcon(L, 'sm');
       const bounds = L.latLngBounds([]);
+      const markers: LeafletType.Marker[] = [];
 
       for (const { report } of items) {
         const coords = getCoordinatesForReport(report);
@@ -132,11 +161,27 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         marker.on('click', () => {
           setSelectedReport(report);
         });
-        clusterGroup.addLayer(marker);
+        markers.push(marker);
         bounds.extend([coords.lat, coords.lng]);
       }
 
-      clusterGroup.addTo(map);
+      for (const marker of markers) {
+        clusteredGroup.addLayer(marker);
+      }
+
+      // Clustering is a progressive enhancement, never a gate on the pins: attaching the
+      // group is the only step that can throw, so a failure degrades to plain markers.
+      let clusterGroup = clusteredGroup;
+      try {
+        clusterGroup.addTo(map);
+      } catch (err) {
+        console.warn('[map] marker clustering unavailable; showing plain pins:', err);
+        clusterGroup = L.layerGroup();
+        for (const marker of markers) {
+          clusterGroup.addLayer(marker);
+        }
+        clusterGroup.addTo(map);
+      }
       clusterGroupRef.current = clusterGroup;
 
       if (items.length > 0 && bounds.isValid() && !geoFilter) {
@@ -152,8 +197,13 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   }, [mapInstance, items, geoFilter]);
 
   return (
-    <div className="relative w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden border-y sm:border border-stone-200 shadow-2xs">
+    <div
+      ref={wrapperRef}
+      className="relative w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden border-y sm:border border-stone-200 shadow-2xs"
+    >
       <div ref={mapContainerRef} className="w-full h-[64vh] min-h-[420px] max-h-[680px] z-0" />
+
+      <MapGestureHint message={gestureHint.message} className="inset-x-2 top-2" />
 
       {selectedReport && (
         <div className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:w-96 z-[500] bg-stone-50/95 backdrop-blur-sm border border-stone-200 rounded-xl p-3 shadow-xl flex items-start gap-3">
@@ -183,7 +233,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
                 shape="square"
                 onClick={() => setSelectedReport(null)}
                 aria-label="Close pin preview"
-                className="w-6 h-6 -mr-1 -mt-1 text-stone-500 hover:text-stone-950"
+                className="w-6 h-6 -mr-1 -mt-1 text-stone-500"
               >
                 <X className="w-3.5 h-3.5" />
               </Button>
@@ -205,7 +255,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
                 variant="link"
                 size="inline"
                 onClick={() => setDetailsReport(selectedReport)}
-                className="text-xs font-bold text-stone-950 hover:underline gap-1 shrink-0"
+                className="text-xs font-bold text-stone-950 gap-1 shrink-0"
               >
                 <span>Open</span>
                 <ArrowRight className="w-3.5 h-3.5" />

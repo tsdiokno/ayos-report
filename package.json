@@ -42,6 +42,7 @@
     "maplibre-gl": "^6.20.0",
     "motion": "^12.43.0",
     "next": "^15.5.29",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "postcss": "^8.5.34",
     "protomaps-leaflet": "^5.1.0",
     "react": "^19.3.1",

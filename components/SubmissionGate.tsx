@@ -66,7 +66,7 @@ export const SubmissionGate: React.FC<SubmissionGateProps> = ({ gate, children }
             <button
               type="button"
               onClick={gate.reverify}
-              className="ml-2 underline font-semibold text-stone-600 hover:text-stone-950"
+              className="ml-2 underline font-semibold text-stone-600 "
             >
               Re-verify
             </button>

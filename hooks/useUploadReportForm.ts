@@ -28,7 +28,7 @@ import { sanitizeUsername } from '@/lib/security';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
 import { isTurnstileMissingInProd, isClientTurnstileEnabled } from '@/components/TurnstileWidget';
 import { IS_DUMMY_MODE_ENABLED } from '@/lib/demoConfig';
-import { isWithinPhilippines } from '@/lib/phBounds';
+import { formatCoordPair, isWithinPhilippines } from '@/lib/phBounds';
 import {
   AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
   DEFAULT_PH_COORDS,
@@ -38,12 +38,28 @@ import {
 } from '@/lib/constants';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
 import {
+  PHOTO_STEP_BY_FAILURE_STAGE,
+  PHOTO_STEP_COPY,
+  resolvePhotoOverlay,
+  type PhotoOverlayAdvisory,
+  type PhotoOverlayFailure,
+  type PhotoPipelineStep,
+} from '@/lib/photoCheckPhase';
+import type { RedactionRecord } from '@/lib/photoRedaction';
+import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import {
+  createFailureFacts,
+  type FailureDiagnostics,
+  type FailureFacts,
+} from '@/lib/failureManifest';
+import {
   buildNewReportPayload,
+  classifyPhotoPipelineFailure,
   computeImageFingerprint,
-  describePhotoPipelineFailure,
   formatValidationGateError,
   getInitialLocationMeta,
   requestPhotoAnalysisWithRetry,
+  takeFileInputSelection,
   toPresetGeocodedAddress,
   validateUploadPreSubmit,
   type ValidationGateStage,
@@ -56,7 +72,11 @@ import {
 } from '@/lib/r2ClientUpload';
 import { describeUpstreamError } from '@/lib/upstreamRetry';
 import { getVerifySessionToken } from '@/lib/verifySession';
-import { usePhotoUploadPipeline } from './usePhotoUploadPipeline';
+import {
+  usePhotoUploadPipeline,
+  type PhotoPipelineCallbacks,
+  type PhotoRejectionMeta,
+} from './usePhotoUploadPipeline';
 import { useDeviceLocationFallback } from './useDeviceLocationFallback';
 import { useSystemStatus } from './useSystemStatus';
 
@@ -67,6 +87,19 @@ export interface UploadModerationActionResult {
   field?: ModerationField;
   code?: ModerationErrorCode;
   terminal?: boolean;
+  /** Bug-report fine print from the server (`HTTP 500 · <diagnostic>`), when provided. */
+  technicalDetail?: string;
+}
+
+/** The failure the form is showing, plus what a copied support report needs about it. */
+interface ValidationFailureState {
+  stage: ValidationGateStage;
+  stageLabel: string;
+  message: string;
+  code?: ModerationErrorCode;
+  technicalDetail?: string;
+  occurredAt: string;
+  diagnostics: FailureDiagnostics;
 }
 
 interface UseUploadReportFormOptions {
@@ -150,12 +183,7 @@ export function useUploadReportForm({
 
   const [dismissedSimilar, setDismissedSimilar] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [validationFailure, setValidationFailure] = useState<{
-    stage: ValidationGateStage;
-    stageLabel: string;
-    message: string;
-    technicalDetail?: string;
-  } | null>(null);
+  const [validationFailure, setValidationFailure] = useState<ValidationFailureState | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ModerationField, string>>>({});
   const [terminalBlockMessage, setTerminalBlockMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -170,6 +198,13 @@ export function useUploadReportForm({
   const [imageSizeKb, setImageSizeKb] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 : 0);
   const [imageBytes, setImageBytes] = useState<number>(IS_DUMMY_MODE_ENABLED ? 48 * 1024 : 0);
   const primaryPipeline = usePhotoUploadPipeline();
+  /** Stable function identity, so the failure reporters below do not re-create per render. */
+  const { getFailureDiagnostics } = primaryPipeline;
+
+
+  /** What the redaction step actually did, sent as an attestation with the AI check. */
+  const redactionRecordRef = useRef<RedactionRecord | null>(null);
+  const [redactionRecord, setRedactionRecord] = useState<RedactionRecord | null>(null);
 
   const [detectedLocationMeta, setDetectedLocationMeta] =
     useState<PhotoLocationMetadata>(initialPresetMeta);
@@ -216,6 +251,12 @@ export function useUploadReportForm({
   const [photoCheckPhase, setPhotoCheckPhase] = useState<PhotoCheckPhase>(
     IS_DUMMY_MODE_ENABLED ? 'ready' : 'idle'
   );
+  /**
+   * Step owned by this hook rather than by `usePhotoUploadPipeline` (Stage 2 storage, the
+   * location read and the AI analysis). The pipeline reports its own steps, so the two never
+   * overlap and exactly one source names the current wait.
+   */
+  const [ownedStep, setOwnedStep] = useState<PhotoPipelineStep | null>(null);
   /** Bounded frame + clip flag kept for a retry without re-compressing the file. */
   const analysisFrameRef = useRef<string>('');
   const clipCheckedRef = useRef(false);
@@ -223,6 +264,8 @@ export function useUploadReportForm({
   /** Compressed artifact kept so a failed R2 upload can be retried without re-picking. */
   const compressedArtifactRef = useRef<{ blob: Blob; sizeBytes: number } | null>(null);
   const captureSourceRef = useRef<PhotoCaptureSource>('upload');
+  /** Last picked file, so a failed blur (budget/model) can be retried without re-picking. */
+  const lastSelectionRef = useRef<{ file: File; captureSource: PhotoCaptureSource } | null>(null);
 
   const descriptionEditedRef = useRef(false);
   const categoryEditedRef = useRef(false);
@@ -305,14 +348,22 @@ export function useUploadReportForm({
       technicalDetail?: string;
     }) => {
       const formatted = formatValidationGateError(params);
-      setValidationFailure(formatted);
+      // Snapshot the pipeline's stage trace here, at the moment of failure: the pipeline's refs
+      // keep moving (a retry starts a new trace), so the copied report must freeze what happened.
+      const diagnostics = getFailureDiagnostics();
+      setValidationFailure({
+        ...formatted,
+        code: params.code,
+        occurredAt: new Date().toISOString(),
+        diagnostics,
+      });
       setSubmitError(formatted.message);
       if (params.field) {
         setFieldErrors((prev) => ({ ...prev, [params.field!]: formatted.message }));
       }
       return formatted;
     },
-    []
+    [getFailureDiagnostics]
   );
 
   // Ref snapshot of latest coords & location for async photo-analysis completion
@@ -457,6 +508,7 @@ export function useUploadReportForm({
 
     setIsAnalyzingPhoto(false);
     setPhotoCheckPhase(IS_DUMMY_MODE_ENABLED ? 'ready' : 'idle');
+    setOwnedStep(null);
     analysisFrameRef.current = '';
     clipCheckedRef.current = false;
     captureMetaRef.current = null;
@@ -639,6 +691,9 @@ export function useUploadReportForm({
         if (cached && cached.r2Key === (draftMeta?.r2Key ?? undefined)) {
           photoClearanceTokenRef.current = cached.photoClearanceToken || null;
           setIsPhotoVerified(Boolean(cached.photoClearanceToken));
+          // Close the busy overlay: this pass skipped the network call, so nothing else would
+          // move the phase off 'verifying'.
+          setPhotoCheckPhase(cached.photoClearanceToken ? 'ready' : 'rejected');
           setAiSuggestedCategory(cached.category);
           setAiSuggestedDescription(cached.description);
           setVisualEnvironment(cached.visualEnvironment);
@@ -674,6 +729,9 @@ export function useUploadReportForm({
             r2Key: draftMeta?.r2Key,
             csamProbeToken: draftMeta?.csamProbeToken,
             draftDeleteToken: draftMeta?.draftDeleteToken,
+            // Attestation only (the server never sees the bytes before R2): it records what
+            // the client's blur step actually did, so a degrade is visible instead of silent.
+            redaction: redactionRecordRef.current ?? undefined,
           },
           { signal: controller.signal }
         );
@@ -691,7 +749,9 @@ export function useUploadReportForm({
           } else {
             cleanupDraftPhoto();
             reportValidationFailure({
-              stage: 'stage3_ai',
+              // A content verdict, not a transient check failure: the remedy is a different
+              // photo (row 6), never a retry of the same call.
+              stage: 'stage3_relevance',
               code: result.code,
               rawMessage: result.error,
               field: 'photo',
@@ -781,6 +841,7 @@ export function useUploadReportForm({
     if (!frame && !draftR2Ref.current?.r2Key) return;
     clearValidationErrors();
     setFieldErrors((prev) => ({ ...prev, photo: undefined }));
+    setOwnedStep('analysis');
     await analyzePhotoOnce(frame, draftR2Ref.current);
   }, [analyzePhotoOnce, clearValidationErrors]);
 
@@ -953,6 +1014,7 @@ export function useUploadReportForm({
     categoryEditedRef.current = false;
     setIsAnalyzingPhoto(false);
     setPhotoCheckPhase('ready');
+    setOwnedStep(null);
     analysisFrameRef.current = '';
     clipCheckedRef.current = false;
     captureMetaRef.current = null;
@@ -998,6 +1060,7 @@ export function useUploadReportForm({
     isCurrent: () => boolean;
   }) => {
     const { blob, sizeBytes, isCurrent } = params;
+    setOwnedStep('upload');
     const stage2 = await uploadDraftPhotoAndProbe451({ folder: 'reports', blob, sizeBytes });
 
     if (!isCurrent()) {
@@ -1038,8 +1101,10 @@ export function useUploadReportForm({
 
     // Location first (from stage-0 capture metadata, no re-read), then analysis, so
     // deterministic agency triage never runs on a stale location context.
+    setOwnedStep('location');
     const meta = await extractAndApplyPhotoLocation(captureMetaRef.current, undefined);
     if (!isCurrent()) return;
+    setOwnedStep('analysis');
     await analyzePhotoOnce(analysisFrameRef.current, draftR2Ref.current);
     if (!isCurrent()) return;
     // Location cascade after verification (lib/photoLocationSource.ts): EXIF was applied
@@ -1053,6 +1118,7 @@ export function useUploadReportForm({
     });
     if (acquisition !== 'device_consent') return;
     if (!photoClearanceTokenRef.current) return;
+    setOwnedStep('location');
     await requestDeviceLocationFallback(isCurrent);
   };
 
@@ -1064,6 +1130,7 @@ export function useUploadReportForm({
     setFieldErrors((prev) => ({ ...prev, photo: undefined }));
     const seq = aiRequestSeqRef.current;
     setPhotoCheckPhase('verifying');
+    setOwnedStep('upload');
     await runStage2AndAnalysis({
       blob: artifact.blob,
       sizeBytes: artifact.sizeBytes,
@@ -1071,93 +1138,139 @@ export function useUploadReportForm({
     });
   };
 
+  /**
+   * Callbacks shared by every pass through the photo waterfall: a fresh selection, a retry,
+   * and the manual re-blur all use the same wiring, so they cannot diverge.
+   */
+  const photoPipelineCallbacks = (
+    captureSource: PhotoCaptureSource
+  ): PhotoPipelineCallbacks => ({
+    onBeforeProcess: () => {
+      handleLocationPermissionDismiss();
+      aiAbortControllerRef.current?.abort();
+      aiRequestSeqRef.current += 1;
+      cleanupDraftPhoto();
+      setIsPhotoVerified(false);
+      setPhotoCheckPhase('verifying');
+      setOwnedStep(null);
+      analysisFrameRef.current = '';
+      clipCheckedRef.current = false;
+      captureMetaRef.current = null;
+      redactionRecordRef.current = null;
+      setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
+      clearValidationErrors();
+    },
+    /** A fresh selection starts the form over; a manual re-blur keeps what was typed. */
+    onResetForm: () => {
+      descriptionEditedRef.current = false;
+      categoryEditedRef.current = false;
+      setIsEditingDescription(false);
+      setIsEditingCategory(false);
+      setIsManualOverride(false);
+      setAgencyAdjustment(undefined);
+      setRoadClass('unknown');
+      setRoadType(undefined);
+      setVisualEnvironment('unknown');
+      setVisualContextEvidence('');
+      setAiSuggestedDescription('');
+      setAiSuggestedCategory(null);
+      setDescription('');
+      setDismissedSimilar(false);
+    },
+    onRejected: (message: string, meta?: PhotoRejectionMeta) => {
+      cleanupDraftPhoto();
+      setIsAnalyzingPhoto(false);
+      if (meta?.keepPhoto) {
+        // Retryable: the staged photo stays put, so "Try again" or a manual blur can fix it
+        // without re-picking the file.
+        setPhotoCheckPhase('redaction_blocked');
+        reportValidationFailure({
+          stage: meta.stage,
+          code: meta.code,
+          rawMessage: message,
+        });
+        return;
+      }
+      setPhotoCheckPhase('rejected');
+      clearPhotoArtifacts();
+      reportValidationFailure({
+        stage: meta?.stage || 'stage1_quality',
+        code: meta?.code,
+        rawMessage: message,
+        field: 'photo',
+      });
+    },
+    onCompressed: async (result, _selectionId, isCurrent, clipChecked, captureMeta, redaction) => {
+      // Stage every artifact BEFORE storage so a failed upload stays retryable and
+      // the preview/photo never disappear.
+      analysisFrameRef.current = result.moderationDataUrl;
+      clipCheckedRef.current = clipChecked;
+      captureMetaRef.current = captureMeta;
+      redactionRecordRef.current = redaction;
+      setRedactionRecord(redaction);
+      compressedArtifactRef.current = {
+        blob: result.blob,
+        sizeBytes: result.compressedSizeBytes,
+      };
+      captureSourceRef.current = captureSource;
+      setImageDataUrl(result.dataUrl);
+      setPrimaryBlob(result.blob);
+      setModerationImageDataUrl(result.moderationDataUrl);
+      setImageSizeKb(Math.max(1, Math.round(result.compressedSizeBytes / 1024)));
+      setImageBytes(result.compressedSizeBytes);
+
+      await runStage2AndAnalysis({
+        blob: result.blob,
+        sizeBytes: result.compressedSizeBytes,
+        isCurrent,
+      });
+    },
+    onError: (err) => {
+      console.error('Image compression or metadata error:', err);
+      // An encode/budget failure is the optimization step; anything else is the read/quality
+      // step. The preview overlay keys its copy on that distinction.
+      const failure = classifyPhotoPipelineFailure(err);
+      cleanupDraftPhoto();
+      setIsAnalyzingPhoto(false);
+      setPhotoCheckPhase('rejected');
+      clearPhotoArtifacts();
+      reportValidationFailure({
+        stage: failure.stage,
+        // Keep the real reason: an encode/budget failure repeats for that exact file, so the
+        // citizen needs copy that says what to change instead of "try another photo".
+        rawMessage: failure.message,
+        field: 'photo',
+        technicalDetail: `client pipeline error: ${describeUpstreamError(err)}`,
+      });
+    },
+  });
+
+  const runPhotoPipeline = async (file: File, captureSource: PhotoCaptureSource) => {
+    lastSelectionRef.current = { file, captureSource };
+    await primaryPipeline.processSelectedPhoto(file, photoPipelineCallbacks(captureSource));
+  };
+
   const handleFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
     captureSource: PhotoCaptureSource = 'upload'
   ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const file = takeFileInputSelection(e.target);
     if (!file) return;
+    await runPhotoPipeline(file, captureSource);
+  };
 
-    await primaryPipeline.processSelectedPhoto(file, {
-      onBeforeProcess: () => {
-        handleLocationPermissionDismiss();
-        aiAbortControllerRef.current?.abort();
-        aiRequestSeqRef.current += 1;
-        cleanupDraftPhoto();
-        setIsPhotoVerified(false);
-        setPhotoCheckPhase('verifying');
-        analysisFrameRef.current = '';
-        clipCheckedRef.current = false;
-        captureMetaRef.current = null;
-        descriptionEditedRef.current = false;
-        categoryEditedRef.current = false;
-        setIsEditingDescription(false);
-        setIsEditingCategory(false);
-        setIsManualOverride(false);
-        setAgencyAdjustment(undefined);
-        setRoadClass('unknown');
-        setRoadType(undefined);
-        setVisualEnvironment('unknown');
-        setVisualContextEvidence('');
-        setAiSuggestedDescription('');
-        setAiSuggestedCategory(null);
-        setDescription('');
-        setDismissedSimilar(false);
-        setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
-        clearValidationErrors();
-      },
-      onRejected: (message, meta) => {
-        cleanupDraftPhoto();
-        setIsAnalyzingPhoto(false);
-        setPhotoCheckPhase('rejected');
-        clearPhotoArtifacts();
-        reportValidationFailure({
-          stage: meta?.stage || 'stage1_quality',
-          code: meta?.code,
-          rawMessage: message,
-          field: 'photo',
-        });
-      },
-      onCompressed: async (result, _selectionId, isCurrent, clipChecked, captureMeta) => {
-        // Stage every artifact BEFORE storage so a failed upload stays retryable and
-        // the preview/photo never disappear.
-        analysisFrameRef.current = result.moderationDataUrl;
-        clipCheckedRef.current = clipChecked;
-        captureMetaRef.current = captureMeta;
-        compressedArtifactRef.current = {
-          blob: result.blob,
-          sizeBytes: result.compressedSizeBytes,
-        };
-        captureSourceRef.current = captureSource;
-        setImageDataUrl(result.dataUrl);
-        setPrimaryBlob(result.blob);
-        setModerationImageDataUrl(result.moderationDataUrl);
-        setImageSizeKb(Math.max(1, Math.round(result.compressedSizeBytes / 1024)));
-        setImageBytes(result.compressedSizeBytes);
-
-        await runStage2AndAnalysis({
-          blob: result.blob,
-          sizeBytes: result.compressedSizeBytes,
-          isCurrent,
-        });
-      },
-      onError: (err) => {
-        console.error('Image compression or metadata error:', err);
-        cleanupDraftPhoto();
-        setIsAnalyzingPhoto(false);
-        setPhotoCheckPhase('rejected');
-        clearPhotoArtifacts();
-        reportValidationFailure({
-          stage: 'stage1_quality',
-          // Keep the real reason: an encode/budget failure repeats for that exact file, so the
-          // citizen needs copy that says what to change instead of "try another photo".
-          rawMessage: describePhotoPipelineFailure(err),
-          field: 'photo',
-          technicalDetail: `client pipeline error: ${describeUpstreamError(err)}`,
-        });
-      },
-    });
+  /**
+   * Retries a setup/blur that failed by re-running the pipeline on the retained selection.
+   * Nothing else about the form changes: the notice is advisory and the citizen can always
+   * submit as-is under `best_effort`.
+   */
+  const handleRetryPhotoRedaction = async () => {
+    const last = lastSelectionRef.current;
+    if (!last) return;
+    setPhotoCheckPhase('verifying');
+    // The pipeline owns every stage it re-runs; clear this hook's stage so it cannot override.
+    setOwnedStep(null);
+    await runPhotoPipeline(last.file, last.captureSource);
   };
 
   const executeReportSubmission = async () => {
@@ -1268,6 +1381,7 @@ export function useUploadReportForm({
           code: result.code,
           rawMessage: msg,
           field: result.field,
+          technicalDetail: result.technicalDetail,
         });
         return;
       }
@@ -1283,6 +1397,132 @@ export function useUploadReportForm({
   const requiresExplicitPhPin =
     detectedLocationMeta?.metadataStatus === 'outside_ph' ||
     detectedLocationMeta?.metadataStatus === 'missing_metadata';
+
+  /**
+   * The failed step the preview reports. A terminal block owns the whole modal body
+   * (`TerminalBlockCard`, Close only) and never becomes an overlay: a blocked photo must not
+   * look re-submittable. Form-level failures (description, Turnstile, capacity) have no photo
+   * step and keep their own copy.
+   */
+  const photoFailure = useMemo<PhotoOverlayFailure | null>(() => {
+    if (!validationFailure || terminalBlockMessage) return null;
+    const step = PHOTO_STEP_BY_FAILURE_STAGE[validationFailure.stage];
+    if (!step) return null;
+    return {
+      step,
+      body: validationFailure.message,
+    };
+  }, [validationFailure, terminalBlockMessage]);
+
+  /**
+   * Facts for the copyable support report. `null` when the failure has no diagnostic (a rejection
+   * whose copy already says everything), so no technical row ever appears without something in it.
+   */
+  const failureFacts = useMemo<FailureFacts | null>(() => {
+    if (!validationFailure) return null;
+    return createFailureFacts({
+      surface: 'report_upload',
+      stage: validationFailure.stage,
+      stageLabel: validationFailure.stageLabel,
+      code: validationFailure.code,
+      detail: validationFailure.technicalDetail,
+      step: PHOTO_STEP_BY_FAILURE_STAGE[validationFailure.stage],
+      diagnostics: validationFailure.diagnostics,
+      occurredAt: validationFailure.occurredAt,
+    });
+  }, [validationFailure]);
+
+  /** A photo-step failure: the reference row belongs under the preview. */
+  const photoFailureReport = useMemo(
+    () =>
+      failureFacts && !terminalBlockMessage && PHOTO_STEP_BY_FAILURE_STAGE[failureFacts.stage]
+        ? failureFacts
+        : null,
+    [failureFacts, terminalBlockMessage]
+  );
+
+  /** A form-level failure: the reference row belongs under the banner. */
+  const bannerFailureReport = useMemo(
+    () =>
+      failureFacts && !terminalBlockMessage && !PHOTO_STEP_BY_FAILURE_STAGE[failureFacts.stage]
+        ? failureFacts
+        : null,
+    [failureFacts, terminalBlockMessage]
+  );
+
+  /**
+   * Advisories are strips inside the frame, never scrims: the blur is best-effort and a photo
+   * with no GPS tag can still be posted once the map pin is confirmed, so the citizen has to
+   * keep seeing the pixels. A failure always outranks them.
+   */
+  const photoAdvisory = useMemo<PhotoOverlayAdvisory | null>(() => {
+    if (photoFailure || !isPhotoVerified) return null;
+    const redactionNotice = describeRedactionStatus(primaryPipeline.redactionStatus);
+    if (redactionNotice) {
+      return {
+        step: 'redaction',
+        message: redactionNotice.message,
+        actionLabel: redactionNotice.retryable ? 'Try again' : undefined,
+      };
+    }
+    if (!requiresExplicitPhPin || hasUserPinnedInPh) return null;
+    if (detectedLocationMeta?.metadataStatus === 'outside_ph') {
+      const coords = detectedLocationMeta.exifCoordinates;
+      return {
+        step: 'location',
+        message: `Photo metadata is outside the Philippines${
+          coords ? ` (${formatCoordPair(coords.lat, coords.lng)})` : ''
+        }. Please choose another or enter the location manually on the map below.`,
+      };
+    }
+    return { step: 'location', message: PHOTO_STEP_COPY.location.error };
+  }, [
+    photoFailure,
+    primaryPipeline.redactionStatus,
+    isPhotoVerified,
+    requiresExplicitPhPin,
+    hasUserPinnedInPh,
+    detectedLocationMeta,
+  ]);
+
+  /** The one state the preview renders; copy and precedence live in `lib/photoCheckPhase.ts`. */
+  const photoOverlay = useMemo(
+    () =>
+      resolvePhotoOverlay({
+        phase: photoCheckPhase,
+        setupPercent:
+          primaryPipeline.redactionSetup.phase === 'downloading'
+            ? primaryPipeline.redactionSetup.percent
+            : null,
+        // Pipeline stages and this hook's stages never overlap, so `??` is one owner per wait.
+        activeStep: ownedStep ?? primaryPipeline.pipelineStep,
+        failure: photoFailure,
+        advisory: photoAdvisory,
+      }),
+    [
+      photoCheckPhase,
+      primaryPipeline.redactionSetup,
+      primaryPipeline.pipelineStep,
+      ownedStep,
+      photoFailure,
+      photoAdvisory,
+    ]
+  );
+
+  /** Re-runs the failed step on the retained photo (non-retryable steps re-pick instead). */
+  const handleRetryPhotoStep = () => {
+    if (!photoOverlay || photoOverlay.kind === 'busy') return;
+    if (photoOverlay.action.kind !== 'retry') return;
+    if (photoOverlay.step === 'upload') {
+      void handleRetryPhotoUpload();
+      return;
+    }
+    if (photoOverlay.step === 'redaction') {
+      void handleRetryPhotoRedaction();
+      return;
+    }
+    void handleRetryPhotoCheck();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1322,6 +1562,8 @@ export function useUploadReportForm({
         stage: preCheck.stage,
         stageLabel: preCheck.stageLabel,
         message: preCheck.message,
+        occurredAt: new Date().toISOString(),
+        diagnostics: primaryPipeline.getFailureDiagnostics(),
       });
       setSubmitError(preCheck.message);
       return;
@@ -1398,12 +1640,25 @@ export function useUploadReportForm({
     previewUrl: primaryPipeline.previewUrl || imageDataUrl,
     isCompressing: primaryPipeline.isCompressing,
     isPreparingImage: primaryPipeline.isPreparingImage,
+    isRedacting: primaryPipeline.isRedacting,
+    /** Forced setup progress for the blur (copy + live byte percentage). */
+    redactionSetup: primaryPipeline.redactionSetup,
+    redactionStatus: primaryPipeline.redactionStatus,
+    /** What the blur step actually did (drives the honest success line + attestation). */
+    redactionRecord,
     isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,
     photoCheckPhase,
+    /** The single state the photo preview renders (copy + precedence in lib/photoCheckPhase). */
+    photoOverlay,
+    /** Copyable support facts; the modal places each one under its own surface. */
+    photoFailureReport,
+    bannerFailureReport,
+    handleRetryPhotoStep,
     handleRetryPhotoCheck,
     handleRetryPhotoUpload,
+    handleRetryPhotoRedaction,
     detectedLocationMeta,
     presetLocationAddress,
     isExtractingLocation,

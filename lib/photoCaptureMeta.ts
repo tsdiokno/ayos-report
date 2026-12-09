@@ -140,23 +140,43 @@ function hasExifTags(tags: ExifTags): boolean {
   return Boolean(tags.gps) || tags.orientation !== null || tags.capturedAt !== null;
 }
 
+/**
+ * One reader for the whole of stage 0.
+ *
+ * `exifr`'s `pick` filter disables every block and segment that is not named in the pick scope,
+ * and a per-block value such as `gps: true` cannot re-enable one afterwards — so the GPS tags
+ * have to be in this list, exactly as `exifr.gps()`'s own four-tag scope does it. That is what
+ * lets a single parse return the computed `latitude`/`longitude` alongside the display tags,
+ * instead of the two full file reads (one `gps()` + one `parse()`) this used to cost.
+ *
+ * The object is module-level on purpose: `exifr` caches its parsed `Options` per object identity,
+ * so an inline literal would add a cached entry to every selection.
+ */
+const STAGE0_EXIF_OPTIONS = {
+  pick: [
+    'Orientation',
+    'DateTimeOriginal',
+    'Make',
+    'Model',
+    'GPSLatitudeRef',
+    'GPSLatitude',
+    'GPSLongitudeRef',
+    'GPSLongitude',
+  ],
+  translateValues: false,
+  reviveValues: false,
+};
+
 /** One parser pass over the original file; used for the first read and the retry. */
 async function readExifTags(exifr: ExifrModule, file: File): Promise<ExifTags> {
   try {
-    const [gpsResult, tags] = await Promise.all([
-      exifr.gps(file).catch(() => undefined),
-      exifr
-        .parse(file, {
-          pick: ['Orientation', 'DateTimeOriginal', 'Make', 'Model'],
-          translateValues: false,
-          reviveValues: false,
-        })
-        .catch(() => undefined),
-    ]);
+    const parsed = (await exifr.parse(file, STAGE0_EXIF_OPTIONS)) as
+      | Record<string, unknown>
+      | undefined;
 
     let gps: { lat: number; lng: number } | null = null;
-    const latitude = gpsResult?.latitude;
-    const longitude = gpsResult?.longitude;
+    const latitude = parsed?.['latitude'];
+    const longitude = parsed?.['longitude'];
     if (
       typeof latitude === 'number' &&
       typeof longitude === 'number' &&
@@ -166,7 +186,7 @@ async function readExifTags(exifr: ExifrModule, file: File): Promise<ExifTags> {
       gps = { lat: latitude, lng: longitude };
     }
 
-    const rawOrientation = tags?.['Orientation'];
+    const rawOrientation = parsed?.['Orientation'];
     const orientation =
       typeof rawOrientation === 'number' && rawOrientation >= 1 && rawOrientation <= 8
         ? rawOrientation
@@ -175,7 +195,7 @@ async function readExifTags(exifr: ExifrModule, file: File): Promise<ExifTags> {
     return {
       gps,
       orientation,
-      capturedAt: normalizeCapturedAt(tags?.['DateTimeOriginal']),
+      capturedAt: normalizeCapturedAt(parsed?.['DateTimeOriginal']),
     };
   } catch (err) {
     console.warn('EXIF read failed, using JPEG fallback:', err);
@@ -231,8 +251,11 @@ export async function extractPhotoCaptureMeta(file: File): Promise<PhotoCaptureM
 
   let gps = tags.gps;
 
-  if (!gps) {
-    // Zero-dependency path: still works for JPEG even when `exifr` never loaded.
+  // Zero-dependency path: still works for JPEG even when `exifr` never loaded. Gated to the
+  // containers this parser can actually read — on HEIC/HEIF/PNG/WebP the JPEG SOI check can
+  // only fail, so running it there cost a 128 KB read of every iPhone photo for nothing.
+  const canRunJpegFallback = container === 'jpeg' || container === 'other' || !exifr;
+  if (!gps && canRunJpegFallback) {
     const fallback = await extractExifGps(file).catch(() => null);
     if (fallback) {
       gps = fallback;

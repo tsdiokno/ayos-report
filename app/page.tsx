@@ -325,7 +325,6 @@ export default function HomePage() {
               ? { lat: explore.geoFilter.lat, lng: explore.geoFilter.lng }
               : explore.lastGeoCenter
           }
-          radiusKm={8}
           onConfirm={(nextGeo) => {
             setIsDropPinModalOpen(false);
             explore.applyGeoFilter(nextGeo);

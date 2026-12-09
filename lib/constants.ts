@@ -14,13 +14,31 @@ export const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
 export const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 export const PROTOMAPS_ATTRIBUTION = 'Protomaps © OpenStreetMap';
 
+// Leaflet zoom ceiling. Every map must pass this explicitly, because
+// `leaflet.markercluster` throws "Map has no maxZoom specified" from
+// `MarkerClusterGroup.onAdd` when `map.getMaxZoom()` is not finite, and that value only
+// comes from an explicit map option or from a zoom-bounded *layer*: the Carto vector
+// basemap is an `L.Layer` (MapLibre GL), not an `L.GridLayer`, so it registers none.
+export const MAP_MAX_ZOOM = 19;
+
 export const MAP_PIN_COLORS = {
   accent: '#ed8008',
   neutralLight: '#F0EDE5',
   neutralShadow: 'rgba(26,26,24,0.35)',
 } as const;
 
+// Cooperative map gestures (`hooks/useLeafletMap.ts`). The hint is transient guidance, not a
+// standing banner: it appears on the blocked gesture itself and clears on its own.
+export const MAP_GESTURE_HINT_VISIBLE_MS = 1500;
+// A single finger is panning the page, so the map only reacts once the touch has clearly moved
+// past a tap. Below this threshold the gesture is a tap (pin placement), which must stay silent.
+export const MAP_GESTURE_TOUCH_PAN_TOLERANCE_PX = 12;
+
 export const IMAGE_UPLOAD_MAX_PX = 1200;
+// The upload ceiling is also the single working-canvas ceiling (`lib/photoCanvas.ts`): the
+// pipeline decodes the selection once at this size and shares that canvas between the
+// redaction step and the compressor, so a 12 MP HEIC costs two decodes instead of three and
+// never gets resampled twice. Keeping them one constant is what guarantees that.
 export const IMAGE_UPLOAD_QUALITY = 0.75;
 // Preferred size; the compressor stops as soon as it fits.
 export const IMAGE_UPLOAD_TARGET_BYTES = 110 * 1024;
@@ -79,6 +97,78 @@ export const HEIC_DECODE_TIMEOUT_MS = 30_000;
 export const HEIC_DECODED_JPEG_QUALITY = 0.92;
 export const HEIC_DECODE_FAILED_MESSAGE =
   "We couldn't open this iPhone (HEIC) photo in your browser. Share or save it as JPG, then upload it again.";
+
+// Picker hand-off (`lib/selectionHandoff.ts`). An iOS selection is a cross-process copy from
+// Photos, and anything the page does in the `<input type="file">` change task competes with the
+// picker sheet's dismissal — which citizens report as "the gallery hangs". Both waits are
+// bounded because `requestAnimationFrame` never fires while the page is occluded (iOS keeps it
+// hidden during a camera capture), so a bare frame wait could stall the pipeline forever.
+export const PICKER_DISMISS_MAX_WAIT_MS = 1_200;
+export const PICKER_PAINT_MAX_WAIT_MS = 120;
+// Bounded preview rendered from the shared working canvas instead of mounting the raw
+// selection. A 12 MP frame is ~48 MB of decoded RGBA; binding the original file to an `<img>`
+// the instant the picker closes is one of the full-resolution decodes this removes.
+export const IMAGE_PREVIEW_MAX_PX = 720;
+export const IMAGE_PREVIEW_QUALITY = 0.6;
+
+// Client-only face/plate redaction (runs between the blank check and compression, so both
+// the R2 object and the vision-analysis frame are already redacted).
+//
+// Models are static assets, never bundled into the Worker script, and are fetched once per
+// origin with the immutable cache rule in `public/_headers`. `REDACTION_PLATE_ENABLED` stays
+// false until a license-clean plate detector clears the gate in
+// `public/models/redaction/README.md`; the plate seams below are already wired, so enabling it
+// is a one-line change.
+export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx';
+export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
+export const REDACTION_PLATE_ENABLED = false;
+export const REDACTION_STYLE = 'auto' as const;
+// Shows in the upload surface while the setup step force-downloads ONNX Runtime and the
+// detector weights. Followed by the live byte percentage; the blur starts on its own at 100%.
+export const REDACTION_SETUP_MESSAGE =
+  'Setting things up for you. This will only take a moment...';
+// Per-asset ceiling for that forced download (the wasm runtime alone is ~14 MB).
+export const REDACTION_ASSET_TIMEOUT_MS = 60_000;
+// `best_effort` lets the photo through when this client genuinely cannot blur it (setup failed,
+// no canvas) and leans on the citizen notice; `require` blocks the upload instead. The default
+// stays `best_effort` until a first-visit preload can guarantee a warm session — flipping this
+// one constant must never be the reason a citizen cannot post a report.
+export const REDACTION_POLICY = 'best_effort' as const;
+// Warm session = `startRedactionPreload()` finished, so this bounds detect + draw only.
+export const REDACTION_WARM_BUDGET_MS = 2500;
+// Cold session = this page never ran the setup step (a caller bypassed it), so the budget also
+// covers the one-time weights fetch. Only the first photo of a visit can pay this.
+export const REDACTION_COLD_BUDGET_MS = 8000;
+/** Bound on building a detector session from the weights the setup step already downloaded. */
+export const REDACTION_MODEL_TIMEOUT_MS = 8000;
+// Detection frame: the longest source side is fitted into this square, then padded up to a
+// 32 px multiple (YuNet's coarsest stride). Detection resolution only — the stored photo keeps
+// its own IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
+export const REDACTION_DETECT_MAX_PX = 640;
+// A Philippine plate is much smaller than a face on a street photo, so the plate pass needs a
+// finer frame than the face pass. Static-input detectors receive this as a square letterbox.
+export const REDACTION_PLATE_DETECT_MAX_PX = 1024;
+// Redaction canvas ceiling before compression re-sizes it; keeps peak RGBA memory bounded.
+// An over-budget detect pass draws at IMAGE_UPLOAD_MAX_PX instead of paying this ceiling.
+export const REDACTION_DRAW_MAX_PX = 1600;
+export const REDACTION_FACE_SCORE_THRESHOLD = 0.6;
+export const REDACTION_PLATE_SCORE_THRESHOLD = 0.4;
+export const REDACTION_FACE_NMS_IOU = 0.35;
+export const REDACTION_PLATE_NMS_IOU = 0.45;
+export const REDACTION_MAX_BOXES = 32;
+// Padding is expressed against the detected box, not in pixels, so one value works at every
+// resolution: a chin, hairline, or plate edge is covered without swallowing the photo.
+export const REDACTION_FACE_PAD_RATIO = 0.3;
+export const REDACTION_PLATE_PAD_RATIO = 0.15;
+// Floor in source pixels, applied to the redaction canvas: a small/distant detection is still
+// fully covered after the upload downscale.
+export const REDACTION_FACE_MIN_PX = 24;
+export const REDACTION_PLATE_MIN_PX = 18;
+// A plate is wide and short (roughly 2:1 to 5:1, motorcycle plates nearer 1.5:1); this rejects
+// the long thin text/edge boxes a generic detector also fires on.
+export const REDACTION_PLATE_MIN_ASPECT = 1.5;
+export const REDACTION_PLATE_MAX_ASPECT = 8;
+export const REDACTION_MOSAIC_BLOCK_PX = 14;
 
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;
@@ -239,6 +329,16 @@ export const PHOTO_UPLOAD_FAILED_MESSAGE =
   'Photo upload was interrupted. Please retry.';
 // Seconds the destructive delete-view confirmation stays disabled before it can be confirmed.
 export const DELETE_FILTER_PRESET_COOLDOWN_SECONDS = 5;
+
+// Copied-state confirmation. One value for every "tap to copy" control (`ReportCopyIdButton`, the
+// failure reference line), because a second number would drift and read as a stuck state.
+export const COPY_CONFIRM_RESET_MS = 2000;
+// Visual bound on the failure reference line (`lib/failureManifest.ts`). The row already truncates
+// with CSS; this only keeps the built string — and its `title` — from growing without end.
+export const FAILURE_REFERENCE_MAX_CHARS = 72;
+// Bound on the `<state_trace>` rows in a copied failure manifest: the pasted block stays readable
+// (and the clipboard write stays small) even if a future stage starts recording more steps.
+export const FAILURE_MANIFEST_MAX_TRACE_ENTRIES = 12;
 
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.

@@ -1,0 +1,112 @@
+import type { RedactionBox } from './types';
+
+/**
+ * Pure decoder for the OpenCV Zoo YuNet face detector (dynamic-input export).
+ *
+ * Kept DOM-free and ORT-free so the prior/anchor arithmetic is unit-tested directly: a
+ * sign or stride error here silently blurs street corners instead of faces.
+ *
+ * Model contract (`face_detection_yunet_2023mar.onnx`, input 1x3xHxW float32, RGB, 0-255,
+ * H/W multiple of 32, no normalisation):
+ *   - `cls_<stride>`  [1, N, 1]  face/background logit per prior
+ *   - `obj_<stride>`  [1, N, 1]  objectness logit per prior
+ *   - `bbox_<stride>` [1, N, 4]  dx, dy, dw, dh relative to the prior centre
+ *   - `kps_<stride>`  [1, N, 10] five landmarks (unused: the padded box covers them)
+ * where N = (H / stride) * (W / stride) and score = sqrt(sigmoid(cls) * sigmoid(obj)).
+ */
+export interface YuNetTensor {
+  name: string;
+  dims: readonly number[];
+  data: Float32Array;
+}
+
+export interface YuNetDecodeOptions {
+  scoreThreshold: number;
+  /**
+   * Priors whose box lands (almost) entirely in the letterbox padding are dropped: they are
+   * an artefact of the padding, not something in the photo.
+   */
+  dropPadded?: boolean;
+}
+
+const HEAD_NAMES = ['bbox', 'kps', 'obj', 'cls'] as const;
+
+function parseOutputName(name: string): { head: string; stride: number } | null {
+  const lower = name.toLowerCase();
+  const head = HEAD_NAMES.find((candidate) => lower.includes(candidate));
+  const strideMatch = lower.match(/(\d+)$/);
+  if (!head || !strideMatch) return null;
+  const stride = Number(strideMatch[1]);
+  if (!Number.isFinite(stride) || stride <= 0) return null;
+  return { head, stride };
+}
+
+/** Numerically stable sigmoid. */
+export function sigmoid(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (value >= 0) return 1 / (1 + Math.exp(-value));
+  const exp = Math.exp(value);
+  return exp / (1 + exp);
+}
+
+export function decodeYuNetOutputs(
+  tensors: YuNetTensor[],
+  frame: { width: number; height: number },
+  options: YuNetDecodeOptions
+): RedactionBox[] {
+  const threshold = Number.isFinite(options.scoreThreshold) ? options.scoreThreshold : 0.5;
+  const byStride = new Map<number, { cls?: Float32Array; obj?: Float32Array; bbox?: Float32Array }>();
+
+  for (const tensor of tensors) {
+    const parsed = parseOutputName(tensor.name);
+    if (!parsed || parsed.head === 'kps') continue;
+    const entry = byStride.get(parsed.stride) ?? {};
+    if (parsed.head === 'cls') entry.cls = tensor.data;
+    if (parsed.head === 'obj') entry.obj = tensor.data;
+    if (parsed.head === 'bbox') entry.bbox = tensor.data;
+    byStride.set(parsed.stride, entry);
+  }
+
+  const boxes: RedactionBox[] = [];
+
+  for (const [stride, heads] of byStride) {
+    const { cls, obj, bbox } = heads;
+    if (!cls || !obj || !bbox) continue;
+
+    const cols = Math.floor(frame.width / stride);
+    const rows = Math.floor(frame.height / stride);
+    const priorCount = rows * cols;
+    if (priorCount <= 0) continue;
+    // A truncated/odd export must not read past the buffer.
+    if (bbox.length < priorCount * 4 || cls.length < priorCount || obj.length < priorCount) continue;
+
+    for (let index = 0; index < priorCount; index += 1) {
+      const score = Math.sqrt(
+        sigmoid(cls[index]) * sigmoid(obj[index])
+      );
+      if (score < threshold) continue;
+
+      const row = Math.floor(index / cols);
+      const col = index % cols;
+      const offset = index * 4;
+      const centerX = (col + bbox[offset]) * stride;
+      const centerY = (row + bbox[offset + 1]) * stride;
+      const width = Math.exp(bbox[offset + 2]) * stride;
+      const height = Math.exp(bbox[offset + 3]) * stride;
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) continue;
+
+      const x = centerX - width / 2;
+      const y = centerY - height / 2;
+      const x1 = Math.max(0, x);
+      const y1 = Math.max(0, y);
+      const x2 = Math.min(frame.width, x + width);
+      const y2 = Math.min(frame.height, y + height);
+      if (x2 - x1 < 1 || y2 - y1 < 1) continue;
+      if (options.dropPadded !== false && x2 - x1 < width * 0.5) continue;
+
+      boxes.push({ kind: 'face', score, x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+    }
+  }
+
+  return boxes;
+}

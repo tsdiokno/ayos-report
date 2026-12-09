@@ -66,14 +66,14 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="w-full bg-stone-50 border-b border-stone-200 relative z-30">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-xl bg-yellow-400 text-white flex items-center justify-center font-black shadow-xs rotate-[-3deg] hover:rotate-0 transition-transform">
+          <div className="w-8 h-8 rounded-xl bg-yellow-400 text-white flex items-center justify-center font-black shadow-xs rotate-[-3deg]">
             <Megaphone className="w-4 h-4 stroke-[2.5]" />
           </div>
           <Button
             variant="link"
             size="inline"
             onClick={() => setCurrentTab?.('explore')}
-            className="text-left font-black text-lg tracking-tight text-stone-950 hover:text-stone-700 whitespace-nowrap"
+            className="text-left font-black text-lg tracking-tight text-stone-950 whitespace-nowrap"
           >
             {APP_NAME}
           </Button>
@@ -91,7 +91,7 @@ export const Header: React.FC<HeaderProps> = ({
               aria-expanded={isMenuOpen}
               aria-label="Open menu"
               title="Menu"
-              className="text-stone-700 hover:text-stone-950 shrink-0"
+              className="text-stone-700 shrink-0"
             >
               <HelpCircle className="w-4 h-4" />
             </Button>
@@ -111,7 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setIsMenuOpen(false);
                       onOpenAgencyLeaderboard();
                     }}
-                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 hover:text-stone-950 rounded-lg"
+                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 rounded-lg"
                   >
                     <BarChart3 className="w-4 h-4 text-yellow-600 shrink-0" />
                     <span>Agency Summary & Hotlines</span>
@@ -127,7 +127,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setIsMenuOpen(false);
                       onOpenInstallGuide();
                     }}
-                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 hover:text-stone-950 rounded-lg"
+                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 rounded-lg"
                   >
                     <Download className="w-4 h-4 text-yellow-600 shrink-0" />
                     <span>Install as App</span>
@@ -143,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setIsMenuOpen(false);
                       onOpenFaq();
                     }}
-                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 hover:text-stone-950 rounded-lg"
+                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 rounded-lg"
                   >
                     <HelpCircle className="w-4 h-4 text-yellow-600 shrink-0" />
                     <span>FAQ</span>
@@ -159,7 +159,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setIsMenuOpen(false);
                       onOpenFromDevelopers();
                     }}
-                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 hover:text-stone-950 rounded-lg"
+                    className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 rounded-lg"
                   >
                     <Heart className="w-4 h-4 text-yellow-600 shrink-0" />
                     <span>From The Developer/s</span>
@@ -175,7 +175,7 @@ export const Header: React.FC<HeaderProps> = ({
                       setIsMenuOpen(false);
                       onOpenAgencyInquiry();
                     }}
-                    className="w-full justify-start text-left gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 hover:text-stone-950 rounded-lg"
+                    className="w-full justify-start text-left gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800 rounded-lg"
                   >
                     <Building2 className="w-4 h-4 text-yellow-600 shrink-0" />
                     <span className="text-left">Representing a Government Agency?</span>

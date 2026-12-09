@@ -45,7 +45,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
           size="fab"
           shape="pill"
           onClick={onOpenReportModal}
-          className={`hover:scale-105 shrink-0 mx-1 -my-4 z-10 ${isReadOnly ? 'opacity-75' : ''}`}
+          className={`shrink-0 mx-1 -my-4 z-10 ${isReadOnly ? 'opacity-75' : ''}`}
           title={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an Issue'}
           aria-label={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an issue'}
         >
