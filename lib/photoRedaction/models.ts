@@ -182,3 +182,27 @@ export function resetRedactionSessions(): void {
   faceSession = null;
   plateSession = null;
 }
+
+/**
+ * Ends the built sessions and frees their wasm instances, keeping the downloaded bytes.
+ *
+ * `resetRedactionSessions()` alone only forgets the handles: the ORT session — and with it the
+ * wasm heap it grew for this photo — stays alive, so a rebuild has to grow a *second* heap while
+ * the first one still holds its memory. On iOS that is exactly what turns one aborted inference
+ * into a permanent failure, so a caller that means "throw this session away and try again" has to
+ * release first. The weights are untouched, so the rebuild remains a local recompile.
+ */
+export async function releaseRedactionSessions(): Promise<void> {
+  const sessions = [faceSession, plateSession].filter(
+    (session): session is OrtSession => session !== null
+  );
+  resetRedactionSessions();
+  for (const session of sessions) {
+    try {
+      await session.release();
+    } catch (err) {
+      // An ended instance has nothing left to free; the rebuild below is what matters.
+      console.warn('[redaction] session release failed:', err);
+    }
+  }
+}

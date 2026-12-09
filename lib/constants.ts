@@ -160,6 +160,12 @@ export const REDACTION_WARM_BUDGET_MS = 2500;
 export const REDACTION_COLD_BUDGET_MS = 8000;
 /** Bound on building a detector session from the weights the setup step already downloaded. */
 export const REDACTION_MODEL_TIMEOUT_MS = 8000;
+// One detect pass is attempted this many times before the step reports a failure. A wasm
+// inference that aborted (the usual iOS answer to memory pressure: `failed to call OrtRun()`)
+// usually succeeds on a session rebuilt from the bytes already on the device, and that recovery
+// must not cost the citizen a tap. Every attempt shares the same deadline — `REDACTION_*_
+// BUDGET_MS * 2` — so a retry can never silently double the step's wait.
+export const REDACTION_DETECT_ATTEMPTS = 2;
 // Detection frame: the shipped YuNet face export has a STATIC `1x3x640x640` input (its prior
 // counts, 6400/1600/400, are exactly (640/stride)^2), so the face pass letterboxes into this exact
 // square and this number must stay 640 while that model is the one under

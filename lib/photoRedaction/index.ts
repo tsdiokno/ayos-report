@@ -1,6 +1,7 @@
 import {
   IMAGE_UPLOAD_MAX_PX,
   REDACTION_COLD_BUDGET_MS,
+  REDACTION_DETECT_ATTEMPTS,
   REDACTION_DETECT_MAX_PX,
   REDACTION_DRAW_MAX_PX,
   REDACTION_FACE_MIN_PX,
@@ -19,7 +20,7 @@ import {
   REDACTION_STYLE,
   REDACTION_WARM_BUDGET_MS,
 } from '@/lib/constants';
-import { withTimeout } from '@/lib/asyncTimeout';
+import { withTimeoutOutcome } from '@/lib/asyncTimeout';
 import {
   buildLetterboxCanvas,
   canvasToNchw,
@@ -33,8 +34,15 @@ import {
   padAndClampBox,
   planRedactionFrame,
   type DetectFrameMode,
+  type LetterboxPlan,
 } from './geometry';
-import { getFaceSession, getOrtRuntime, getPlateSession, resetRedactionSessions } from './models';
+import {
+  getFaceSession,
+  getOrtRuntime,
+  getPlateSession,
+  releaseRedactionSessions,
+  resetRedactionSessions,
+} from './models';
 import { decodePlateOutputs, type PlateTensor } from './plates';
 import { ensureRedactionReady, isRedactionWarm } from './preload';
 import { decodeYuNetOutputs, type YuNetTensor } from './yunet';
@@ -115,6 +123,23 @@ class DetectBudgetExceededError extends Error {
   }
 }
 
+/**
+ * The inference itself was refused or threw (a wasm trap, `failed to call OrtRun()`, an ended
+ * session after the tab was backgrounded).
+ *
+ * Kept separate from `DetectBudgetExceededError` because the two need opposite answers: an overrun
+ * has already spent its budget and is reported as such, while a rejected run settled in
+ * milliseconds and is worth one attempt on a freshly built session. Collapsing them (the seam used
+ * to answer `null` for both) reported a 36 ms abort as "detection took too long" and sent the
+ * citizen's retry at the wrong cause.
+ */
+class DetectRunFailedError extends Error {
+  constructor(readonly cause: unknown) {
+    super('Redaction detection run failed');
+    this.name = 'DetectRunFailedError';
+  }
+}
+
 function now(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
@@ -129,6 +154,8 @@ function logRedaction(input: {
   drawMs: number;
   cold: boolean;
   outcome: string;
+  /** Detect attempts actually spent, so a silent recovery is still visible in the ledger. */
+  attempts?: number;
   /** The thrown error's name, so a warm-setup failure is diagnosable from one line. */
   error?: string;
 }): void {
@@ -140,7 +167,9 @@ function logRedaction(input: {
       input.style
     } cold=${input.cold ? 1 : 0} detectMs=${Math.round(input.detectMs)} drawMs=${Math.round(
       input.drawMs
-    )} outcome=${input.outcome}${input.error ? ` err=${input.error}` : ''}`
+    )} attempts=${input.attempts ?? 1} outcome=${input.outcome}${
+      input.error ? ` err=${input.error}` : ''
+    }`
   );
 }
 
@@ -172,12 +201,24 @@ async function resolveDetectors(): Promise<{
   return { ort, face, plate };
 }
 
-/** One detector pass on its own letterbox frame, mapped back to source pixels. */
-async function detectBoxes(
-  ort: OrtModule,
+/** One letterboxed detect frame, built once per photo so a retry never re-allocates it. */
+interface PreparedDetectInput {
+  plan: LetterboxPlan;
+  data: Float32Array;
+  dims: [number, number, number, number];
+}
+
+/**
+ * Rasterises the detect frame for one detector, once.
+ *
+ * `getImageData` (1.6 MB) plus the planar float buffer (4.9 MB) is the most expensive JS-side work
+ * in this step, and a recovery retry would otherwise pay it again for pixel-identical input: the
+ * letterbox depends on the detector's frame size, never on the attempt.
+ */
+function prepareDetectInput(
   drawable: DrawableSource,
-  spec: DetectorSpec
-): Promise<RedactionBox[]> {
+  spec: Pick<DetectorSpec, 'maxPx' | 'mode'>
+): PreparedDetectInput {
   const plan = planRedactionFrame(
     { width: drawable.width, height: drawable.height },
     spec.maxPx,
@@ -185,29 +226,44 @@ async function detectBoxes(
   );
 
   const detectCanvas = buildLetterboxCanvas(drawable.image, plan);
-  const input = new ort.Tensor('float32', canvasToNchw(detectCanvas), [
-    1,
-    3,
-    plan.frameHeight,
-    plan.frameWidth,
-  ]);
+  const data = canvasToNchw(detectCanvas);
   // Release the detect frame before inference (mobile memory pressure).
   detectCanvas.width = 0;
   detectCanvas.height = 0;
+
+  return { plan, data, dims: [1, 3, plan.frameHeight, plan.frameWidth] };
+}
+
+/** One detector pass on its prepared letterbox frame, mapped back to source pixels. */
+async function detectBoxes(
+  ort: OrtModule,
+  prepared: PreparedDetectInput,
+  spec: DetectorSpec
+): Promise<RedactionBox[]> {
+  const input = new ort.Tensor('float32', prepared.data, prepared.dims);
 
   const inputName = spec.session.inputNames[0] ?? 'input';
   // Bounded like every other host signal in this pipeline: a wasm inference is a host operation
   // that can never settle (a trap that swallows its rejection, a tab hidden mid-compile), and an
   // unbounded await would leave the citizen's spinner running with no error, no ledger line and
   // no explanation — the one failure mode this file cannot report.
-  const results = await withTimeout(spec.session.run({ [inputName]: input }), spec.budgetMs);
-  if (!results) throw new DetectBudgetExceededError();
+  //
+  // The outcome is kept apart rather than collapsed into a bare `null`: losing the race against
+  // the timer is an overrun (and is reported as one), while a *rejected* run settled in
+  // milliseconds and carries a real platform error worth retrying on a fresh session.
+  const outcome = await withTimeoutOutcome(
+    spec.session.run({ [inputName]: input }),
+    spec.budgetMs
+  );
+  if (outcome.kind === 'timeout') throw new DetectBudgetExceededError();
+  if (outcome.kind === 'rejected') throw new DetectRunFailedError(outcome.error);
+  const results = outcome.value;
   const tensors = Object.entries(results).map(([name, tensor]) => ({
     name,
     dims: tensor.dims as readonly number[],
     data: tensor.data as Float32Array,
   }));
-  const frame = { width: plan.frameWidth, height: plan.frameHeight };
+  const frame = { width: prepared.plan.frameWidth, height: prepared.plan.frameHeight };
 
   const detected =
     spec.kind === 'face'
@@ -224,10 +280,13 @@ async function detectBoxes(
   const padding = spec.kind === 'face' ? REDACTION_FACE_PAD_RATIO : REDACTION_PLATE_PAD_RATIO;
   const minimum = spec.kind === 'face' ? REDACTION_FACE_MIN_PX : REDACTION_PLATE_MIN_PX;
   const iou = spec.kind === 'face' ? REDACTION_FACE_NMS_IOU : REDACTION_PLATE_NMS_IOU;
-  const sourceFrame: BoxFrame = { w: drawable.width, h: drawable.height };
+  const sourceFrame: BoxFrame = {
+    w: prepared.plan.sourceWidth,
+    h: prepared.plan.sourceHeight,
+  };
 
   return nonMaxSuppress(
-    detected.map((box) => mapDetectBoxToSource(box, plan)),
+    detected.map((box) => mapDetectBoxToSource(box, prepared.plan)),
     iou,
     REDACTION_MAX_BOXES
   )
@@ -245,6 +304,97 @@ function countKinds(boxes: readonly RedactionBox[]): { faces: number; plates: nu
   return { faces, plates };
 }
 
+/** How one detect step ended, including the recovery it spent getting there. */
+type DetectStepOutcome =
+  | { kind: 'ok'; boxes: RedactionBox[]; attempts: number }
+  | { kind: 'no_session'; attempts: number }
+  | { kind: 'failed'; attempts: number; error: unknown };
+
+/**
+ * Runs the face (and, when enabled, plate) pass, recovering one aborted inference.
+ *
+ * A rejected run is neither the photo's fault nor the budget's: on iOS it is usually the wasm heap
+ * refusing to grow (the full-resolution decode just before this step leaves WebKit very little
+ * room), and it settles in tens of milliseconds. Rebuilding the session from the weights already in
+ * memory — after releasing the ended instance so its heap is actually returned — clears that state,
+ * so the citizen gets a blurred photo instead of a "Retry Step" that repeats the same broken call.
+ *
+ * Every attempt draws from `deadlineAt`, so recovery can never extend the step's promise; a genuine
+ * overrun is not retried at all, because the budget it would spend is already gone.
+ */
+async function detectWithRecovery(
+  drawable: DrawableSource,
+  options: { deadlineAt: number }
+): Promise<DetectStepOutcome> {
+  let attempts = 0;
+  let lastError: unknown = null;
+  // The shipped detector is a STATIC `1x3x640x640` export (its prior counts 6400/1600/400 are
+  // exactly (640/stride)^2), so the frame must be that exact square: a `fit` letterbox is a shape
+  // error, and even a 640x480 frame would misalign the prior grid. The plate pass has always
+  // needed the same treatment.
+  const faceSpec = {
+    maxPx: REDACTION_DETECT_MAX_PX,
+    mode: 'square' as const,
+    kind: 'face' as const,
+  };
+  const plateSpec = {
+    maxPx: REDACTION_PLATE_DETECT_MAX_PX,
+    mode: 'square' as const,
+    kind: 'plate' as const,
+  };
+  // Built once per detector, so a retry reuses pixel-identical input instead of rasterising it
+  // again (see `prepareDetectInput`).
+  const inputs = new Map<RedactionKind, PreparedDetectInput>();
+  const inputFor = (spec: Pick<DetectorSpec, 'maxPx' | 'mode' | 'kind'>): PreparedDetectInput => {
+    const cached = inputs.get(spec.kind);
+    if (cached) return cached;
+    const prepared = prepareDetectInput(drawable, spec);
+    inputs.set(spec.kind, prepared);
+    return prepared;
+  };
+
+  while (attempts < REDACTION_DETECT_ATTEMPTS) {
+    const remaining = options.deadlineAt - now();
+    if (remaining <= 0) break;
+    const { ort, face, plate } = await resolveDetectors();
+    if (!ort || !face) return { kind: 'no_session', attempts };
+    attempts += 1;
+    try {
+      const boxes = await detectBoxes(ort, inputFor(faceSpec), {
+        ...faceSpec,
+        session: face,
+        budgetMs: remaining,
+      });
+      if (plate) {
+        const plateRemaining = options.deadlineAt - now();
+        if (plateRemaining > 0) {
+          boxes.push(
+            ...(await detectBoxes(ort, inputFor(plateSpec), {
+              ...plateSpec,
+              session: plate,
+              budgetMs: plateRemaining,
+            }))
+          );
+        }
+      }
+      return { kind: 'ok', boxes, attempts };
+    } catch (err) {
+      lastError = err;
+      // Only an inference that was *refused* is worth repeating: an overrun has spent the shared
+      // deadline, and a canvas/tensor fault would fail identically on a new session.
+      if (!(err instanceof DetectRunFailedError)) break;
+      console.warn('[redaction] detect run rejected; rebuilding the session:', err.cause);
+      await releaseRedactionSessions();
+      // Rebuild from the bytes already on the device — no preload loop, no network. `preload` sees
+      // a live session again, so a later `startRedactionPreload()` stays a no-op.
+      const rebuilt = await getFaceSession();
+      if (!rebuilt) break;
+    }
+  }
+
+  return { kind: 'failed', attempts, error: lastError };
+}
+
 export async function redactPhoto(
   source: Blob | HTMLCanvasElement,
   style: RedactionStyle = REDACTION_STYLE
@@ -257,6 +407,8 @@ export async function redactPhoto(
   const budget = cold ? REDACTION_COLD_BUDGET_MS : REDACTION_WARM_BUDGET_MS;
   let detectMs = 0;
   let drawMs = 0;
+  /** Detect attempts spent, so a silent recovery is still reported in the ledger. */
+  let attempts = 0;
   /** Detect-pass clock; `null` until the detectors and the source are ready (see below). */
   let detectStartedAt: number | null = null;
   /** Why auto-detection produced nothing; `null` means it ran. */
@@ -267,7 +419,7 @@ export async function redactPhoto(
   let failureDetail: string | undefined;
 
   try {
-    const { ort, face, plate } = await resolveDetectors();
+    const { ort, face } = await resolveDetectors();
     if (!ort || !face) {
       // Without a warm setup this is the download the citizen is still waiting on; with one it is
       // a broken client state whose rebuild already failed above, so the copy must not blame the
@@ -280,31 +432,24 @@ export async function redactPhoto(
       // source are setup costs this step does not own; charging them to detection is what turned a
       // slow first compile into `budget_exceeded` on a photo that was perfectly fine.
       detectStartedAt = now();
-      // The shipped detector is a STATIC `1x3x640x640` export (its prior counts 6400/1600/400 are
-      // exactly (640/stride)^2), so the frame must be that exact square: a `fit` letterbox is a
-      // shape error, and even a 640x480 frame would misalign the prior grid. The plate pass below
-      // has always needed the same treatment.
-      autoBoxes = await detectBoxes(ort, drawable, {
-        session: face,
-        maxPx: REDACTION_DETECT_MAX_PX,
-        mode: 'square',
-        kind: 'face',
-        budgetMs: budget * 2,
+      const outcome = await detectWithRecovery(drawable, {
+        // One deadline for the whole step, shared by every attempt (see `detectWithRecovery`).
+        deadlineAt: detectStartedAt + budget * 2,
       });
-      if (plate) {
-        const plateBoxes = await detectBoxes(ort, drawable, {
-          session: plate,
-          maxPx: REDACTION_PLATE_DETECT_MAX_PX,
-          mode: 'square',
-          kind: 'plate',
-          budgetMs: budget * 2,
-        });
-        autoBoxes = [...autoBoxes, ...plateBoxes];
-      }
+      attempts = outcome.attempts;
       detectMs = now() - detectStartedAt;
-      // Detection overran by more than the budget promises, so say so instead of quietly
-      // pretending the photo was fully checked.
-      if (detectMs > budget * 2) {
+      if (outcome.kind === 'ok') {
+        autoBoxes = outcome.boxes;
+        // Detection overran by more than the budget promises, so say so instead of quietly
+        // pretending the photo was fully checked.
+        if (detectMs > budget * 2) skipReason = 'budget_exceeded';
+      } else if (outcome.kind === 'no_session') {
+        skipReason = cold ? 'models_unavailable' : 'detect_failed';
+        failureDetail = 'no_session';
+      } else if (outcome.error) {
+        throw outcome.error;
+      } else {
+        // Not even one attempt fitted inside the deadline: an overrun, and the citizen hears it.
         skipReason = 'budget_exceeded';
       }
     }
@@ -337,6 +482,7 @@ export async function redactPhoto(
         detectMs,
         drawMs,
         cold,
+        attempts,
         outcome: 'unsupported',
         error: errorName(err),
       });
@@ -350,8 +496,26 @@ export async function redactPhoto(
 
     if (boxes.length === 0) {
       const outcome = skipReason ?? 'no_detections';
-      logRedaction({ faces: 0, plates: 0, style, detectMs, drawMs: 0, cold, outcome, error: failureDetail });
-      return { applied: false, reason: outcome, detail: failureDetail };
+      logRedaction({
+        faces: 0,
+        plates: 0,
+        style,
+        detectMs,
+        drawMs: 0,
+        cold,
+        attempts,
+        outcome,
+        error: failureDetail,
+      });
+      return {
+        applied: false,
+        reason: outcome,
+        detail: failureDetail,
+        // A rebuilt session that failed again is a device this step cannot serve, not a photo to
+        // retry: the gate turns that into an advisory under `best_effort` and a block under
+        // `require`, instead of a "Retry Step" that repeats the same call.
+        recovered: attempts > 1,
+      };
     }
 
     // Once detection has returned, the expensive half is already paid for: drawing at a
@@ -370,6 +534,7 @@ export async function redactPhoto(
       detectMs,
       drawMs,
       cold,
+      attempts,
       outcome: skipReason ? `applied_after_${skipReason}` : 'applied',
     });
     return { applied: true, detections: boxes, canvas: drawn.canvas };
@@ -382,6 +547,7 @@ export async function redactPhoto(
       detectMs,
       drawMs,
       cold,
+      attempts,
       outcome: 'detect_failed',
       error: errorName(err),
     });

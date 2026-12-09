@@ -1,7 +1,7 @@
 import { IMAGE_PREVIEW_MAX_PX, IMAGE_PREVIEW_QUALITY, IMAGE_UPLOAD_MAX_PX } from './constants';
 
 /**
- * One decode per selection.
+ * One decode per selection, bounded at the decoder.
  *
  * The upload waterfall used to decode the picked file three times (blank check, redaction,
  * compressor), which on a phone means three full bitmaps of a 12 MP photo before anything is
@@ -9,13 +9,27 @@ import { IMAGE_PREVIEW_MAX_PX, IMAGE_PREVIEW_QUALITY, IMAGE_UPLOAD_MAX_PX } from
  * upload ceiling (`IMAGE_UPLOAD_MAX_PX`) — the same size the stored photo is compressed to — so
  * the redaction step and the compressor share one canvas and nothing is resampled twice.
  *
+ * Bounding the *canvas* is not enough: an unbounded decode still materialises the whole frame
+ * (12 MP ≈ 48 MB, 48 MP ≈ 192 MB of RGBA) before the draw can scale it, and that transient peak is
+ * what starves the wasm heap the blur step needs moments later on iOS. So when the caller knows the
+ * selection's displayed size (stage 0 reads it from the same EXIF parse as the GPS), the decoder
+ * itself is given the target through `createImageBitmap`'s resize options; `decodeBounded` reports
+ * whether that actually happened instead of assuming the platform honoured the request.
+ *
  * `createImageBitmap(blob, { imageOrientation: 'from-image' })` is the explicit way to ask for
- * orientation-corrected pixels; the `<img>` fallback covers browsers that reject the option.
+ * orientation-corrected pixels; the `<img>` fallback covers browsers that reject the options.
  */
 export interface WorkingCanvas {
   canvas: HTMLCanvasElement;
   width: number;
   height: number;
+  /**
+   * True when the pixels never existed at a larger size than the upload ceiling — the decode itself
+   * was bounded, not merely the canvas it was drawn into. This is the fact the `[pick]` ledger line
+   * reports, because it is the one that decides whether a 48 MP capture costs 192 MB of transient
+   * RGBA (and starves the wasm heap the blur step needs) or ~10 MB.
+   */
+  decodeBounded: boolean;
   /** Releases the canvas memory; the pipeline calls it as soon as compression is done. */
   release: () => void;
 }
@@ -26,6 +40,12 @@ export interface WorkingCanvasOptions {
    * the returned canvas: the bitmap is closed as soon as the bounded frame is drawn.
    */
   source?: ImageBitmap | null;
+  /**
+   * Displayed (EXIF-oriented) size of the selection, when stage 0 knows it. Passing it lets
+   * `createImageBitmap` decode straight to the upload ceiling instead of materialising the whole
+   * frame first; without it the decode stays correct but unbounded.
+   */
+  sourceSize?: { width: number; height: number } | null;
 }
 
 
@@ -33,7 +53,23 @@ interface OrientedSource {
   source: CanvasImageSource;
   width: number;
   height: number;
+  /** False when the browser had to decode the full frame before it could be scaled. */
+  bounded: boolean;
   releaseSource: () => void;
+}
+
+/** Scales a size down to `limit` without ever upscaling; the decode target and the canvas share it. */
+function fitWithin(
+  size: { width: number; height: number },
+  limit: number
+): { width: number; height: number } {
+  const width = Math.max(1, Math.round(size.width));
+  const height = Math.max(1, Math.round(size.height));
+  const scale = Math.min(1, limit / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
 }
 
 function loadImageElement(blob: Blob): Promise<OrientedSource> {
@@ -45,6 +81,8 @@ function loadImageElement(blob: Blob): Promise<OrientedSource> {
         source: image,
         width: image.naturalWidth || image.width,
         height: image.naturalHeight || image.height,
+        // An <img> has no resize target: this path always materialises the whole frame.
+        bounded: false,
         releaseSource: () => {
           image.src = '';
           URL.revokeObjectURL(objectUrl);
@@ -58,14 +96,34 @@ function loadImageElement(blob: Blob): Promise<OrientedSource> {
   });
 }
 
-async function decodeOriented(blob: Blob): Promise<OrientedSource> {
+/**
+ * Decodes the selection once, bounded when the target size is known.
+ *
+ * `resizeWidth`/`resizeHeight` are what keep the peak honest: WebKit decodes a JPEG subsampled to
+ * the requested size, so a 48 MP capture never becomes a 192 MB bitmap on the way to a 1200 px
+ * canvas. A browser that ignores or rejects the options bag still gets the correct result — the
+ * bitmap is simply full-resolution and the draw below scales it, which is why `bounded` is reported
+ * instead of assumed.
+ */
+async function decodeOriented(
+  blob: Blob,
+  target: { width: number; height: number } | null
+): Promise<OrientedSource> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      const bitmap = target
+        ? await createImageBitmap(blob, {
+            imageOrientation: 'from-image',
+            resizeWidth: target.width,
+            resizeHeight: target.height,
+            resizeQuality: 'high',
+          })
+        : await createImageBitmap(blob, { imageOrientation: 'from-image' });
       return {
         source: bitmap,
         width: bitmap.width,
         height: bitmap.height,
+        bounded: target !== null,
         releaseSource: () => bitmap.close(),
       };
     } catch {
@@ -80,6 +138,7 @@ export async function decodeWorkingCanvas(
   maxPx: number = IMAGE_UPLOAD_MAX_PX,
   options: WorkingCanvasOptions = {}
 ): Promise<WorkingCanvas> {
+  const limit = Number.isFinite(maxPx) && maxPx > 0 ? maxPx : IMAGE_UPLOAD_MAX_PX;
   // Reusing a bitmap the caller already decoded (stage 0.5's native probe) keeps a 12 MP HEIC
   // at a single full-resolution decode instead of two.
   const decoded: OrientedSource = options.source
@@ -87,14 +146,13 @@ export async function decodeWorkingCanvas(
         source: options.source,
         width: options.source.width,
         height: options.source.height,
+        bounded: Math.max(options.source.width, options.source.height) <= limit,
         releaseSource: () => options.source?.close(),
       }
-    : await decodeOriented(blob);
+    : await decodeOriented(blob, options.sourceSize ? fitWithin(options.sourceSize, limit) : null);
   try {
-    const limit = Number.isFinite(maxPx) && maxPx > 0 ? maxPx : IMAGE_UPLOAD_MAX_PX;
-    const scale = Math.min(1, limit / Math.max(decoded.width, decoded.height));
-    const width = Math.max(1, Math.round(decoded.width * scale));
-    const height = Math.max(1, Math.round(decoded.height * scale));
+    const scaled = fitWithin({ width: decoded.width, height: decoded.height }, limit);
+    const { width, height } = scaled;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -108,6 +166,7 @@ export async function decodeWorkingCanvas(
       canvas,
       width,
       height,
+      decodeBounded: decoded.bounded,
       release: () => {
         canvas.width = 0;
         canvas.height = 0;

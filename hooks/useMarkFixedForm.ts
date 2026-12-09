@@ -435,7 +435,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setPhotoCheckPhase('verifying');
     // The pipeline owns every stage it re-runs; clear this hook's stage so it cannot override.
     setOwnedStep(null);
-    await runFixPipeline(last.file, last.captureSource);
+    // Same photo, not a new selection: `retryPhotoStages` keeps the form reset (notes, category,
+    // AI suggestions) out of a retry the citizen did not ask to start over.
+    await photoPipeline.retryPhotoStages(last.file, fixPipelineCallbacks());
   };
 
   const handleRemovePhoto = () => {

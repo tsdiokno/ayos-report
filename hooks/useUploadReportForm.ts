@@ -1438,7 +1438,10 @@ export function useUploadReportForm({
     setPhotoCheckPhase('verifying');
     // The pipeline owns every stage it re-runs; clear this hook's stage so it cannot override.
     setOwnedStep(null);
-    await runPhotoPipeline(last.file, last.captureSource);
+    // `retryPhotoStages` (not `processSelectedPhoto`): this is the same photo, so the pass must not
+    // announce a fresh selection — that path resets the form and would delete the description the
+    // citizen already wrote for the photo they never replaced.
+    await primaryPipeline.retryPhotoStages(last.file, photoPipelineCallbacks(last.captureSource));
   };
 
   const executeReportSubmission = async () => {

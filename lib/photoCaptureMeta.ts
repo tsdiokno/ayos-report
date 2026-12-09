@@ -24,6 +24,17 @@ export interface PhotoCaptureMeta {
   orientation: number | null;
   /** Plausible DateTimeOriginal as an ISO string when present. */
   capturedAt: string | null;
+  /**
+   * Displayed (EXIF-oriented) pixel size when EXIF states it, otherwise null.
+   *
+   * Stage 0.75 uses it to ask the browser for a *bounded* decode: `createImageBitmap` without a
+   * resize target materialises the whole frame (12 MP ≈ 48 MB, 48 MP ≈ 192 MB of RGBA) before the
+   * 1200 px working canvas is drawn from it, and that peak is what starves the wasm heap the
+   * redaction step needs moments later. It comes from the same EXIF parse as the GPS, so knowing
+   * the size costs no extra read.
+   */
+  pixelWidth: number | null;
+  pixelHeight: number | null;
   /** True when at least one EXIF field was read. */
   exifReadable: boolean;
   reason: PhotoCaptureReason;
@@ -132,9 +143,17 @@ interface ExifTags {
   gps: { lat: number; lng: number } | null;
   orientation: number | null;
   capturedAt: string | null;
+  pixelWidth: number | null;
+  pixelHeight: number | null;
 }
 
-const EMPTY_EXIF_TAGS: ExifTags = { gps: null, orientation: null, capturedAt: null };
+const EMPTY_EXIF_TAGS: ExifTags = {
+  gps: null,
+  orientation: null,
+  capturedAt: null,
+  pixelWidth: null,
+  pixelHeight: null,
+};
 
 function hasExifTags(tags: ExifTags): boolean {
   return Boolean(tags.gps) || tags.orientation !== null || tags.capturedAt !== null;
@@ -162,10 +181,30 @@ const STAGE0_EXIF_OPTIONS = {
     'GPSLatitude',
     'GPSLongitudeRef',
     'GPSLongitude',
+    // Displayed pixel size, so the decode can be bounded instead of allocating the whole frame.
+    // Free here: `pick` filters the one parse that already runs.
+    'ExifImageWidth',
+    'ExifImageHeight',
+    'ImageWidth',
+    'ImageHeight',
+    'PixelXDimension',
+    'PixelYDimension',
   ],
   translateValues: false,
   reviveValues: false,
 };
+
+/** First positive, finite number among the tags a container may use for one dimension. */
+function readDimension(
+  parsed: Record<string, unknown> | undefined,
+  tags: readonly string[]
+): number | null {
+  for (const tag of tags) {
+    const value = parsed?.[tag];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.round(value);
+  }
+  return null;
+}
 
 /** One parser pass over the original file; used for the first read and the retry. */
 async function readExifTags(exifr: ExifrModule, file: File): Promise<ExifTags> {
@@ -196,6 +235,16 @@ async function readExifTags(exifr: ExifrModule, file: File): Promise<ExifTags> {
       gps,
       orientation,
       capturedAt: normalizeCapturedAt(parsed?.['DateTimeOriginal']),
+      pixelWidth: readDimension(parsed, [
+        'ExifImageWidth',
+        'PixelXDimension',
+        'ImageWidth',
+      ]),
+      pixelHeight: readDimension(parsed, [
+        'ExifImageHeight',
+        'PixelYDimension',
+        'ImageHeight',
+      ]),
     };
   } catch (err) {
     console.warn('EXIF read failed, using JPEG fallback:', err);
@@ -269,11 +318,17 @@ export async function extractPhotoCaptureMeta(file: File): Promise<PhotoCaptureM
       ? 'no_exif_segment'
       : 'reader_unavailable';
 
+  // EXIF states the camera's own axes; orientations 5-8 are the rotated ones, so the size the
+  // citizen sees (and every stage after this one measures) is the swapped pair.
+  const rotated = tags.orientation !== null && tags.orientation >= 5 && tags.orientation <= 8;
+
   return {
     container,
     gps,
     orientation: tags.orientation,
     capturedAt: tags.capturedAt,
+    pixelWidth: rotated ? tags.pixelHeight : tags.pixelWidth,
+    pixelHeight: rotated ? tags.pixelWidth : tags.pixelHeight,
     exifReadable,
     reason: container === 'other' && !exifReadable ? 'unsupported_format' : reason,
   };

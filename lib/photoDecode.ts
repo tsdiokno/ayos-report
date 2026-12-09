@@ -127,10 +127,16 @@ interface NativeProbeResult {
   bitmap: ImageBitmap | null;
 }
 
-async function probeNativeDecode(file: Blob): Promise<NativeProbeResult> {
+async function probeNativeDecode(
+  file: Blob,
+  sourceSize?: { width: number; height: number } | null
+): Promise<NativeProbeResult> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await withDeadline(createImageBitmap(file), HEIC_NATIVE_PROBE_TIMEOUT_MS);
+      const bitmap = await withDeadline(
+        createImageBitmap(file, nativeProbeOptions(sourceSize)),
+        HEIC_NATIVE_PROBE_TIMEOUT_MS
+      );
       if (bitmap !== TIMEOUT) {
         if (bitmap.width > 0 && bitmap.height > 0) return { ok: true, bitmap };
         bitmap.close();
@@ -142,6 +148,27 @@ async function probeNativeDecode(file: Blob): Promise<NativeProbeResult> {
     }
   }
   return { ok: await probeWithImageElement(file), bitmap: null };
+}
+
+/**
+ * Decode options for the probe, bounded to the upload ceiling when stage 0 knows the size.
+ *
+ * The probe's bitmap is *kept* and handed to stage 0.75, so an unbounded probe holds a 12 MP
+ * (~48 MB) or 48 MP (~192 MB) frame across the blank check and the blur setup. Asking for the
+ * ceiling up front means the kept frame is the one the pipeline would have drawn anyway, and the
+ * transient peak that starves the wasm heap never exists.
+ */
+function nativeProbeOptions(
+  sourceSize?: { width: number; height: number } | null
+): ImageBitmapOptions | undefined {
+  if (!sourceSize || !(sourceSize.width > 0) || !(sourceSize.height > 0)) return undefined;
+  const scale = Math.min(1, IMAGE_UPLOAD_MAX_PX / Math.max(sourceSize.width, sourceSize.height));
+  return {
+    imageOrientation: 'from-image',
+    resizeWidth: Math.max(1, Math.round(sourceSize.width * scale)),
+    resizeHeight: Math.max(1, Math.round(sourceSize.height * scale)),
+    resizeQuality: 'high',
+  };
 }
 
 
@@ -293,7 +320,11 @@ function toJpegFileName(name: string): string {
  */
 export async function prepareDecodablePhoto(
   file: File,
-  options: { container?: PhotoContainerFormat } = {}
+  options: {
+    container?: PhotoContainerFormat;
+    /** Displayed size from stage 0, so the native probe decodes at the upload ceiling. */
+    sourceSize?: { width: number; height: number } | null;
+  } = {}
 ): Promise<PreparedPhoto> {
   const container = options.container ?? (await detectImageContainer(file));
 
@@ -310,7 +341,7 @@ export async function prepareDecodablePhoto(
 
   // Safari (and every iOS browser) decodes HEIC natively: never download the decoder. The probe
   // keeps the frame it drew, so stage 0.75 does not decode the same photo a second time.
-  const probe = await probeNativeDecode(file);
+  const probe = await probeNativeDecode(file, options.sourceSize);
   if (probe.ok) {
     return {
       ok: true,

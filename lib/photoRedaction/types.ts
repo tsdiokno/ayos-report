@@ -69,6 +69,15 @@ export type RedactionOutcome =
        * field (`lib/failureManifest.ts`).
        */
       detail?: string;
+      /**
+       * True when the step already rebuilt the detector session and retried the failed pass.
+       *
+       * A tap cannot fix what a fresh session could not, so the pipeline stops offering the step
+       * retry and lets `REDACTION_POLICY` decide (see `decideRedactionGate`): `best_effort` keeps
+       * the photo with the advisory, `require` blocks as non-retryable. Without this flag a device
+       * whose wasm kernel cannot run the detector at all would be stuck at Stage 1 forever.
+       */
+      recovered?: boolean;
     };
 
 /** What the upload hook stores and the UI reads (`'applied'` or one of the skip reasons). */

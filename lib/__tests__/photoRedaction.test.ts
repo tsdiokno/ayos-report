@@ -217,6 +217,25 @@ describe('redaction gate', () => {
       retryable: false,
     });
   });
+
+  /**
+   * A failure the step already retried on a freshly built session cannot be fixed by a tap, so
+   * `best_effort` must let the photo through: otherwise a device whose wasm kernel refuses the
+   * detector can never post a report, which is worse than the announced unredacted advisory.
+   */
+  it('stops offering a retry once the step exhausted its own recovery', () => {
+    for (const reason of detectionReasons) {
+      expect(decideRedactionGate({ applied: false, reason, recovered: true }, 'best_effort')).toEqual({
+        action: 'allow',
+        unredacted: true,
+      });
+      expect(decideRedactionGate({ applied: false, reason, recovered: true }, 'require')).toEqual({
+        action: 'block',
+        reason,
+        retryable: false,
+      });
+    }
+  });
 });
 
 describe('square detect frame (static-input detectors)', () => {

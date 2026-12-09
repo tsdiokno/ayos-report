@@ -328,7 +328,17 @@ export function usePhotoUploadPipeline() {
       // never have to convert the file by hand, so transcode it here and keep the
       // original bytes for the savings stat.
       setIsPreparingImage(true);
-      const prepared = await prepareDecodablePhoto(file, { container: captureMeta.container });
+      // The size stage 0 already read lets both decodes below ask the browser for the upload
+      // ceiling instead of materialising the whole frame first: a 48 MP capture is ~192 MB of
+      // transient RGBA, and that peak is what starves the wasm heap the blur step needs next.
+      const sourceSize =
+        captureMeta.pixelWidth && captureMeta.pixelHeight
+          ? { width: captureMeta.pixelWidth, height: captureMeta.pixelHeight }
+          : null;
+      const prepared = await prepareDecodablePhoto(file, {
+        container: captureMeta.container,
+        sourceSize,
+      });
       if (prepared.ok && prepared.nativeBitmap) nativeBitmap = prepared.nativeBitmap;
       if (!isCurrent()) return;
       const preparedAt = nowMs();
@@ -362,6 +372,7 @@ export function usePhotoUploadPipeline() {
       // Stage 0.75: decode once and share the canvas with redaction and compression.
       working = await decodeWorkingCanvas(stage1File, IMAGE_UPLOAD_MAX_PX, {
         source: nativeBitmap,
+        sourceSize,
       });
       nativeBitmap = null; // the working canvas owns the pixels now
       if (!isCurrent()) return;
@@ -495,11 +506,20 @@ export function usePhotoUploadPipeline() {
 
       const redaction = buildRedactionRecord(outcome, status, coldStart);
       const gate = decideRedactionGate(outcome ?? { applied: false, reason: 'disabled' });
+      /**
+       * True when the blur already rebuilt its session and retried this photo inside the step. A
+       * tap cannot fix what a fresh session could not, so the failure stops halting the waterfall
+       * and `decideRedactionGate` decides — which is what keeps an iPhone whose wasm kernel
+       * refuses the detector from being unable to post at all.
+       */
+      const recovered = outcome !== null && !outcome.applied && Boolean(outcome.recovered);
       // A retryable failure on a warm setup is this photo's problem, not the download the citizen
       // already waited through: it halts the waterfall below and the trace records a failed step.
-      // A setup that never completed here (not warm) and `unsupported` (no canvas at all) keep the
-      // best-effort advisory, because a retry would fail in exactly the same way.
-      const haltsForRetry = isRedactionWarm() && isRetryableRedactionFailure(status);
+      // A setup that never completed here (not warm), `unsupported` (no canvas at all) and a
+      // failure that already exhausted its own recovery keep the best-effort advisory, because a
+      // retry would fail in exactly the same way.
+      const haltsForRetry =
+        isRedactionWarm() && isRetryableRedactionFailure(status) && !recovered;
       setRedactionStatus(status);
       setRedactionRecord(redaction);
       const redactedAt = nowMs();
@@ -653,7 +673,9 @@ export function usePhotoUploadPipeline() {
       console.info(
         `[pick] container=${captureMeta.container} dismiss=${Math.round(dismissedAt - pickAt)}ms ` +
           `exif=${Math.round(exifAt - dismissedAt)}ms probe=${Math.round(preparedAt - exifAt)}ms ` +
-          `decode=${Math.round(decodedAt - preparedAt)}ms preview=${Math.round(previewAt - decodedAt)}ms ` +
+          `decode=${Math.round(decodedAt - preparedAt)}ms bounded=${
+            working.decodeBounded ? 1 : 0
+          } preview=${Math.round(previewAt - decodedAt)}ms ` +
           `blank=${Math.round(blankAt - previewAt)}ms redact=${Math.round(redactedAt - blankAt)}ms ` +
           `gate=${gateMs}ms compress=${Math.round(compressedAt - compressStartedAt)}ms`
       );

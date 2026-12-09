@@ -44,7 +44,7 @@ export function isRetryableRedactionFailure(status: RedactionStatus): boolean {
 }
 
 export function decideRedactionGate(
-  outcome: Pick<RedactionOutcome, 'applied'> & { reason?: RedactionSkipReason },
+  outcome: Pick<RedactionOutcome, 'applied'> & { reason?: RedactionSkipReason; recovered?: boolean },
   policy: RedactionPolicy = REDACTION_POLICY
 ): RedactionGate {
   if (outcome.applied) return { action: 'allow', unredacted: false };
@@ -54,6 +54,15 @@ export function decideRedactionGate(
   // photo unpostable; `no_detections` means the step did run.
   if (RESOLVED_REASONS.includes(reason)) {
     return { action: 'allow', unredacted: reason === 'disabled' };
+  }
+
+  // The step already rebuilt the detector and retried this failure, so a tap cannot fix it: this
+  // client simply cannot blur, which is the one thing `best_effort` is for. `require` still blocks,
+  // but as a non-retryable block so the citizen is not offered a loop that always fails.
+  if (outcome.recovered) {
+    return policy === 'best_effort'
+      ? { action: 'allow', unredacted: true }
+      : { action: 'block', reason, retryable: false };
   }
 
   if (policy === 'best_effort') return { action: 'allow', unredacted: true };
