@@ -9,7 +9,12 @@ import {
 import { decodeYuNetOutputs, sigmoid, type YuNetTensor } from '@/lib/photoRedaction/yunet';
 import { decodePlateOutputs, type PlateTensor } from '@/lib/photoRedaction/plates';
 import { decideRedactionGate } from '@/lib/photoRedaction/gate';
-import type { RedactionBox, RedactionSkipReason } from '@/lib/photoRedaction/types';
+import { describeRedactionFacts } from '@/lib/photoRedaction/notices';
+import type {
+  RedactionBox,
+  RedactionRecord,
+  RedactionSkipReason,
+} from '@/lib/photoRedaction/types';
 
 function box(partial: Partial<RedactionBox>): RedactionBox {
   return { kind: 'face', score: 0.9, x: 0, y: 0, w: 10, h: 10, ...partial };
@@ -339,5 +344,52 @@ describe('plate output decoding', () => {
     expect(boxes).toHaveLength(1);
     expect(boxes[0].w).toBeLessThanOrEqual(40);
     expect(boxes[0].x + boxes[0].w).toBeLessThanOrEqual(640);
+  });
+});
+
+/**
+ * The facts string is what a citizen copies when the blur fails (`lib/failureManifest.ts` renders
+ * it under the preview). Without it no reference row renders at all, so its contents are pinned:
+ * verdict, counts and the thrown error class — never a message, a byte or a coordinate.
+ */
+describe('redaction failure facts', () => {
+  const record = (partial: Partial<RedactionRecord> = {}): RedactionRecord => ({
+    status: 'applied',
+    faces: 0,
+    plates: 0,
+    detector: 'yunet',
+    coldStart: false,
+    ...partial,
+  });
+
+  it('names the status, the counts and the thrown error class', () => {
+    expect(describeRedactionFacts(record({ status: 'detect_failed', detail: 'RuntimeError' }))).toBe(
+      'status=detect_failed faces=0 plates=0 err=RuntimeError'
+    );
+    expect(describeRedactionFacts(record({ status: 'budget_exceeded', plates: 1 }))).toBe(
+      'status=budget_exceeded faces=0 plates=1'
+    );
+  });
+
+  it('names the failed dependency only while the models are unavailable', () => {
+    expect(
+      describeRedactionFacts(record({ status: 'models_unavailable' }), 'runtime_unavailable')
+    ).toBe('status=models_unavailable faces=0 plates=0 setup=runtime_unavailable');
+    // A setup reason beside a resolved status would tell a second, contradictory story.
+    expect(describeRedactionFacts(record({ faces: 2 }), 'network')).toBe(
+      'status=applied faces=2 plates=0'
+    );
+    expect(
+      describeRedactionFacts(record({ status: 'models_unavailable' }), 'weights_missing')
+    ).toContain('setup=weights_missing');
+  });
+
+  it('carries no byte count, coordinate, key or token', () => {
+    const line = describeRedactionFacts(
+      record({ status: 'models_unavailable', detail: 'AbortError' }),
+      'network'
+    );
+    expect(line).toBe('status=models_unavailable faces=0 plates=0 setup=network err=AbortError');
+    expect(line).not.toMatch(/bytes|lat=|lng=|r2|token/i);
   });
 });

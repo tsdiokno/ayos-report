@@ -59,7 +59,17 @@ export type RedactionSkipReason =
 
 export type RedactionOutcome =
   | { applied: true; detections: RedactionBox[]; canvas: HTMLCanvasElement }
-  | { applied: false; reason: RedactionSkipReason };
+  | {
+      applied: false;
+      reason: RedactionSkipReason;
+      /**
+       * The thrown error's *class name* (`RuntimeError`, `DetectBudgetExceededError`, …), never
+       * its message: the message can embed payload-ish detail, while the class is the one fact
+       * that makes a copied failure report diagnosable. Allow-listed like every other manifest
+       * field (`lib/failureManifest.ts`).
+       */
+      detail?: string;
+    };
 
 /** What the upload hook stores and the UI reads (`'applied'` or one of the skip reasons). */
 export type RedactionStatus = 'applied' | RedactionSkipReason;
@@ -77,5 +87,11 @@ export interface RedactionRecord {
   detector: string;
   /** True when this run paid the one-time model fetch (cold session). */
   coldStart: boolean;
+  /**
+   * Error class behind a failure (see `RedactionOutcome`). Carried on the record so the
+   * best-effort advisory — the case where the photo continues — can still offer a copiable
+   * report; it is stripped by `AnalyzePhotoRequestSchema` and never reaches storage.
+   */
+  detail?: string;
 }
 

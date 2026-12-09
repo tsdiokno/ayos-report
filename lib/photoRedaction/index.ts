@@ -19,6 +19,7 @@ import {
   REDACTION_STYLE,
   REDACTION_WARM_BUDGET_MS,
 } from '@/lib/constants';
+import { withTimeout } from '@/lib/asyncTimeout';
 import {
   buildLetterboxCanvas,
   canvasToNchw,
@@ -33,7 +34,7 @@ import {
   planRedactionFrame,
   type DetectFrameMode,
 } from './geometry';
-import { getFaceSession, getOrtRuntime, getPlateSession } from './models';
+import { getFaceSession, getOrtRuntime, getPlateSession, resetRedactionSessions } from './models';
 import { decodePlateOutputs, type PlateTensor } from './plates';
 import { ensureRedactionReady, isRedactionWarm } from './preload';
 import { decodeYuNetOutputs, type YuNetTensor } from './yunet';
@@ -58,6 +59,7 @@ export type {
 export type { RedactionSetupSnapshot } from './preload';
 export {
   ensureRedactionReady,
+  getRedactionSetupFailure,
   getRedactionSetupSnapshot,
   isRedactionWarm,
   redactionSetupFailureStatus,
@@ -97,6 +99,20 @@ interface DetectorSpec {
   maxPx: number;
   mode: DetectFrameMode;
   kind: Extract<RedactionKind, 'face' | 'plate'>;
+  /** Hard bound on the inference itself; losing the race is `budget_exceeded`, not a failure. */
+  budgetMs: number;
+}
+
+/**
+ * Detection overran its bound. Distinct from an inference failure on purpose: the run was cut
+ * short rather than failing outright, so the pipeline reports `budget_exceeded` (retryable on the
+ * same photo) and the copied report names the budget instead of blaming the detector.
+ */
+class DetectBudgetExceededError extends Error {
+  constructor() {
+    super('Redaction detection overran its budget');
+    this.name = 'DetectBudgetExceededError';
+  }
 }
 
 function now(): number {
@@ -144,8 +160,11 @@ async function resolveDetectors(): Promise<{
 
   let face = await getFaceSession();
   if (!face) {
-    // One retry with a fresh session inside the same selection: a dropped weights fetch is the
-    // usual cause, and retrying costs less than asking the citizen to re-pick the photo.
+    // One repair inside the same selection: a session that never built (a timed-out compile, a
+    // dropped weights fetch) is client state a rebuild can fix, and retrying costs less than
+    // asking the citizen to re-pick the photo. The reset is what makes this a *real* retry —
+    // `ensureRedactionReady()` alone answers `true` for a warm flag whose session is gone.
+    resetRedactionSessions();
     await ensureRedactionReady();
     face = await getFaceSession();
   }
@@ -177,7 +196,12 @@ async function detectBoxes(
   detectCanvas.height = 0;
 
   const inputName = spec.session.inputNames[0] ?? 'input';
-  const results = await spec.session.run({ [inputName]: input });
+  // Bounded like every other host signal in this pipeline: a wasm inference is a host operation
+  // that can never settle (a trap that swallows its rejection, a tab hidden mid-compile), and an
+  // unbounded await would leave the citizen's spinner running with no error, no ledger line and
+  // no explanation — the one failure mode this file cannot report.
+  const results = await withTimeout(spec.session.run({ [inputName]: input }), spec.budgetMs);
+  if (!results) throw new DetectBudgetExceededError();
   const tensors = Object.entries(results).map(([name, tensor]) => ({
     name,
     dims: tensor.dims as readonly number[],
@@ -231,24 +255,31 @@ export async function redactPhoto(
 
   const cold = !isRedactionWarm();
   const budget = cold ? REDACTION_COLD_BUDGET_MS : REDACTION_WARM_BUDGET_MS;
-  const startedAt = now();
   let detectMs = 0;
   let drawMs = 0;
+  /** Detect-pass clock; `null` until the detectors and the source are ready (see below). */
+  let detectStartedAt: number | null = null;
   /** Why auto-detection produced nothing; `null` means it ran. */
   let skipReason: RedactionSkipReason | null = null;
   let autoBoxes: RedactionBox[] = [];
   let drawable: DrawableSource | null = null;
-  /** Error class for the `[redaction]` ledger line; never the message. */
+  /** Error class for the `[redaction]` ledger line and the copied report; never the message. */
   let failureDetail: string | undefined;
 
   try {
     const { ort, face, plate } = await resolveDetectors();
     if (!ort || !face) {
       // Without a warm setup this is the download the citizen is still waiting on; with one it is
-      // a broken client state a retry can rebuild, so the copy must not blame the setup.
+      // a broken client state whose rebuild already failed above, so the copy must not blame the
+      // setup — the report names the missing session instead.
       skipReason = cold ? 'models_unavailable' : 'detect_failed';
+      failureDetail = 'no_session';
     } else {
       drawable = await loadDrawableSource(source);
+      // The detect budget starts HERE. Building a session, importing the runtime and decoding the
+      // source are setup costs this step does not own; charging them to detection is what turned a
+      // slow first compile into `budget_exceeded` on a photo that was perfectly fine.
+      detectStartedAt = now();
       // The shipped detector is a STATIC `1x3x640x640` export (its prior counts 6400/1600/400 are
       // exactly (640/stride)^2), so the frame must be that exact square: a `fit` letterbox is a
       // shape error, and even a 640x480 frame would misalign the prior grid. The plate pass below
@@ -258,6 +289,7 @@ export async function redactPhoto(
         maxPx: REDACTION_DETECT_MAX_PX,
         mode: 'square',
         kind: 'face',
+        budgetMs: budget * 2,
       });
       if (plate) {
         const plateBoxes = await detectBoxes(ort, drawable, {
@@ -265,10 +297,11 @@ export async function redactPhoto(
           maxPx: REDACTION_PLATE_DETECT_MAX_PX,
           mode: 'square',
           kind: 'plate',
+          budgetMs: budget * 2,
         });
         autoBoxes = [...autoBoxes, ...plateBoxes];
       }
-      detectMs = now() - startedAt;
+      detectMs = now() - detectStartedAt;
       // Detection overran by more than the budget promises, so say so instead of quietly
       // pretending the photo was fully checked.
       if (detectMs > budget * 2) {
@@ -278,9 +311,18 @@ export async function redactPhoto(
   } catch (err) {
     console.warn('[redaction] detection failed (best effort):', err);
     failureDetail = errorName(err);
+    // Still report the time the pass actually spent: a run cut short by the bound must show the
+    // bound in the ledger line, not `detectMs=0`.
+    if (detectStartedAt !== null) detectMs = now() - detectStartedAt;
+    // An overrun is this photo's cost, not a broken detector: the run was cut short by the
+    // bound rather than failing outright, so it is reported separately and retried as such.
     // A throw on a warm setup is this photo's inference, not the setup download: retrying is
     // worthwhile and the pipeline will offer exactly that instead of paying for Stage 2/3.
-    skipReason = cold ? 'models_unavailable' : 'detect_failed';
+    skipReason = err instanceof DetectBudgetExceededError
+      ? 'budget_exceeded'
+      : cold
+        ? 'models_unavailable'
+        : 'detect_failed';
   }
 
   if (!drawable) {
@@ -298,7 +340,7 @@ export async function redactPhoto(
         outcome: 'unsupported',
         error: errorName(err),
       });
-      return { applied: false, reason: 'unsupported' };
+      return { applied: false, reason: 'unsupported', detail: errorName(err) };
     }
   }
 
@@ -309,12 +351,12 @@ export async function redactPhoto(
     if (boxes.length === 0) {
       const outcome = skipReason ?? 'no_detections';
       logRedaction({ faces: 0, plates: 0, style, detectMs, drawMs: 0, cold, outcome, error: failureDetail });
-      return { applied: false, reason: outcome };
+      return { applied: false, reason: outcome, detail: failureDetail };
     }
 
     // Once detection has returned, the expensive half is already paid for: drawing at a
     // smaller ceiling is how an over-budget run still delivers a redacted photo.
-    const drawMaxPx = now() - startedAt > budget ? IMAGE_UPLOAD_MAX_PX : REDACTION_DRAW_MAX_PX;
+    const drawMaxPx = detectMs > budget ? IMAGE_UPLOAD_MAX_PX : REDACTION_DRAW_MAX_PX;
     const drawStartedAt = now();
     const drawn = await renderRedactedPhoto(drawTarget, boxes, style, {
       maxPx: drawMaxPx,
@@ -343,7 +385,7 @@ export async function redactPhoto(
       outcome: 'detect_failed',
       error: errorName(err),
     });
-    return { applied: false, reason: 'detect_failed' };
+    return { applied: false, reason: 'detect_failed', detail: errorName(err) };
   } finally {
     drawTarget.release();
   }

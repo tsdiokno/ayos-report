@@ -18,7 +18,9 @@ import {
   getOrtRuntime,
   getOrtRuntimeFiles,
   getPlateSession,
+  hasFaceSession,
   ortRuntimeFiles,
+  resetRedactionSessions,
 } from './models';
 import type { RedactionStatus } from './types';
 
@@ -111,6 +113,17 @@ export function ensureRedactionReady(): Promise<boolean> {
 
 /** Starts (or joins) the forced download of every client-side redaction dependency. */
 export function startRedactionPreload(): Promise<boolean> {
+  // A warm flag has to describe a live detector session. A build that timed out *after* `ready`
+  // was published leaves the flag standing for a capability this client no longer has — and
+  // because the retained `runPromise` would answer `true` for it, both the pipeline's own retry
+  // and the citizen's "Retry Step" would be no-ops: the same blur failure on every photo. Repair
+  // by rebuilding from the bytes already in memory instead of reporting a success nobody has.
+  if (ready && !hasFaceSession()) {
+    ready = false;
+    runPromise = null;
+    resetRedactionSessions();
+    publish({ phase: 'idle', percent: 0, loadedBytes: 0, totalBytes: 0, failure: undefined });
+  }
   if (ready) return Promise.resolve(true);
   if (runPromise) return runPromise;
   if (typeof window === 'undefined' || typeof fetch !== 'function') return Promise.resolve(false);
@@ -296,4 +309,14 @@ async function runPreload(): Promise<boolean> {
  */
 export function redactionSetupFailureStatus(): RedactionStatus {
   return snapshot.failure === 'weights_missing' ? 'disabled' : 'models_unavailable';
+}
+
+/**
+ * Why the last setup run failed, for the failure manifest. `null` when it never failed.
+ *
+ * Allow-listed by construction (three fixed reasons), so the pipeline can put it in a copied
+ * report without widening what the citizen already shared.
+ */
+export function getRedactionSetupFailure(): RedactionSetupFailure | null {
+  return snapshot.failure ?? null;
 }

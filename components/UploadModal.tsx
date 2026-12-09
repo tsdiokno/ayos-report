@@ -137,7 +137,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             overlay={form.photoOverlay}
             onRetryStep={form.handleRetryPhotoStep}
             imageSizeKb={form.imageSizeKb}
-            failureReport={form.photoFailureReport}
+            failureReport={form.photoReferenceReport}
             onFileChange={form.handleFileChange}
             onPresetSelect={form.handlePresetSelect}
           />

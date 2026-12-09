@@ -45,6 +45,9 @@ export interface OrtRuntimeFiles {
 let runtimePromise: Promise<OrtModule | null> | null = null;
 let faceSessionPromise: Promise<OrtSession | null> | null = null;
 let plateSessionPromise: Promise<OrtSession | null> | null = null;
+/** The sessions that actually resolved, so "is this client still able to blur?" is answerable. */
+let faceSession: OrtSession | null = null;
+let plateSession: OrtSession | null = null;
 let runtimeFiles: OrtRuntimeFiles | null = null;
 
 async function loadRuntime(): Promise<OrtModule | null> {
@@ -135,6 +138,7 @@ export function getFaceSession(): Promise<OrtSession | null> {
   return faceSessionPromise.then((session) => {
     // Retry on the next selection instead of caching a failure for the session.
     if (!session) faceSessionPromise = null;
+    else faceSession = session;
     return session;
   });
 }
@@ -150,6 +154,31 @@ export function getPlateSession(): Promise<OrtSession | null> {
   }
   return plateSessionPromise.then((session) => {
     if (!session) plateSessionPromise = null;
+    else plateSession = session;
     return session;
   });
+}
+
+/**
+ * True when a detector session is already built. Never triggers a fetch or a compile, so the
+ * setup can ask "is the blur still able to run?" without paying for the answer.
+ *
+ * This is the fact `isRedactionWarm()` cannot supply on its own: a session build that timed out
+ * after the setup published `ready` leaves the warm flag describing a capability the client no
+ * longer has, and the retry the citizen is offered would then be a no-op forever.
+ */
+export function hasFaceSession(): boolean {
+  return faceSession !== null;
+}
+
+/**
+ * Drops both session promises (and the resolved sessions), keeping the downloaded bytes: the
+ * weights are still in memory, so a rebuild re-compiles instead of re-downloading. Callers must
+ * also clear their own `ready` flag — that flag belongs to `./preload`.
+ */
+export function resetRedactionSessions(): void {
+  faceSessionPromise = null;
+  plateSessionPromise = null;
+  faceSession = null;
+  plateSession = null;
 }

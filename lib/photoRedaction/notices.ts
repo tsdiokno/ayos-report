@@ -70,3 +70,30 @@ export function describeRedactionOutcome(record: RedactionRecord | null): string
   return 'We could not blur every private detail automatically on this photo.';
 }
 
+/**
+ * Allow-listed facts for a copied failure report: the technical sibling of the notice above, read
+ * from the same record.
+ *
+ * One function because three callers need the same sentence — the `[redaction]` trace entry, the
+ * step error that halts the waterfall, and the advisory shown when the photo continues anyway. A
+ * second copy would drift on the field order and on which facts are safe to publish.
+ *
+ * `setup` names the dependency the setup step could not get (`runtime_unavailable`, `network`)
+ * and is only relevant while the status already says the models were unavailable. Never a
+ * message, a byte count or a coordinate: a copied report must not widen what was shared.
+ */
+export function describeRedactionFacts(
+  record: RedactionRecord,
+  setup?: string | null
+): string {
+  return [
+    `status=${record.status}`,
+    `faces=${record.faces}`,
+    `plates=${record.plates}`,
+    record.status === 'models_unavailable' && setup ? `setup=${setup}` : null,
+    record.detail ? `err=${record.detail}` : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+

@@ -27,6 +27,7 @@ import { prepareDecodablePhoto } from '@/lib/photoDecode';
 import { awaitPickerDismissal } from '@/lib/selectionHandoff';
 import {
   ensureRedactionReady,
+  getRedactionSetupFailure,
   getRedactionSetupSnapshot,
   isRedactionWarm,
   redactPhoto,
@@ -39,7 +40,7 @@ import {
   type RedactionStatus,
 } from '@/lib/photoRedaction';
 import { decideRedactionGate, isRetryableRedactionFailure } from '@/lib/photoRedaction/gate';
-import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { describeRedactionFacts, describeRedactionStatus } from '@/lib/photoRedaction/notices';
 
 import type { ModerationErrorCode } from '@/lib/moderation/types';
 import type { PhotoPipelineStep } from '@/lib/photoCheckPhase';
@@ -61,6 +62,13 @@ export interface PhotoRejectionMeta {
   code?: ModerationErrorCode;
   /** Keep the staged photo and offer a retry instead of dropping it. */
   keepPhoto?: boolean;
+  /**
+   * Allow-listed technical fact for the copied failure report (`lib/failureManifest.ts`): the
+   * verdict, code, counts or error class that makes a client-side failure diagnosable. Without
+   * it `createFailureFacts` returns `null` and no reference row renders — which is exactly the
+   * gap this field closes for every stage that runs on the device.
+   */
+  detail?: string;
 }
 
 export interface PhotoPipelineCallbacks {
@@ -98,6 +106,9 @@ function buildRedactionRecord(
     plates,
     detector: status === 'applied' || status === 'no_detections' ? 'yunet' : 'none',
     coldStart,
+    // The error class travels with the record so the best-effort advisory — the case where the
+    // photo continues — can still offer a copiable report.
+    detail: outcome && !outcome.applied ? outcome.detail : undefined,
   };
 }
 
@@ -331,15 +342,17 @@ export function usePhotoUploadPipeline() {
       if (!prepared.ok) {
         setIsPreparingImage(false);
         replacePreview('');
+        const heicDetail = `decode=heic_unreadable container=${captureMeta.container}`;
         recordStage({
           step: 'validation',
           outcome: 'fail',
           durationMs: preparedAt - pickAt,
-          detail: `container=${captureMeta.container} decode=heic_unreadable`,
+          detail: heicDetail,
         });
         callbacks.onRejected(HEIC_DECODE_FAILED_MESSAGE, {
           stage: 'stage1_quality',
           code: 'VALIDATION_ERROR',
+          detail: heicDetail,
         });
         return;
       }
@@ -378,15 +391,17 @@ export function usePhotoUploadPipeline() {
 
       if (!blankCheck.ok) {
         replacePreview('');
+        const blankDetail = `blank code=${blankCheck.code}`;
         recordStage({
           step: 'validation',
           outcome: 'fail',
           durationMs: blankAt - pickAt,
-          detail: `code=${blankCheck.code}`,
+          detail: blankDetail,
         });
         callbacks.onRejected(blankCheck.message, {
           stage: 'stage1_quality',
           code: blankCheck.code,
+          detail: blankDetail,
         });
         return;
       }
@@ -419,15 +434,27 @@ export function usePhotoUploadPipeline() {
           context: gateContext,
         });
         replacePreview('');
+        // The numbers behind the verdict travel with the rejection: they are what makes a false
+        // reject provable from a copied report instead of re-argued. `[gate]` prints the same
+        // statistics, so the row and the ledger line describe one measurement.
+        const blurDetail = [
+          'gate=client tier=heuristics reason=blur',
+          gateMetrics ? `blurVar=${gateMetrics.laplacianVariance.toFixed(1)}` : null,
+          gateMetrics ? `white=${gateMetrics.whiteFraction.toFixed(2)}` : null,
+          gateMetrics ? `mean=${gateMetrics.meanLuminance.toFixed(1)}` : null,
+        ]
+          .filter(Boolean)
+          .join(' ');
         recordStage({
           step: 'relevance',
           outcome: 'fail',
           durationMs: gateMs,
-          detail: 'gate=client tier=heuristics reason=blur',
+          detail: blurDetail,
         });
         callbacks.onRejected(heuristicTier.rejection.message, {
           stage: 'stage1_quality',
           code: heuristicTier.rejection.code,
+          detail: blurDetail,
         });
         return;
       }
@@ -476,6 +503,12 @@ export function usePhotoUploadPipeline() {
       setRedactionStatus(status);
       setRedactionRecord(redaction);
       const redactedAt = nowMs();
+      // One fact string for the trace and for the copied report: status, counts, the setup reason
+      // and the thrown error class — never a message, a byte or a coordinate.
+      const redactionDetail = describeRedactionFacts(
+        redaction,
+        status === 'models_unavailable' ? getRedactionSetupFailure() : null
+      );
       recordStage({
         step: 'redaction',
         outcome:
@@ -485,7 +518,7 @@ export function usePhotoUploadPipeline() {
               ? 'fail'
               : 'skipped',
         durationMs: redactedAt - blankAt,
-        detail: `status=${status} faces=${redaction.faces} plates=${redaction.plates}`,
+        detail: redactionDetail,
       });
       if (haltsForRetry) {
         // The same overlay every other client-side step shows: the photo is kept, the CTA re-runs
@@ -493,7 +526,7 @@ export function usePhotoUploadPipeline() {
         callbacks.onRejected(
           describeRedactionStatus(status)?.message ??
             'We could not blur this photo. Please try again.',
-          { stage: 'stage1_redaction', keepPhoto: true }
+          { stage: 'stage1_redaction', keepPhoto: true, detail: redactionDetail }
         );
         return;
       }
@@ -503,7 +536,7 @@ export function usePhotoUploadPipeline() {
         callbacks.onRejected(
           describeRedactionStatus(status)?.message ??
             'We could not blur this photo, so it was not uploaded.',
-          { stage: 'stage1_redaction', keepPhoto: true }
+          { stage: 'stage1_redaction', keepPhoto: true, detail: redactionDetail }
         );
         return;
       }
@@ -560,6 +593,7 @@ export function usePhotoUploadPipeline() {
         callbacks.onRejected(gateVerdict.rejection.message, {
           stage: 'stage1_relevance',
           code: gateVerdict.rejection.code,
+          detail: `gate=client verdict=reject code=${gateVerdict.rejection.code}`,
         });
         return;
       }
@@ -585,15 +619,16 @@ export function usePhotoUploadPipeline() {
       // Defense in depth: the compressor already enforces this ceiling.
       if (compressed.compressedSizeBytes > MAX_PRESIGN_IMAGE_BYTES) {
         replacePreview('');
+        const ceilingDetail = `bytes=${compressed.compressedSizeBytes} ceiling=${MAX_PRESIGN_IMAGE_BYTES}`;
         recordStage({
           step: 'compress',
           outcome: 'fail',
           durationMs: compressedAt - redactedAt,
-          detail: `bytes=${compressed.compressedSizeBytes} ceiling=${MAX_PRESIGN_IMAGE_BYTES}`,
+          detail: ceilingDetail,
         });
         callbacks.onRejected(
           'This photo is too large to upload. Please try a different photo.',
-          { stage: 'stage1_quality', code: 'VALIDATION_ERROR' }
+          { stage: 'stage1_quality', code: 'VALIDATION_ERROR', detail: ceilingDetail }
         );
         return;
       }

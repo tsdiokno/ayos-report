@@ -33,8 +33,9 @@ interface PhotoUploadSectionProps {
   onRetryStep: () => void;
   imageSizeKb?: number;
   /**
-   * Support facts for a failed photo step. Rendered as one copyable line UNDER the preview, never
-   * inside the frame, so the error copy in the overlay always fits.
+   * Support facts for the photo preview's current problem — a failed step, or a blur this client
+   * had to skip. Rendered as one copyable line UNDER the preview, never inside the frame, so the
+   * error copy in the overlay always fits.
    */
   failureReport?: FailureFacts | null;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>, captureSource: PhotoCaptureSource) => void;

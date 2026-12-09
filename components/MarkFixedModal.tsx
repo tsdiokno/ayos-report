@@ -179,7 +179,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               )}
 
               {/* Support reference: under the preview, never inside or over it. */}
-              <FailureReferenceLine facts={form.photoFailureReport} className="px-0.5" />
+              <FailureReferenceLine facts={form.photoReferenceReport} className="px-0.5" />
 
               <input
                 ref={cameraInputRef}

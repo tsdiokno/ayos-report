@@ -56,8 +56,8 @@ import {
   type PhotoOverlayFailure,
   type PhotoPipelineStep,
 } from '@/lib/photoCheckPhase';
-import type { RedactionRecord } from '@/lib/photoRedaction';
-import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { getRedactionSetupFailure, type RedactionRecord } from '@/lib/photoRedaction';
+import { describeRedactionFacts, describeRedactionStatus } from '@/lib/photoRedaction/notices';
 import {
   createFailureFacts,
   type FailureDiagnostics,
@@ -73,6 +73,7 @@ import {
   takeFileInputSelection,
   toPresetGeocodedAddress,
   validateUploadPreSubmit,
+  VALIDATION_STAGE_LABELS,
   type ValidationGateStage,
 } from '@/lib/uploadFormHelpers';
 import {
@@ -1352,6 +1353,9 @@ export function useUploadReportForm({
           stage: meta.stage,
           code: meta.code,
           rawMessage: message,
+          // The pipeline's allow-listed facts: without them the copyable row never renders, which
+          // is exactly how a client-side failure became unreportable.
+          technicalDetail: meta.detail,
         });
         return;
       }
@@ -1362,6 +1366,7 @@ export function useUploadReportForm({
         code: meta?.code,
         rawMessage: message,
         field: 'photo',
+        technicalDetail: meta?.detail,
       });
     },
     onCompressed: async (result, _selectionId, isCurrent, captureMeta, redaction) => {
@@ -1763,6 +1768,38 @@ export function useUploadReportForm({
     detectedLocationMeta,
   ]);
 
+  /**
+   * Degraded-but-continuing. When this client cannot blur at all, `best_effort` keeps the photo —
+   * the citizen reads a strip, not a scrim — but that strip is still a failed step with a "Try
+   * again" button and no facts to copy. This is that row: the same facts the halting error would
+   * carry, so a report about a blur that never runs is possible even though the photo continued.
+   * Never rendered alongside a failure: `photoFailure` outranks the advisory.
+   */
+  const photoAdvisoryReport = useMemo<FailureFacts | null>(() => {
+    if (!photoAdvisory || photoAdvisory.step !== 'redaction' || terminalBlockMessage) return null;
+    const record = primaryPipeline.redactionRecord;
+    if (!record) return null;
+    return createFailureFacts({
+      surface: 'report_upload',
+      stage: 'stage1_redaction',
+      stageLabel: VALIDATION_STAGE_LABELS.stage1_redaction,
+      step: 'redaction',
+      detail: describeRedactionFacts(record, getRedactionSetupFailure()),
+      diagnostics: getFailureDiagnostics(),
+    });
+  }, [
+    photoAdvisory,
+    terminalBlockMessage,
+    primaryPipeline.redactionRecord,
+    getFailureDiagnostics,
+  ]);
+
+  /** One reference row per preview: a failed step outranks a skipped one. */
+  const photoReferenceReport = useMemo(
+    () => photoFailureReport ?? photoAdvisoryReport,
+    [photoFailureReport, photoAdvisoryReport]
+  );
+
   /** The one state the preview renders; copy and precedence live in `lib/photoCheckPhase.ts`. */
   const photoOverlay = useMemo(
     () =>
@@ -1931,6 +1968,8 @@ export function useUploadReportForm({
     photoOverlay,
     /** Copyable support facts; the modal places each one under its own surface. */
     photoFailureReport,
+    /** The same row for a skipped (not failed) blur, so a degrade is reportable too. */
+    photoReferenceReport,
     bannerFailureReport,
     handleRetryPhotoStep,
     handleRetryPhotoCheck,

@@ -27,7 +27,8 @@ import {
   VALIDATION_STAGE_LABELS,
   type ValidationGateStage,
 } from '@/lib/uploadFormHelpers';
-import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { getRedactionSetupFailure } from '@/lib/photoRedaction';
+import { describeRedactionFacts, describeRedactionStatus } from '@/lib/photoRedaction/notices';
 import { createFailureFacts, type FailureFacts } from '@/lib/failureManifest';
 import {
   PHOTO_STEP_BY_FAILURE_STAGE,
@@ -356,7 +357,14 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         // the citizen can retry the step instead of re-picking the file.
         setPhotoCheckPhase('redaction_blocked');
         setPhotoFailureStage(meta.stage);
-        setErrorMessage(message);
+        // Same facts the halting error would carry on the report surface: the pipeline's
+        // allow-listed verdict/counts/error class, so the copyable row exists here too.
+        reportFailure({
+          stage: meta.stage,
+          message,
+          detail: meta.detail,
+          code: meta.code,
+        });
         return;
       }
       fixArtifactRef.current = null;
@@ -370,7 +378,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       setFlaggedFixMetaStatus(null);
       setFlaggedFixCoords(undefined);
       setFieldErrors((prev) => ({ ...prev, photo: message }));
-      setErrorMessage(message);
+      reportFailure({
+        stage: meta?.stage || 'stage1_quality',
+        message,
+        detail: meta?.detail,
+        code: meta?.code,
+      });
     },
     onCompressed: async (compressed, _selectionId, isCurrent, captureMeta) => {
       fixArtifactRef.current = { compressed, captureMeta };
@@ -640,6 +653,25 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     flaggedFixCoords,
   ]);
 
+  /**
+   * Degraded-but-continuing: the blur was skipped rather than failing, so the proof continues and
+   * the citizen sees a strip with "Try again". That strip is still a failed step, and without a
+   * reference row a report about a blur that never runs carries no facts in it.
+   */
+  const photoAdvisoryReport = useMemo<FailureFacts | null>(() => {
+    if (!photoAdvisory || photoAdvisory.step !== 'redaction' || terminalBlockMessage) return null;
+    const record = photoPipeline.redactionRecord;
+    if (!record) return null;
+    return createFailureFacts({
+      surface: 'fix_proof',
+      stage: 'stage1_redaction',
+      stageLabel: VALIDATION_STAGE_LABELS.stage1_redaction,
+      step: 'redaction',
+      detail: describeRedactionFacts(record, getRedactionSetupFailure()),
+      diagnostics: getFailureDiagnostics(),
+    });
+  }, [photoAdvisory, terminalBlockMessage, photoPipeline.redactionRecord, getFailureDiagnostics]);
+
   /** The one state the preview renders; copy and precedence live in `lib/photoCheckPhase.ts`. */
   const photoOverlay = useMemo(
     () =>
@@ -674,6 +706,12 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         ? failureReport
         : null,
     [failureReport, terminalBlockMessage, photoCheckPhase]
+  );
+
+  /** One reference row per preview: a failed step outranks a skipped one. */
+  const photoReferenceReport = useMemo(
+    () => photoFailureReport ?? photoAdvisoryReport,
+    [photoFailureReport, photoAdvisoryReport]
   );
 
   /** Anything else (storage, submit, capacity): the row belongs under the message banner. */
@@ -756,6 +794,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setErrorMessage,
     /** Copyable support facts; the modal places each one under its own surface. */
     photoFailureReport,
+    /** The same row for a skipped (not failed) blur, so a degrade is reportable too. */
+    photoReferenceReport,
     bannerFailureReport,
     fieldErrors,
     setFieldErrors,
