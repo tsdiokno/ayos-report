@@ -34,6 +34,8 @@ import {
   runSingleCallVisionAnalysis,
 } from '../image/analyzePhotoVision';
 import { withModelFallback } from '@/lib/upstreamRetry';
+import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
+import { REDACTION_SKIP_REASONS } from '@/lib/photoRedaction/types';
 import { POST as createReportPost } from '@/app/api/reports/route';
 import { POST as fixReportPost } from '@/app/api/reports/[id]/fix/route';
 import { POST as verifyReportPost } from '@/app/api/reports/[id]/verify/route';
@@ -394,6 +396,84 @@ describe('one combined AI vision call per photo', () => {
     expect(result).toEqual({ ok: true });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(generateContentMock).not.toHaveBeenCalled();
+  });
+
+  it('reaches the vision call when the blur step reported detect_failed', async () => {
+    process.env.GEMINI_API_KEY = 'gem-test';
+    const bytes = Buffer.from('detect-failed-frame-bytes');
+    generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+    const res = await analyzePhotoPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/gemini/analyze-photo',
+        {
+          imageDataUrl: `data:image/webp;base64,${bytes.toString('base64')}`,
+          // The exact record the pipeline sends when the ORT detector throws on a phone whose
+          // session was rebuilt and retried: a skip reason, never a reason to reject the photo.
+          redaction: {
+            status: 'detect_failed',
+            faces: 0,
+            plates: 0,
+            detector: 'none',
+            coldStart: true,
+            detail: 'DetectRunFailedError',
+          },
+        },
+        { 'x-forwarded-for': '127.0.0.31' }
+      )
+    );
+
+    expect(res.status).toBe(200);
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the rejected field on a 400 so a report cannot blame the vision provider', async () => {
+    const res = await analyzePhotoPost(
+      makeJsonPostRequest(
+        'http://localhost:3000/api/gemini/analyze-photo',
+        { imageDataUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' },
+        { 'x-forwarded-for': '127.0.0.32' }
+      )
+    );
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.retryable).toBe(false);
+    expect(body.diagnostic).toBe('analyze-photo HTTP 400 (unsupported data URL)');
+  });
+});
+
+describe('analyze-photo request contract', () => {
+  const frame = `data:image/webp;base64,${Buffer.from('contract-frame').toString('base64')}`;
+
+  // `detect_failed` was once a client-only status, so every photo whose blur threw was rejected
+  // here with a 400 before the vision call. Deriving the enum from REDACTION_SKIP_REASONS is what
+  // makes that impossible; this asserts the derivation instead of trusting it.
+  it('accepts every redaction skip reason the client can send', () => {
+    for (const reason of REDACTION_SKIP_REASONS) {
+      const parsed = AnalyzePhotoRequestSchema.safeParse({
+        imageDataUrl: frame,
+        redaction: { status: reason, faces: 0, plates: 0, detector: 'none' },
+      });
+      expect(parsed.success, reason).toBe(true);
+    }
+  });
+
+  it('degrades an unrepresentable attestation instead of rejecting the photo', () => {
+    const parsed = AnalyzePhotoRequestSchema.safeParse({
+      imageDataUrl: frame,
+      redaction: { status: 'not_a_reason', faces: 0, plates: 0, detector: 'none' },
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.redaction).toBeUndefined();
+  });
+
+  it('rejects an oversized analysis frame with the field named', () => {
+    const parsed = AnalyzePhotoRequestSchema.safeParse({
+      imageDataUrl: `data:image/webp;base64,${'A'.repeat(64 * 1024)}`,
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) expect(parsed.error.issues[0]?.path).toEqual(['imageDataUrl']);
   });
 });
 

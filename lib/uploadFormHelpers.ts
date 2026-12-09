@@ -627,7 +627,9 @@ export async function requestPhotoAnalysis(
         retryable: data.retryable ?? transient,
         retryReason: data.retryReason,
         retryAfterMs: data.retryAfterMs,
-        diagnostic: data.diagnostic || `analyze-photo HTTP ${res.status}`,
+        // A branch that reports no diagnostic must still leave something in the copied report:
+        // the route's own technical reason beats a bare status code.
+        diagnostic: data.diagnostic || data.error || `analyze-photo HTTP ${res.status}`,
         provider: data.provider,
       };
     }

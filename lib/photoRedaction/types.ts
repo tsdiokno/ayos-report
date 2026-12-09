@@ -42,20 +42,29 @@ export interface BoxFrame {
  *   continues and the citizen reads the best-effort advisory.
  * - `no_detections` and `disabled` mean nothing was wrong: the detectors ran and found nothing,
  *   or this deployment ships no model at all (never announced, not the citizen's problem).
+ *
+ * The list below is the single home for these values, and it is a runtime array on purpose: the
+ * analyze-photo attestation schema (`lib/moderation/schemas.ts`) validates `status` against it, so
+ * a reason added here cannot ship client-side only. `detect_failed` once existed only in this
+ * union, which made every photo whose blur threw fail the photo check with HTTP 400 — before the
+ * vision call, so the citizen saw "Photo Check" fail and no upstream request was ever made.
  */
-export type RedactionSkipReason =
+export const REDACTION_SKIP_REASONS = [
   /** Model asset or ONNX Runtime init failed, including after one setup retry. */
-  | 'models_unavailable'
+  'models_unavailable',
   /** Detect or draw overran its budget on a warm setup. */
-  | 'budget_exceeded'
+  'budget_exceeded',
   /** The warm setup produced detectors, but this photo's inference/draw threw. */
-  | 'detect_failed'
+  'detect_failed',
   /** No canvas/ORT in this environment at all. */
-  | 'unsupported'
+  'unsupported',
   /** The detectors ran and found nothing — the normal case, no notice shown. */
-  | 'no_detections'
+  'no_detections',
   /** No redaction model is deployed here (`startRedactionPreload()` found no weights). */
-  | 'disabled';
+  'disabled',
+] as const;
+
+export type RedactionSkipReason = (typeof REDACTION_SKIP_REASONS)[number];
 
 export type RedactionOutcome =
   | { applied: true; detections: RedactionBox[]; canvas: HTMLCanvasElement }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ISSUE_CATEGORIES, REPORT_LOCATION_SOURCES } from '@/lib/types';
 import { ADDRESS_SEARCH_MIN_CHARS, IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
+import { REDACTION_SKIP_REASONS } from '@/lib/photoRedaction/types';
 import { MAX_IMAGE_DATA_URL_LENGTH, SAFE_ID_REGEX } from '@/lib/security';
 
 const SafeIdSchema = z.string().trim().regex(SAFE_ID_REGEX, 'Invalid identifier.');
@@ -153,14 +154,12 @@ export const DeviceSessionPostSchema = z.object({
 const RedactionAttestationSchema = z.object({
   status: z.enum([
     'applied',
-    'no_detections',
+    // The skip reasons come from their single owner, so a reason the client can produce is always
+    // accepted here. Hard-coding them is what let `detect_failed` exist client-side only.
+    ...REDACTION_SKIP_REASONS,
     // Legacy: pre-forced-setup clients reported a data-saver skip. Still accepted so an older
     // cached client's attestation is not rejected; the current pipeline never sends it.
     'skipped_connection',
-    'models_unavailable',
-    'budget_exceeded',
-    'unsupported',
-    'disabled',
   ]),
   faces: z.number().int().min(0).max(64),
   plates: z.number().int().min(0).max(64),
@@ -177,7 +176,11 @@ export const AnalyzePhotoRequestSchema = z
     r2Key: R2MediaKeySchema.optional(),
     csamProbeToken: BoundedTokenSchema.optional(),
     draftDeleteToken: BoundedTokenSchema.optional(),
-    redaction: RedactionAttestationSchema.optional(),
+    // A record, never proof: the bytes are uploaded browser→R2 before any server code sees them.
+    // Anything this schema cannot represent therefore degrades to "not attested" instead of
+    // rejecting the request, because a diagnostic field must never be able to block the photo
+    // check — the failure it once caused (a 400 before the vision call) was invisible upstream.
+    redaction: RedactionAttestationSchema.optional().catch(undefined),
   })
   .superRefine((data, ctx) => {
     if (!data.imageDataUrl && !data.r2Key) {

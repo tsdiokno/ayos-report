@@ -98,8 +98,17 @@ export async function POST(req: NextRequest) {
 
     const reqCheck = AnalyzePhotoRequestSchema.safeParse(parsedBody.data);
     if (!reqCheck.success) {
+      // Name the rejected field: a bare "HTTP 400" sent one investigation to the upstream vision
+      // ladder, which this request had not reached yet. Field path only — never the payload.
+      const rejectedField = reqCheck.error.issues[0]?.path.join('.') || 'request';
+      const rejectedReason = reqCheck.error.issues[0]?.message || 'Invalid photo analysis request.';
       return NextResponse.json(
-        { ok: false, error: reqCheck.error.issues[0]?.message || 'Invalid photo analysis request.' },
+        {
+          ok: false,
+          retryable: false,
+          error: rejectedReason,
+          diagnostic: `analyze-photo HTTP 400 (invalid ${rejectedField})`,
+        },
         { status: 400 }
       );
     }
@@ -179,7 +188,12 @@ export async function POST(req: NextRequest) {
 
     if (!parsedImage) {
       return NextResponse.json(
-        { ok: false, retryable: false, error: 'Unsupported image format for analysis.' },
+        {
+          ok: false,
+          retryable: false,
+          error: 'Unsupported image format for analysis.',
+          diagnostic: 'analyze-photo HTTP 400 (unsupported data URL)',
+        },
         { status: 400 }
       );
     }

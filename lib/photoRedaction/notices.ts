@@ -32,7 +32,11 @@ export function describeRedactionStatus(status: RedactionStatus | null): Redacti
       };
     case 'detect_failed':
       return {
-        message: "Blurring didn't finish on this photo, so nothing has been uploaded yet.",
+        // One string for two paths: the halting step error (nothing was uploaded) and the
+        // best-effort advisory (the photo continued unblurred). Claiming "nothing has been
+        // uploaded yet" was false on the second, which is the path a recovered failure takes.
+        message:
+          "Blurring didn't finish on this photo, so a face or plate may still be readable.",
         retryable: true,
       };
     case 'unsupported':
