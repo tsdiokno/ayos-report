@@ -30,6 +30,11 @@ export function describeRedactionStatus(status: RedactionStatus | null): Redacti
           'Blurring this photo took too long, so some faces or plates may still be readable. Try again before posting.',
         retryable: true,
       };
+    case 'detect_failed':
+      return {
+        message: "Blurring didn't finish on this photo, so nothing has been uploaded yet.",
+        retryable: true,
+      };
     case 'unsupported':
       return {
         message:

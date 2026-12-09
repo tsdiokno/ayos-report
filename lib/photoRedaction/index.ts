@@ -80,7 +80,9 @@ type OrtSession = import('onnxruntime-web').InferenceSession;
  * ceiling), because a citizen on a slow phone must still be able to file a report. `applied`
  * and `no_detections` mean the detectors ran; every other outcome is a reason the caller shows
  * to the citizen, and `decideRedactionGate` (`./gate`) decides whether that reason merely
- * informs (`best_effort`) or blocks (`require`).
+ * informs (`best_effort`) or blocks (`require`). A failure on a *warm* setup is reported as
+ * `detect_failed`, so the upload pipeline can stop before compression and offer the standard
+ * step retry instead of paying for R2 and the vision call on an unblurred photo.
  *
  * There is no citizen-drawn fallback: `./preload` force-downloads every dependency of the blur
  * with a live byte percentage before the first photo is redacted, so the automatic pass is the
@@ -111,6 +113,8 @@ function logRedaction(input: {
   drawMs: number;
   cold: boolean;
   outcome: string;
+  /** The thrown error's name, so a warm-setup failure is diagnosable from one line. */
+  error?: string;
 }): void {
   // One line per run, mirroring the `[vision]` ledger discipline: this is what tunes the
   // REDACTION_* budgets later instead of guesswork, and what measures how often a client has
@@ -120,8 +124,14 @@ function logRedaction(input: {
       input.style
     } cold=${input.cold ? 1 : 0} detectMs=${Math.round(input.detectMs)} drawMs=${Math.round(
       input.drawMs
-    )} outcome=${input.outcome}`
+    )} outcome=${input.outcome}${input.error ? ` err=${input.error}` : ''}`
   );
+}
+
+/** Error class only: never the message, which can embed payload-ish detail. */
+function errorName(err: unknown): string {
+  const name = (err as { name?: unknown })?.name;
+  return typeof name === 'string' && name ? name : 'Error';
 }
 
 async function resolveDetectors(): Promise<{
@@ -228,17 +238,25 @@ export async function redactPhoto(
   let skipReason: RedactionSkipReason | null = null;
   let autoBoxes: RedactionBox[] = [];
   let drawable: DrawableSource | null = null;
+  /** Error class for the `[redaction]` ledger line; never the message. */
+  let failureDetail: string | undefined;
 
   try {
     const { ort, face, plate } = await resolveDetectors();
     if (!ort || !face) {
-      skipReason = 'models_unavailable';
+      // Without a warm setup this is the download the citizen is still waiting on; with one it is
+      // a broken client state a retry can rebuild, so the copy must not blame the setup.
+      skipReason = cold ? 'models_unavailable' : 'detect_failed';
     } else {
       drawable = await loadDrawableSource(source);
+      // The shipped detector is a STATIC `1x3x640x640` export (its prior counts 6400/1600/400 are
+      // exactly (640/stride)^2), so the frame must be that exact square: a `fit` letterbox is a
+      // shape error, and even a 640x480 frame would misalign the prior grid. The plate pass below
+      // has always needed the same treatment.
       autoBoxes = await detectBoxes(ort, drawable, {
         session: face,
         maxPx: REDACTION_DETECT_MAX_PX,
-        mode: 'fit',
+        mode: 'square',
         kind: 'face',
       });
       if (plate) {
@@ -259,7 +277,10 @@ export async function redactPhoto(
     }
   } catch (err) {
     console.warn('[redaction] detection failed (best effort):', err);
-    skipReason = 'models_unavailable';
+    failureDetail = errorName(err);
+    // A throw on a warm setup is this photo's inference, not the setup download: retrying is
+    // worthwhile and the pipeline will offer exactly that instead of paying for Stage 2/3.
+    skipReason = cold ? 'models_unavailable' : 'detect_failed';
   }
 
   if (!drawable) {
@@ -275,6 +296,7 @@ export async function redactPhoto(
         drawMs,
         cold,
         outcome: 'unsupported',
+        error: errorName(err),
       });
       return { applied: false, reason: 'unsupported' };
     }
@@ -286,7 +308,7 @@ export async function redactPhoto(
 
     if (boxes.length === 0) {
       const outcome = skipReason ?? 'no_detections';
-      logRedaction({ faces: 0, plates: 0, style, detectMs, drawMs: 0, cold, outcome });
+      logRedaction({ faces: 0, plates: 0, style, detectMs, drawMs: 0, cold, outcome, error: failureDetail });
       return { applied: false, reason: outcome };
     }
 
@@ -318,9 +340,10 @@ export async function redactPhoto(
       detectMs,
       drawMs,
       cold,
-      outcome: 'models_unavailable',
+      outcome: 'detect_failed',
+      error: errorName(err),
     });
-    return { applied: false, reason: 'models_unavailable' };
+    return { applied: false, reason: 'detect_failed' };
   } finally {
     drawTarget.release();
   }

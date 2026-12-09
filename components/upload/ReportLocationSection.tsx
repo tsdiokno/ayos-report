@@ -44,6 +44,7 @@ export const ReportLocationSection: React.FC<ReportLocationSectionProps> = ({ lo
         accuracyMeters={location.accuracyMeters}
         coordinates={location.coordinates}
         isPinInPh={location.isPinInPh}
+        isResolvingAddress={location.isResolvingAddress}
         onChange={location.beginEdit}
       />
     );

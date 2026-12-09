@@ -234,6 +234,41 @@ describe('square detect frame (static-input detectors)', () => {
     expect(plan.offsetX).toBe(60);
     expect(plan.offsetY).toBe(110);
   });
+
+  /**
+   * The face pass runs on this mode (the shipped YuNet export is static `1x3x640x640`), so a box
+   * mapped back through a square plan must have both letterbox offsets subtracted — otherwise the
+   * blur lands beside the face on every non-square photo.
+   */
+  it('maps a detect box back to source pixels through a square plan', () => {
+    const portrait = planRedactionFrame({ width: 3000, height: 4000 }, 640, { mode: 'square' });
+    expect(portrait).toMatchObject({
+      frameWidth: 640,
+      frameHeight: 640,
+      contentWidth: 480,
+      contentHeight: 640,
+      offsetX: 80,
+      offsetY: 0,
+    });
+    const portraitBox = mapDetectBoxToSource(box({ x: 96, y: 32, w: 32, h: 32 }), portrait);
+    expect(portraitBox.x).toBeCloseTo(100, 3);
+    expect(portraitBox.y).toBeCloseTo(200, 3);
+    expect(portraitBox.w).toBeCloseTo(200, 3);
+    expect(portraitBox.h).toBeCloseTo(200, 3);
+
+    const landscape = planRedactionFrame({ width: 4000, height: 3000 }, 640, { mode: 'square' });
+    expect(landscape).toMatchObject({
+      contentWidth: 640,
+      contentHeight: 480,
+      offsetX: 0,
+      offsetY: 80,
+    });
+    const landscapeBox = mapDetectBoxToSource(box({ x: 32, y: 112, w: 32, h: 32 }), landscape);
+    expect(landscapeBox.x).toBeCloseTo(200, 3);
+    expect(landscapeBox.y).toBeCloseTo(200, 3);
+    expect(landscapeBox.w).toBeCloseTo(200, 3);
+    expect(landscapeBox.h).toBeCloseTo(200, 3);
+  });
 });
 
 describe('plate output decoding', () => {

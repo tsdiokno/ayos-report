@@ -261,9 +261,12 @@ export async function resolveAdminBoundary(
 }
 
 /**
- * The official barangay names of one LGU, for the citizen-facing correction picker.
- * Same cached document the resolver already holds, so opening the list costs no extra request
- * after a pin resolves. Returns `[]` when the file is unavailable.
+ * The official barangay names of one LGU, keyed by PSGC code.
+ *
+ * Named as a seam, not a UI dependency: the report form no longer offers a barangay dropdown (a
+ * barangay comes from the polygons the citizen's own pin falls in), so this is currently exercised
+ * only by `lib/__tests__/adminBoundary.test.ts`. It stays because the adm4 document the resolver
+ * already holds makes a future correction list a free read.
  */
 export async function listBarangaysForCity(
   cityCode: string,

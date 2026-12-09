@@ -160,9 +160,11 @@ export const REDACTION_WARM_BUDGET_MS = 2500;
 export const REDACTION_COLD_BUDGET_MS = 8000;
 /** Bound on building a detector session from the weights the setup step already downloaded. */
 export const REDACTION_MODEL_TIMEOUT_MS = 8000;
-// Detection frame: the longest source side is fitted into this square, then padded up to a
-// 32 px multiple (YuNet's coarsest stride). Detection resolution only — the stored photo keeps
-// its own IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
+// Detection frame: the shipped YuNet face export has a STATIC `1x3x640x640` input (its prior
+// counts, 6400/1600/400, are exactly (640/stride)^2), so the face pass letterboxes into this exact
+// square and this number must stay 640 while that model is the one under
+// `REDACTION_FACE_MODEL_URL`. Detection resolution only — the stored photo keeps its own
+// IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
 export const REDACTION_DETECT_MAX_PX = 640;
 // A Philippine plate is much smaller than a face on a street photo, so the plate pass needs a
 // finer frame than the face pass. Static-input detectors receive this as a square letterbox.

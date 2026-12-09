@@ -352,8 +352,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       cleanupDraftPhoto();
       setIsInferringGeo(false);
       if (meta?.keepPhoto) {
-        // Retryable (`require` policy only): keep the proof so the citizen can retry or draw
-        // their own boxes instead of re-picking the file.
+        // Retryable (a warm-setup blur failure, or a `require`-policy block): keep the proof so
+        // the citizen can retry the step instead of re-picking the file.
         setPhotoCheckPhase('redaction_blocked');
         setPhotoFailureStage(meta.stage);
         setErrorMessage(message);
@@ -600,7 +600,11 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     };
   }, [photoFailureStage, terminalBlockMessage, photoCheckPhase, errorMessage]);
 
-  /** A skipped blur or an unconfirmed pin is a strip, never a scrim: the proof stays visible. */
+  /**
+   * A blur this client cannot run at all, or an unconfirmed pin, is a strip, never a scrim: the
+   * proof stays visible. A blur that failed on a warm setup is a step error instead (the pipeline
+   * halts before Stage 2/3), so only causes a retry cannot fix are advised here.
+   */
   const photoAdvisory = useMemo<PhotoOverlayAdvisory | null>(() => {
     if (photoFailure || !photoDataUrl) return null;
     const redactionNotice = describeRedactionStatus(photoPipeline.redactionStatus);

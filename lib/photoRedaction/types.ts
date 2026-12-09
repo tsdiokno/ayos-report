@@ -32,16 +32,24 @@ export interface BoxFrame {
 /**
  * Why the step did not blur anything.
  *
- * All but `no_detections` are "could not run" outcomes: the pipeline keeps the photo and
- * shows the reason, because a redaction miss must never block a report on a slow phone.
- * `disabled` is different again — the deployment ships no model at all, which is not the
- * citizen's problem and is never announced.
+ * These are two different kinds of answer, and the pipeline treats them differently:
+ *
+ * - `models_unavailable`, `budget_exceeded` and `detect_failed` are *this photo's* failure on a
+ *   warm setup, so retrying can plausibly succeed: the upload pipeline stops before compression
+ *   and offers the standard step retry instead of paying for R2 and the vision call.
+ * - `models_unavailable` also covers a setup that never completed on this client, and
+ *   `unsupported` means there is no canvas/ORT at all. Retrying cannot fix either, so the photo
+ *   continues and the citizen reads the best-effort advisory.
+ * - `no_detections` and `disabled` mean nothing was wrong: the detectors ran and found nothing,
+ *   or this deployment ships no model at all (never announced, not the citizen's problem).
  */
 export type RedactionSkipReason =
   /** Model asset or ONNX Runtime init failed, including after one setup retry. */
   | 'models_unavailable'
-  /** Either budget elapsed before the frame could be produced. */
+  /** Detect or draw overran its budget on a warm setup. */
   | 'budget_exceeded'
+  /** The warm setup produced detectors, but this photo's inference/draw threw. */
+  | 'detect_failed'
   /** No canvas/ORT in this environment at all. */
   | 'unsupported'
   /** The detectors ran and found nothing — the normal case, no notice shown. */

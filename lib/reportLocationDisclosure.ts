@@ -5,10 +5,12 @@
  *
  * - `card`   a location was acquired for the citizen (photo EXIF GPS, or the device fix after a
  *            live capture) and they never opened the map, or they explicitly confirmed a
- *            correction. The map, the street search and the barangay correction stay closed.
+ *            correction. The map and the street search stay closed. The address on it is resolved
+ *            automatically from the acquired coordinates, so opening the drawer is never the way to
+ *            find out where the photo was taken.
  * - `drawer` the citizen tapped `Change`, or nothing usable was acquired (gallery pick,
  *            out-of-Philippines EXIF, no metadata at all, a denied device fix). This is where
- *            the interactive map, the street search and the barangay select live.
+ *            the interactive map and the street search live.
  * - `hidden` nothing about location is disclosed or asked for until the photo passed
  *            verification; the cascade in `lib/photoLocationSource.ts` runs only then.
  *
@@ -118,6 +120,8 @@ export interface ReportLocationView {
   coordinates: { lat: number; lng: number };
   accuracyMeters: number | null;
   isPinInPh: boolean;
+  /** True while an acquired fix's address is being resolved for the card. */
+  isResolvingAddress: boolean;
   requiresExplicitPin: boolean;
   hasUserPinned: boolean;
   /** False in `manual_pin` mode: there is nothing to go back to, so no Cancel is offered. */

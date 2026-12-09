@@ -39,22 +39,28 @@ automatic pass is the only redaction path.
 
 ## Gate 1 — face detector (YuNet, OpenCV Zoo)
 
-- Source: `face_detection_yunet_2023mar.onnx` (or the dynamic-shape `face_detection_yunet_2026may.onnx`)
-  from https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+- Source: `face_detection_yunet_2023mar.onnx` (a dynamic-shape `face_detection_yunet_2026may.onnx`
+  also exists upstream) from
+  https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
 - **License: MIT** — the model directory states *"All files in this directory are licensed
   under MIT License."* Redistribution inside a web app is permitted; copy that directory's
   `LICENSE` next to the weights before shipping so the notice travels with the artifact.
 - Preferred export: `face_detection_yunet_2023mar_int8bq.onnx` (block-quantized int8, same
-  accuracy as fp32 on the hard subset) or the `2026may` dynamic-shape export quantized the
-  same way. Saved here as `yunet-faces-int8.onnx` — **122,489 B**, sha256
-  `49f000ec501fef24739071fc7e68267d32209045b6822c0c72dce1da25726f10`, asserted by
-  `pnpm models:sync --weights`. Contract expected by
-  `lib/photoRedaction/yunet.ts`: input `1x3xHxW` float32, RGB, 0-255, no normalization, both
-  axes a multiple of 32; outputs `cls_<stride>`, `obj_<stride>`, `bbox_<stride>`,
-  `kps_<stride>` for strides 8/16/32, with `N = (H/stride) * (W/stride)` row-major priors and
-  `score = sqrt(sigmoid(cls) * sigmoid(obj))`. The model card documents a usable face range of
-  roughly 10-300 px in-frame, which is why the face pass runs at `REDACTION_DETECT_MAX_PX`
-  (640) and why an upload needs no larger frame.
+  accuracy as fp32 on the hard subset). Saved here as `yunet-faces-int8.onnx` — **122,489 B**,
+  sha256 `49f000ec501fef24739071fc7e68267d32209045b6822c0c72dce1da25726f10`, asserted by
+  `pnpm models:sync --weights`. Verified input/output contract: **input `input`
+  `1x3x640x640` float32 (STATIC)**, RGB, 0-255, no normalization; outputs `cls_<stride>`,
+  `obj_<stride>`, `bbox_<stride>`, `kps_<stride>` for strides 8/16/32 with exactly
+  `N = (640/stride)^2` row-major priors (6400 / 1600 / 400) and
+  `score = sqrt(sigmoid(cls) * sigmoid(obj))` — see `lib/photoRedaction/yunet.ts`.
+- **Because the input is static, the detect frame must be that exact square.** The face pass
+  therefore letterboxes with `planRedactionFrame(..., { mode: 'square' })` at
+  `REDACTION_DETECT_MAX_PX` (640): a `fit` letterbox (640x480 for a 4:3 photo) is a shape error in
+  ONNX Runtime, and a frame of the wrong size would also misalign the decoder's prior grid. A
+  dynamic-shape export would have to be re-probed and paired with `mode: 'fit'` before it replaces
+  this artifact — do not swap the file without re-checking the input dims.
+- The model card documents a usable face range of roughly 10-300 px in-frame, which is why the face
+  pass runs at 640 and why an upload needs no larger frame.
 
 ## Gate 2 — plate detector (wired, not enabled)
 

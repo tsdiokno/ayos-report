@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { MapPin, RefreshCw, RotateCcw, Check, Plus, Minus, AlertTriangle } from 'lucide-react';
-import { reverseGeocodePinWithProxy, GeocodedAddress } from '@/lib/photoMetadata';
-import { mergeGeocodedAddress, resolveAdminBoundary, listBarangaysForCity } from '@/lib/geo/adminBoundary';
+import { GeocodedAddress } from '@/lib/photoMetadata';
+import { resolvePinAddress } from '@/lib/geo/pinAddress';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import { MAP_PIN_COLORS } from '@/lib/constants';
 import {
@@ -67,11 +67,6 @@ interface PinOverrideState {
   coords: { lat: number; lng: number };
   address: GeocodedAddress | null;
   isMovedByHand: boolean;
-  /**
-   * Official barangay names of the resolved LGU, fetched in the same pipeline step that resolved
-   * the address (the adm4 document is already in the boundary cache, so this costs no request).
-   */
-  barangayOptions: Array<{ code: string; name: string }>;
 }
 
 export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
@@ -110,7 +105,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const addressDetails = activeOverride ? activeOverride.address : initialAddress;
   const isMovedByHand = Boolean(activeOverride?.isMovedByHand);
   const isGeocoding = geocodingForKey === externalKey;
-  const barangayOptions = activeOverride?.barangayOptions ?? [];
 
   const geocodeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeAbortRef = useRef<AbortController | null>(null);
@@ -156,7 +150,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           coords: { lat, lng },
           address: activeAddressRef.current,
           isMovedByHand: true,
-          barangayOptions: [],
         });
         setGeocodingForKey(targetKey);
       }
@@ -170,21 +163,10 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         geocodeAbortRef.current = controller;
 
         try {
-          // Two independent bounded waits, in parallel: PSGC polygons decide the barangay, city,
-          // province and region; Nominatim supplies the street name, landmark and road class.
-          // Neither can hold up the other, and a closed modal aborts both.
-          const [geocoded, admin] = await Promise.all([
-            reverseGeocodePinWithProxy(lat, lng, controller.signal),
-            resolveAdminBoundary(lat, lng, controller.signal),
-          ]);
-          if (controller.signal.aborted) return;
-
-          const merged = mergeGeocodedAddress({ osm: geocoded, admin });
-          // Same pipeline step, same cached adm4 document: the correction list costs no request.
-          const options =
-            admin.adminSource === 'psgc' && admin.cityCode
-              ? await listBarangaysForCity(admin.cityCode, controller.signal)
-              : [];
+          // One seam for the whole composition (`lib/geo/pinAddress.ts`): PSGC polygons decide the
+          // barangay, city, province and region while Nominatim supplies the street name, landmark
+          // and road class. Neither can hold up the other, and a closed modal aborts both.
+          const merged = await resolvePinAddress({ lat, lng }, controller.signal);
           if (controller.signal.aborted) return;
 
           setOverrideState({
@@ -192,7 +174,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             coords: { lat, lng },
             address: merged,
             isMovedByHand: isUserAction,
-            barangayOptions: options,
           });
           onLocationChangeRef.current(
             {
@@ -283,24 +264,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     moveMapTo(searchTarget.lat, searchTarget.lng);
     handlePositionChange(searchTarget.lat, searchTarget.lng, true);
   }, [searchTarget, moveMapTo, handlePositionChange]);
-
-  /**
-   * A citizen correction of the polygon result. It lands as a normal pin update (so the form, the
-   * report payload and the server-side precedence all see the same value) and is never re-derived
-   * from the pin until the pin itself moves again.
-   */
-  const handleBarangayPick = (name: string) => {
-    const current = addressDetails;
-    if (!current) return;
-    const coords = { ...currentCoords };
-    const next: GeocodedAddress = {
-      ...current,
-      barangay: name,
-      barangayCode: barangayOptions.find((option) => option.name === name)?.code,
-    };
-    setOverrideState({ forKey: externalKey, coords, address: next, isMovedByHand: true, barangayOptions });
-    onLocationChangeRef.current({ ...next, lat: coords.lat, lng: coords.lng }, true);
-  };
 
   // Initialize Leaflet Map once on mount
   useEffect(() => {
@@ -614,26 +577,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
                 Barangay not confirmed from official boundaries. Adjust the pin, or post it with the
                 barangay blank rather than a guessed one.
               </p>
-            )}
-
-            {isPinInPh && barangayOptions.length > 0 && (
-              <label className="flex items-center gap-2 mt-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 shrink-0">
-                  Barangay
-                </span>
-                <select
-                  value={addressDetails?.barangay || ''}
-                  onChange={(event) => handleBarangayPick(event.target.value)}
-                  className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-semibold text-stone-900"
-                >
-                  <option value="">Not confirmed</option>
-                  {barangayOptions.map((option) => (
-                    <option key={option.code} value={option.name}>
-                      {option.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             )}
 
             {addressDetails?.landmark && isPinInPh && (

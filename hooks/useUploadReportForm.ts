@@ -30,6 +30,7 @@ import {
   type ReportLocationView,
 } from '@/lib/reportLocationDisclosure';
 import type { AddressSearchSuggestion } from '@/lib/geo/addressSearch/addressSearchContract';
+import { resolvePinAddress } from '@/lib/geo/pinAddress';
 import { isMobileCaptureDevice } from '@/lib/installPlatform';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { PRESET_PHOTO_TRIAGE, type PhotoCaptureSource } from '@/lib/photoLocationData';
@@ -133,6 +134,12 @@ interface UseUploadReportFormOptions {
 }
 
 const DEFAULT_PRESET_URL = '/images/ph_road_pothole_1793237331296.jpg';
+
+/**
+ * Two coordinates this close are the same pin (≈11 cm), so a resolve that finishes after the
+ * citizen moved the map must not overwrite their choice.
+ */
+const LOCATION_RESOLVE_EPSILON = 1e-6;
 
 /**
  * Citizen-facing note when stage 0 produced no location. Driven by the read REASON and
@@ -256,9 +263,16 @@ export function useUploadReportForm({
   /** Non-null only when the drawer opened on an already-valid location: the one Cancel case. */
   const [locationSnapshot, setLocationSnapshot] = useState<LocationSnapshot | null>(null);
   const [searchTarget, setSearchTarget] = useState<ReportLocationSearchTarget | null>(null);
+  /** Address resolved for an acquired fix, so the drawer opens warm instead of geocoding again. */
+  const [acquiredAddress, setAcquiredAddress] = useState<GeocodedAddress | null>(null);
+  /** True while that resolve is in flight; the summary card says "Finding the address…". */
+  const [isResolvingAddress, setIsResolvingAddress] = useState(false);
   /** Tags the next citizen pin as `search_pin` (a picked suggestion) instead of `manual_pin`. */
   const pendingSearchPickRef = useRef(false);
   const searchNonceRef = useRef(0);
+  /** One in-flight automatic address resolve at a time; a new one aborts the previous. */
+  const locationResolveAbortRef = useRef<AbortController | null>(null);
+  const locationResolveSeqRef = useRef(0);
 
   const [selectedRegionId, setSelectedRegionId] = useState(initialPresetMeta.regionId);
   const [selectedCityName, setSelectedCityName] = useState(initialPresetMeta.city);
@@ -451,6 +465,7 @@ export function useUploadReportForm({
   useEffect(() => {
     return () => {
       aiAbortControllerRef.current?.abort();
+      locationResolveAbortRef.current?.abort();
       cleanupDraftPhoto();
     };
   }, [cleanupDraftPhoto]);
@@ -535,6 +550,8 @@ export function useUploadReportForm({
     handleLocationPermissionDismiss();
     aiAbortControllerRef.current?.abort();
     aiRequestSeqRef.current += 1;
+    cancelLocationResolve();
+    setAcquiredAddress(null);
     if (!submittedReport || submittedAsExisting) {
       cleanupDraftPhoto();
     } else {
@@ -888,7 +905,75 @@ export function useUploadReportForm({
     await analyzePhotoOnce(frame, draftR2Ref.current);
   }, [analyzePhotoOnce, clearValidationErrors]);
 
+  /** Stops an automatic address resolve: a new selection, a closed modal, or a citizen pin. */
+  const cancelLocationResolve = () => {
+    locationResolveAbortRef.current?.abort();
+    locationResolveAbortRef.current = null;
+    locationResolveSeqRef.current += 1;
+    setIsResolvingAddress(false);
+  };
+
+  /**
+   * Resolves the street and the PSGC names for a location the photo acquired by itself (EXIF GPS
+   * or the device fix).
+   *
+   * The picker used to be the only place that reverse-geocoded, so a photo with GPS showed bare
+   * coordinates on the summary card until the citizen tapped `Change` and confirmed a pin — even
+   * though the address was already knowable. This runs the same seam the picker uses
+   * (`lib/geo/pinAddress.ts`: PSGC polygons + one reverse geocode), bounded by that seam's own
+   * timeouts and aborted by `cancelLocationResolve`. The result is applied only while the pin is
+   * still the one the photo produced, so it can never overwrite a citizen's own placement.
+   */
+  const resolveAcquiredAddress = async (coordinates: { lat: number; lng: number }) => {
+    cancelLocationResolve();
+    const seq = locationResolveSeqRef.current;
+    const controller = new AbortController();
+    locationResolveAbortRef.current = controller;
+    setIsResolvingAddress(true);
+    try {
+      const resolved = await resolvePinAddress(coordinates, controller.signal);
+      if (controller.signal.aborted || seq !== locationResolveSeqRef.current) return;
+
+      const context = locationContextRef.current;
+      const stillOnAcquiredPin =
+        Math.abs(context.lat - coordinates.lat) < LOCATION_RESOLVE_EPSILON &&
+        Math.abs(context.lng - coordinates.lng) < LOCATION_RESOLVE_EPSILON;
+      if (!stillOnAcquiredPin) return;
+
+      setStreet(resolved.street);
+      setSelectedBarangay(resolved.barangay);
+      setSelectedCityName(resolved.city);
+      setSelectedProvince(resolved.province);
+      setSelectedRegionId(resolved.regionId);
+      setLandmark(resolved.landmark || '');
+      setRoadClass(resolved.roadClass || 'unknown');
+      setRoadType(resolved.roadType);
+      // The drawer starts from this instead of geocoding the very same pin a second time.
+      setAcquiredAddress(resolved);
+
+      applyDeterministicAgency(category, {
+        lat: coordinates.lat,
+        lng: coordinates.lng,
+        street: resolved.street,
+        city: resolved.city,
+        province: resolved.province,
+        regionId: resolved.regionId,
+        roadClass: resolved.roadClass,
+        roadType: resolved.roadType,
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        console.warn('Could not resolve the acquired address:', err);
+      }
+    } finally {
+      if (seq === locationResolveSeqRef.current) setIsResolvingAddress(false);
+    }
+  };
+
   const applyPhotoLocationMeta = (meta: PhotoLocationMetadata, activeCategory?: IssueCategory) => {
+    // A new acquisition invalidates whatever the previous photo resolved.
+    cancelLocationResolve();
+    setAcquiredAddress(null);
     setDetectedLocationMeta(meta);
     const needsExplicitPin =
       meta.metadataStatus === 'outside_ph' || meta.metadataStatus === 'missing_metadata';
@@ -932,6 +1017,14 @@ export function useUploadReportForm({
       province: meta.province,
       regionId: meta.regionId,
     });
+
+    // A photo that brought its own GPS, or a device fix, arrives as bare coordinates: resolve the
+    // street and the administrative names now, so the card never needs `Change` → `Confirm`.
+    // Preset metadata already carries them, and an unresolved/out-of-PH acquisition resolves
+    // nothing (there is no coordinate to stand behind).
+    if (acquired && meta.coordinates && !meta.street && !meta.barangay && !meta.city) {
+      void resolveAcquiredAddress(meta.coordinates);
+    }
   };
 
   /**
@@ -992,6 +1085,8 @@ export function useUploadReportForm({
     const pinInPh = isWithinPhilippines(loc.lat, loc.lng) && loc.isInPhilippines !== false;
     setIsMapPinInPh(pinInPh);
     if (isUserAction) {
+      cancelLocationResolve();
+      setAcquiredAddress(null);
       setHasUserPinnedInPh(pinInPh);
       if (pinInPh && (submitError || validationFailure)) clearValidationErrors();
       // A citizen-placed pin is its own provenance, and it is no longer the device fix, so that
@@ -1075,6 +1170,8 @@ export function useUploadReportForm({
     primaryPipeline.invalidatePendingPhoto();
     aiAbortControllerRef.current?.abort();
     aiRequestSeqRef.current += 1;
+    cancelLocationResolve();
+    setAcquiredAddress(null);
     cleanupDraftPhoto();
 
     descriptionEditedRef.current = false;
@@ -1215,6 +1312,8 @@ export function useUploadReportForm({
       handleLocationPermissionDismiss();
       aiAbortControllerRef.current?.abort();
       aiRequestSeqRef.current += 1;
+      cancelLocationResolve();
+      setAcquiredAddress(null);
       cleanupDraftPhoto();
       setIsPhotoVerified(false);
       setPhotoCheckPhase('verifying');
@@ -1246,7 +1345,7 @@ export function useUploadReportForm({
       cleanupDraftPhoto();
       setIsAnalyzingPhoto(false);
       if (meta?.keepPhoto) {
-        // Retryable: the staged photo stays put, so "Try again" or a manual blur can fix it
+        // Retryable: the staged photo stays put, so "Retry Step" re-runs the waterfall on it
         // without re-picking the file.
         setPhotoCheckPhase('redaction_blocked');
         reportValidationFailure({
@@ -1559,10 +1658,13 @@ export function useUploadReportForm({
     coordinates: mapCoordinates,
     accuracyMeters: locationAccuracyMeters,
     isPinInPh: isMapPinInPh,
+    isResolvingAddress,
     requiresExplicitPin: requiresExplicitPhPin,
     hasUserPinned: hasUserPinnedInPh,
     canCancel: locationSnapshot !== null,
-    initialAddress: presetLocationAddress,
+    // A preset's address, or the one already resolved for an EXIF/device acquisition, so opening
+    // the drawer never geocodes the same pin a second time.
+    initialAddress: presetLocationAddress ?? acquiredAddress,
     originalPhotoCoordinates: photoOriginalCoords,
     searchTarget,
     beginEdit: beginLocationEdit,
@@ -1625,9 +1727,11 @@ export function useUploadReportForm({
   );
 
   /**
-   * Advisories are strips inside the frame, never scrims: the blur is best-effort and a photo
-   * with no GPS tag can still be posted once the map pin is confirmed, so the citizen has to
-   * keep seeing the pixels. A failure always outranks them.
+   * Advisories are strips inside the frame, never scrims: a photo with no GPS tag can still be
+   * posted once the map pin is confirmed, so the citizen has to keep seeing the pixels. A blur
+   * that failed on a warm setup never reaches this branch — the pipeline halts that step and the
+   * overlay shows the standard retry — so only causes a retry cannot fix are advised here.
+   * A failure always outranks them.
    */
   const photoAdvisory = useMemo<PhotoOverlayAdvisory | null>(() => {
     if (photoFailure || !isPhotoVerified) return null;

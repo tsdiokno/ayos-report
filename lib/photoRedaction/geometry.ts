@@ -12,10 +12,13 @@ import type { BoxFrame, RedactionBox } from './types';
 const DETECT_FRAME_STRIDE = 32;
 
 /**
- * `fit` letterboxes the photo into a stride-aligned frame (dynamic-input detectors like YuNet);
- * `square` pads it into an exact `maxPx` square, which is what a static-input detector
- * (`1x3x320x320` NanoDet-Plus / RT-DETR export) requires — handing it a 320x240 letterbox is a
- * shape error, not a detection miss.
+ * `fit` letterboxes the photo into a stride-aligned frame, which only a *dynamic-input* export can
+ * accept (its H/W axes are `dim_param`s). `square` pads the photo into an exact `maxPx` square,
+ * which is what a *static-input* detector requires — the shipped YuNet face model
+ * (`1x3x640x640`) and the planned plate export (`1x3x320x320`) are both static, so handing them a
+ * 640x480 letterbox is a shape error, not a detection miss. Even when the runtime were to accept
+ * it, the decoder derives its prior grid from the frame size, so a mismatched frame would map
+ * boxes to the wrong pixels.
  */
 export type DetectFrameMode = 'fit' | 'square';
 

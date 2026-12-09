@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import { MapPin } from 'lucide-react';
 import { formatCoordPair } from '@/lib/phBounds';
 import { formatAccuracyLabel } from '@/lib/reportLocationDisclosure';
 import { Button } from '../Button';
@@ -13,6 +12,8 @@ interface LocationSummaryCardProps {
   accuracyMeters: number | null;
   coordinates: { lat: number; lng: number };
   isPinInPh: boolean;
+  /** The acquired fix is still being reverse-geocoded; the card says so instead of "no street". */
+  isResolvingAddress: boolean;
   onChange: () => void;
 }
 
@@ -31,6 +32,7 @@ export const LocationSummaryCard: React.FC<LocationSummaryCardProps> = ({
   accuracyMeters,
   coordinates,
   isPinInPh,
+  isResolvingAddress,
   onChange,
 }) => {
   const accuracyLabel = formatAccuracyLabel(accuracyMeters);
@@ -48,9 +50,8 @@ export const LocationSummaryCard: React.FC<LocationSummaryCardProps> = ({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
-            <MapPin className="w-3 h-3 text-stone-500" aria-hidden="true" />
-            <span>Location</span>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+            Location
           </span>
 
           <p
@@ -58,7 +59,9 @@ export const LocationSummaryCard: React.FC<LocationSummaryCardProps> = ({
               isPinInPh ? 'text-stone-950' : 'text-danger-700'
             }`}
           >
-            {primaryLine || 'No street resolved yet'}
+            {isResolvingAddress
+              ? 'Finding the address…'
+              : primaryLine || 'No street resolved yet'}
           </p>
 
           {secondaryLine && (

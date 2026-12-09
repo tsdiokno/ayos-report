@@ -1,5 +1,10 @@
 import { REDACTION_POLICY } from '@/lib/constants';
-import type { RedactionOutcome, RedactionPolicy, RedactionSkipReason } from './types';
+import type {
+  RedactionOutcome,
+  RedactionPolicy,
+  RedactionSkipReason,
+  RedactionStatus,
+} from './types';
 
 /**
  * What the upload pipeline is allowed to do with one redaction outcome.
@@ -18,6 +23,25 @@ export type RedactionGate =
 
 /** Outcomes where the detectors genuinely ran: nothing left to blur, nothing to announce. */
 const RESOLVED_REASONS: readonly RedactionSkipReason[] = ['no_detections', 'disabled'];
+
+/**
+ * Reasons where re-running the step on the retained photo can plausibly succeed.
+ *
+ * The upload pipeline pairs this with "the setup is warm on this client": a warm setup that
+ * still could not blur *this* photo is retried before compression, while a setup that never
+ * completed here and `unsupported` (no canvas at all) keep the best-effort advisory, because a
+ * retry would only fail again.
+ */
+const RETRYABLE_FAILURES: readonly RedactionSkipReason[] = [
+  'models_unavailable',
+  'budget_exceeded',
+  'detect_failed',
+];
+
+/** True for a status that a retry on the same photo can fix. `applied` is not a failure. */
+export function isRetryableRedactionFailure(status: RedactionStatus): boolean {
+  return RETRYABLE_FAILURES.includes(status as RedactionSkipReason);
+}
 
 export function decideRedactionGate(
   outcome: Pick<RedactionOutcome, 'applied'> & { reason?: RedactionSkipReason },

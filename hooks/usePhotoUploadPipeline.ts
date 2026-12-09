@@ -38,7 +38,7 @@ import {
   type RedactionSetupSnapshot,
   type RedactionStatus,
 } from '@/lib/photoRedaction';
-import { decideRedactionGate } from '@/lib/photoRedaction/gate';
+import { decideRedactionGate, isRetryableRedactionFailure } from '@/lib/photoRedaction/gate';
 import { describeRedactionStatus } from '@/lib/photoRedaction/notices';
 
 import type { ModerationErrorCode } from '@/lib/moderation/types';
@@ -245,7 +245,9 @@ export function usePhotoUploadPipeline() {
    * 1a.   Canvas blank/dummy check on the selected file, then the client gate's zero-download
    *       heuristic tier on the same canvas (extreme blur is the one failure it can prove)
    * 1a.5  Face/plate redaction plus the citizen's own boxes — nothing below sees an
-   *       unredacted pixel unless `decideRedactionGate` allows it under `REDACTION_POLICY`
+   *       unredacted pixel unless `decideRedactionGate` allows it under `REDACTION_POLICY`.
+   *       A retryable failure on a WARM setup stops here with `keepPhoto`, exactly like the
+   *       checks above, so an unblurred photo never reaches R2 or the vision call.
    * 1c.   Client photo cost gate on the redacted canvas: the heuristics plus, in `model` mode,
    *       one 3.5 MB ImageNet head that rejects only documents/screens at high confidence
    * 1b.   WebP compression & resize, size-bounded; EXIF is stripped here
@@ -466,18 +468,38 @@ export function usePhotoUploadPipeline() {
 
       const redaction = buildRedactionRecord(outcome, status, coldStart);
       const gate = decideRedactionGate(outcome ?? { applied: false, reason: 'disabled' });
+      // A retryable failure on a warm setup is this photo's problem, not the download the citizen
+      // already waited through: it halts the waterfall below and the trace records a failed step.
+      // A setup that never completed here (not warm) and `unsupported` (no canvas at all) keep the
+      // best-effort advisory, because a retry would fail in exactly the same way.
+      const haltsForRetry = isRedactionWarm() && isRetryableRedactionFailure(status);
       setRedactionStatus(status);
       setRedactionRecord(redaction);
       const redactedAt = nowMs();
       recordStage({
         step: 'redaction',
-        outcome: status === 'applied' || status === 'no_detections' ? 'ok' : 'skipped',
+        outcome:
+          status === 'applied' || status === 'no_detections'
+            ? 'ok'
+            : haltsForRetry
+              ? 'fail'
+              : 'skipped',
         durationMs: redactedAt - blankAt,
         detail: `status=${status} faces=${redaction.faces} plates=${redaction.plates}`,
       });
+      if (haltsForRetry) {
+        // The same overlay every other client-side step shows: the photo is kept, the CTA re-runs
+        // this waterfall, and nothing was paid for on Stage 2 or Stage 3.
+        callbacks.onRejected(
+          describeRedactionStatus(status)?.message ??
+            'We could not blur this photo. Please try again.',
+          { stage: 'stage1_redaction', keepPhoto: true }
+        );
+        return;
+      }
       if (gate.action === 'block') {
-        // `require` policy only (`REDACTION_POLICY`). Best-effort never reaches this branch:
-        // it keeps the photo, tells the citizen which step was skipped, and lets them continue.
+        // `require` policy only, for the reasons a retry cannot fix (`unsupported`) or for a setup
+        // that never completed: best-effort keeps the photo, names the skipped step and continues.
         callbacks.onRejected(
           describeRedactionStatus(status)?.message ??
             'We could not blur this photo, so it was not uploaded.',
