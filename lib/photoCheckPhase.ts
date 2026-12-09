@@ -45,9 +45,9 @@ export type PhotoCheckPhase =
 /**
  * The steps a citizen can see. These are the pipeline's real stages, not a presentation
  * fiction: `validation` covers the picker hand-off, EXIF read, HEIC probe, the single decode
- * and the blank check; `relevance` is the on-device CLIP pass; `analysis` is the one combined
- * vision call; `upload` is R2 storage plus the `451` probe (our addition — the table has no row
- * for a separate storage step, but the citizen still waits through it).
+ * and the blank check; `relevance` is the server's content verdict; `analysis` is the one
+ * combined vision call; `upload` is R2 storage plus the `451` probe (our addition — the table
+ * has no row for a separate storage step, but the citizen still waits through it).
  */
 export type PhotoPipelineStep =
   | 'location'
@@ -130,7 +130,6 @@ export const PHOTO_STEP_BY_FAILURE_STAGE: Partial<
   stage1_quality: 'validation',
   stage1_compress: 'compress',
   stage1_redaction: 'redaction',
-  stage1_clip: 'relevance',
   stage2_security: 'upload',
   stage3_ai: 'analysis',
   // The same combined call also returns the relevance verdict (spam / selfie / meme / blank),

@@ -14,5 +14,8 @@ coverage/
 *.tsbuildinfo
 nul
 
+# Generated redaction assets (copied from node_modules by scripts/sync-redaction-assets.mjs)
+public/models/redaction/ort/
+
 # Downloaded PSGC source GeoJSON (regenerate public/psgc via pnpm psgc:build)
 data/psgc/

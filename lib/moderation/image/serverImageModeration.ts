@@ -107,10 +107,8 @@ async function resolveImagePartsFromParams(params: {
 export async function moderateServerImage(params: {
   imageDataUrl?: string;
   moderationImageDataUrl?: string;
-  clientClipChecked?: boolean;
   r2Key?: string;
   photoClearanceToken?: string;
-  requireAiAntiSpam?: boolean;
   ipHash?: string | null;
   uploaderDeviceId?: string | null;
   uploaderAlias?: string | null;
@@ -219,7 +217,11 @@ export async function moderateServerImage(params: {
   // bounded analysis frame only. A missing frame skips the call (fail-open) instead of
   // silently analysing the full-size display photo.
   // Any non-rejection outcome (including `skipped`) fails open.
-  if ((!params.clientClipChecked || params.requireAiAntiSpam) && visionParts) {
+  //
+  // This is the only content check. The client used to run CLIP first and report
+  // `clientClipChecked`, which let a client claim skip this call entirely; that step is gone, so
+  // the server never accepts a client attestation in place of a verdict.
+  if (visionParts) {
     const outcome = await resolveVisionProvider().analyze(visionParts);
     if (outcome.status === 'rejected') return outcome.rejection;
   }

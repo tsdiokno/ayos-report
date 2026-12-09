@@ -10,7 +10,6 @@ import {
   REDACTION_STYLE,
 } from '@/lib/constants';
 import { checkCanvasBlankOrDummy } from '@/lib/moderation/image/canvasBlankCheck';
-import { classifyImageWithLazyClip } from '@/lib/moderation/image/clipClassifier';
 import { extractPhotoCaptureMeta, type PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { canvasToPreviewUrl, decodeWorkingCanvas } from '@/lib/photoCanvas';
 import { prepareDecodablePhoto } from '@/lib/photoDecode';
@@ -40,11 +39,7 @@ import type {
 } from '@/lib/failureManifest';
 
 
-export type PhotoPipelineStage =
-  | 'stage1_quality'
-  | 'stage1_compress'
-  | 'stage1_redaction'
-  | 'stage1_clip';
+export type PhotoPipelineStage = 'stage1_quality' | 'stage1_compress' | 'stage1_redaction';
 
 export interface PhotoRejectionMeta {
   stage: PhotoPipelineStage;
@@ -63,7 +58,6 @@ export interface PhotoPipelineCallbacks {
     compressed: CompressionResult,
     selectionId: number,
     isCurrent: () => boolean,
-    clipChecked: boolean,
     captureMeta: PhotoCaptureMeta,
     redaction: RedactionRecord
   ) => Promise<void> | void;
@@ -114,10 +108,8 @@ export function usePhotoUploadPipeline() {
   const [redactionStatus, setRedactionStatus] = useState<RedactionStatus | null>(null);
   /** What happened to the last staged photo: shown in the UI and sent as an attestation. */
   const [redactionRecord, setRedactionRecord] = useState<RedactionRecord | null>(null);
-  const [isModeratingPhoto, setIsModeratingPhoto] = useState(false);
   /** Which visible step owns the wait, so the preview overlay never guesses from a flag. */
   const [pipelineStep, setPipelineStep] = useState<PhotoPipelineStep | null>(null);
-  const [clientClipChecked, setClientClipChecked] = useState(false);
   /** Local preview shown while verification runs: object URL first, then the compressed frame. */
   const [previewUrl, setPreviewUrl] = useState('');
 
@@ -188,9 +180,7 @@ export function usePhotoUploadPipeline() {
     setIsRedacting(false);
     setRedactionStatus(null);
     setRedactionRecord(null);
-    setIsModeratingPhoto(false);
     setPipelineStep(null);
-    setClientClipChecked(false);
     resetFailureTrace();
   };
 
@@ -256,7 +246,6 @@ export function usePhotoUploadPipeline() {
     traceStartedAtRef.current = Date.now();
     artifactFactsRef.current = {};
 
-    setClientClipChecked(false);
     setRedactionRecord(null);
     setIsCompressing(true);
     // The first visible step covers the picker hand-off, the EXIF read, the HEIC probe, the
@@ -493,48 +482,14 @@ export function usePhotoUploadPipeline() {
       );
 
       setIsCompressing(false);
-      setIsModeratingPhoto(true);
-      setPipelineStep('relevance');
-      traceStep = 'relevance';
+      // The client-side content check that used to run here is gone: the relevance verdict comes
+      // from the server's single combined vision call, so a photo is never held on a ~150 MB
+      // model download that could not finish on a mobile connection anyway. Stage 2 and Stage 3
+      // are owned by the form hook from this point (`ownedStep`), so the pipeline stops naming
+      // the wait.
+      setPipelineStep(null);
 
-      const clipResult = await classifyImageWithLazyClip(compressed.moderationDataUrl);
-      if (!isCurrent()) return;
-      const clipAt = nowMs();
-
-      if (!clipResult.ok) {
-        setClientClipChecked(false);
-        setIsModeratingPhoto(false);
-        replacePreview('');
-        recordStage({
-          step: 'relevance',
-          outcome: 'fail',
-          durationMs: clipAt - compressedAt,
-          detail: `code=${clipResult.code}`,
-        });
-        callbacks.onRejected(clipResult.message, {
-          stage: 'stage1_clip',
-          code: clipResult.code,
-        });
-        return;
-      }
-
-      const didClipCheck = Boolean(clipResult.ok && !clipResult.skippedFallback);
-      recordStage({
-        step: 'relevance',
-        outcome: didClipCheck ? 'ok' : 'skipped',
-        durationMs: clipAt - compressedAt,
-        detail: didClipCheck ? 'client clip ran' : 'client clip skipped',
-      });
-      setClientClipChecked(didClipCheck);
-
-      await callbacks.onCompressed(
-        compressed,
-        selectionId,
-        isCurrent,
-        didClipCheck,
-        captureMeta,
-        redaction
-      );
+      await callbacks.onCompressed(compressed, selectionId, isCurrent, captureMeta, redaction);
     } catch (err) {
       if (isCurrent()) {
         replacePreview('');
@@ -552,7 +507,6 @@ export function usePhotoUploadPipeline() {
         setIsCompressing(false);
         setIsPreparingImage(false);
         setIsRedacting(false);
-        setIsModeratingPhoto(false);
         setPipelineStep(null);
       }
     }
@@ -580,11 +534,8 @@ export function usePhotoUploadPipeline() {
     redactionSetup,
     redactionStatus,
     redactionRecord,
-    isModeratingPhoto,
     /** Step owning the current wait (`null` between steps); drives the preview overlay copy. */
     pipelineStep,
-    clientClipChecked,
-    setClientClipChecked,
     previewUrl,
     replacePreview,
     invalidatePendingPhoto,

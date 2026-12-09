@@ -63,7 +63,6 @@ export interface VoteFixedPayload {
   photoDataUrl?: string;
   moderationImageDataUrl?: string;
   imageBytes?: number;
-  clientClipChecked?: boolean;
   r2Key?: string;
   csamProbeToken?: string;
   photoClearanceToken?: string;
@@ -108,8 +107,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
    * EXIF/geo read). The two never overlap, so exactly one source names the current wait.
    */
   const [ownedStep, setOwnedStep] = useState<PhotoPipelineStep | null>(null);
-  /** CLIP result carried with the frame so submit never reads stale hook state. */
-  const clipCheckedRef = useRef(false);
   /** Compressed proof + capture metadata kept so a failed R2 upload can be retried. */
   const fixArtifactRef = useRef<{
     compressed: CompressionResult;
@@ -205,7 +202,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setPhotoCheckPhase('idle');
     setOwnedStep(null);
     setPhotoFailureStage(null);
-    clipCheckedRef.current = false;
     fixArtifactRef.current = null;
     setNotes('');
     setIsSubmitting(false);
@@ -351,7 +347,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       // The pipeline owns every stage it runs; clear this hook's stage and last failure.
       setOwnedStep(null);
       setPhotoFailureStage(null);
-      clipCheckedRef.current = false;
     },
     onRejected: (message: string, meta?: PhotoRejectionMeta) => {
       cleanupDraftPhoto();
@@ -377,8 +372,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       setFieldErrors((prev) => ({ ...prev, photo: message }));
       setErrorMessage(message);
     },
-    onCompressed: async (compressed, _selectionId, isCurrent, clipChecked, captureMeta) => {
-      clipCheckedRef.current = clipChecked;
+    onCompressed: async (compressed, _selectionId, isCurrent, captureMeta) => {
       fixArtifactRef.current = { compressed, captureMeta };
       setPhotoDataUrl(compressed.dataUrl);
       setPhotoBlob(compressed.blob);
@@ -444,7 +438,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     setPhotoCheckPhase('idle');
     setOwnedStep(null);
     setPhotoFailureStage(null);
-    clipCheckedRef.current = false;
     setFlaggedFixMetaStatus(null);
     setFlaggedFixCoords(undefined);
     setHasUserPinnedFixInPh(false);
@@ -541,7 +534,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
         photoDataUrl: finalPhotoUrl,
         moderationImageDataUrl: moderationImageDataUrl || undefined,
         imageBytes: hasPhoto ? finalPhotoBytes : undefined,
-        clientClipChecked: hasPhoto ? clipCheckedRef.current || photoPipeline.clientClipChecked : undefined,
         r2Key: hasPhoto ? activeDraft?.r2Key : undefined,
         csamProbeToken: hasPhoto ? activeDraft?.csamProbeToken : undefined,
         photoClearanceToken: hasPhoto ? activeDraft?.photoClearanceToken : undefined,
@@ -748,7 +740,6 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     systemStatus,
     photoDataUrl,
     isInferringGeo,
-    isModeratingPhoto: photoPipeline.isModeratingPhoto,
     notes,
     setNotes,
     isCompressing: photoPipeline.isCompressing,

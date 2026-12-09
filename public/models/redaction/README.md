@@ -5,6 +5,25 @@ script; they are fetched once per origin by the browser and cached immutably
 (`public/_headers`). Replacing a model means adding a new file name and pointing
 `REDACTION_*_MODEL_URL` at it — never overwrite in place.
 
+## What lives here, and what is generated
+
+| Path | Committed? | Produced by |
+|---|---|---|
+| `yunet-faces-int8.onnx` | yes | `pnpm models:sync --weights` (network, once) |
+| `LICENSE` (YuNet, MIT) | yes | same command, so the notice travels with the weights |
+| `ort/<REDACTION_ORT_VERSION>/ort-wasm-simd-threaded.{wasm,mjs}` | **no** (gitignored) | `pnpm models:sync`, which copies them out of `node_modules/onnxruntime-web/dist` on every `dev`/`build`/`preview`/`deploy`/`upload` |
+
+The ORT pair is generated rather than committed so it can never drift from `pnpm-lock.yaml`;
+the version sits in the path so the immutable cache rule below is honest, and the script refuses
+to run when `REDACTION_ORT_VERSION` (`lib/constants.ts`) disagrees with the installed package.
+The runtime is served **same-origin** — it used to be fetched from a public CDN, which put a
+third party on the critical path of a privacy guarantee and could 404 a dev-tagged build.
+
+The weights are Git-LFS objects upstream: `media.githubusercontent.com` is required, and a plain
+`raw.githubusercontent.com` fetch returns a 131-byte pointer. The script verifies both `size`
+and `sha256` before writing anything, so a pointer or a swapped model fails the build instead of
+silently disabling the blur.
+
 `startRedactionPreload()` (`lib/photoRedaction/preload.ts`) force-downloads every dependency —
 ONNX Runtime's pinned `.wasm`/`.mjs` pair and the weights below — as soon as the upload surface
 mounts, streaming the bytes so the citizen sees "Setting things up for you. This will only take
@@ -23,7 +42,9 @@ automatic pass is the only redaction path.
   `LICENSE` next to the weights before shipping so the notice travels with the artifact.
 - Preferred export: `face_detection_yunet_2023mar_int8bq.onnx` (block-quantized int8, same
   accuracy as fp32 on the hard subset) or the `2026may` dynamic-shape export quantized the
-  same way. Save it as `yunet-faces-int8.onnx`. Contract expected by
+  same way. Saved here as `yunet-faces-int8.onnx` — **122,489 B**, sha256
+  `49f000ec501fef24739071fc7e68267d32209045b6822c0c72dce1da25726f10`, asserted by
+  `pnpm models:sync --weights`. Contract expected by
   `lib/photoRedaction/yunet.ts`: input `1x3xHxW` float32, RGB, 0-255, no normalization, both
   axes a multiple of 32; outputs `cls_<stride>`, `obj_<stride>`, `bbox_<stride>`,
   `kps_<stride>` for strides 8/16/32, with `N = (H/stride) * (W/stride)` row-major priors and
@@ -53,16 +74,25 @@ A plate model ships only when it clears both the license gate and the recall che
 
 ## Runtime notes
 
-- ORT is the `onnxruntime-web` version already in the dependency graph (pinned to the one
-  `@huggingface/transformers` resolves, so there is a single ORT).
-- `models.ts` pins `env.wasm.wasmPaths` to the explicit default-build pair
-  (`ort-wasm-simd-threaded.wasm` + `ort-wasm-simd-threaded.mjs`, ~14 MB) instead of a directory
-  prefix, so the setup step knows exactly what to force-download, can measure it byte by byte,
-  and ORT's own fetch is a cache hit. The JSEP/asyncify/JSPI variants are never needed because
-  only the `wasm` execution provider is registered.
+- ORT is a direct `dependencies` entry (`onnxruntime-web`, pinned in `package.json`); its wasm
+  pair is copied out of that exact install by `pnpm models:sync`.
+- `models.ts` pins `env.wasm.wasmPaths` to the explicit default-build pair served from this
+  origin (`/models/redaction/ort/<version>/ort-wasm-simd-threaded.wasm` + `.mjs`, ~14 MB)
+  instead of a directory prefix or a CDN, so the setup step knows exactly what to force-download,
+  can measure it byte by byte, and ORT's own fetch is a cache hit. A version mismatch between the
+  loaded runtime and the served pair fails the setup loudly rather than instantiating a corrupt
+  session. The JSEP/asyncify/JSPI variants are never needed because only the `wasm` execution
+  provider is registered.
+- Persistence: the setup mirrors each asset into a versioned Cache Storage bucket
+  (`REDACTION_ASSET_CACHE` + `REDACTION_ASSET_CACHE_VERSION`), so a return visit is a cache read
+  even after the browser evicted its HTTP cache — and skips the network entirely. Older buckets
+  are deleted after a successful run, and a nearly-full origin persists to the HTTP cache only.
 - Single-threaded WASM only: Workers give no COOP/COEP, so `SharedArrayBuffer` is unavailable.
 - Budgets: once the setup step is warm, `REDACTION_WARM_BUDGET_MS` covers detect + draw; a caller
   that bypassed the setup uses `REDACTION_COLD_BUDGET_MS`, which also covers the one-time weights
-  fetch. `REDACTION_ASSET_TIMEOUT_MS` bounds each streamed setup download. Measured
-  `[redaction] ...` ledger lines are what tune those numbers, not guesswork.
+  fetch. `REDACTION_ASSET_STALL_MS` bounds silence (a dead connection fails in seconds), while
+  `REDACTION_ASSET_TIMEOUT_MS` is the generous whole-transfer ceiling a slow-but-working 3G
+  client legitimately needs. Measured `[redaction] ...` ledger lines are what tune those numbers,
+  not guesswork; the setup line reports `transport=cache|network` so the cache actually pays for
+  itself in the data.
 

@@ -121,7 +121,6 @@ export default function HomePage() {
     newReport: UrbanReport,
     candidateUsername?: string,
     moderationImageDataUrl?: string,
-    clientClipChecked?: boolean,
     moderationMeta?: {
       r2Key?: string;
       csamProbeToken?: string;
@@ -133,7 +132,6 @@ export default function HomePage() {
       newReport,
       candidateUsername,
       moderationImageDataUrl,
-      clientClipChecked,
       moderationMeta
     );
     if (result.ok) {

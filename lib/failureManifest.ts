@@ -103,8 +103,6 @@ const FAILURE_BOUNDARY_HINTS: Record<ValidationGateStage, string> = {
     'Client WebP encode. Every ladder step missed the upload budget, so no bytes were sent; the file itself is the cause.',
   stage1_redaction:
     'On-device face/plate blur (ORT session + detector). The policy blocked before compression, so no pixels left the device.',
-  stage1_clip:
-    'On-device CLIP verdict from the bounded analysis frame. No network call was made; the remedy is a different photo.',
   stage2_security:
     'Stage 2 boundary: /api/uploads/presign then the direct R2 PUT (plus the optional 451 CSAM cache probe). Compression already succeeded, so look at presign/R2 rather than at the client canvas.',
   stage3_ai:

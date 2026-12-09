@@ -41,16 +41,12 @@ const connectSources = [
   'https://*.tile.openstreetmap.org',
   'https://*.r2.cloudflarestorage.com',
   'https://challenges.cloudflare.com',
-  'https://huggingface.co',
-  'https://*.huggingface.co',
-  'https://*.hf.co',
-  'https://cdn.jsdelivr.net',
   ...extraAssetOrigins,
 ].join(' ');
 
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://cdn.jsdelivr.net",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   `img-src ${imgSources}`,
@@ -128,8 +124,6 @@ export default function nextConfig(phase: string): NextConfig {
     if (isServer) {
       config.resolve.alias = {
         ...(config.resolve.alias || {}),
-        '@huggingface/transformers$': false,
-        'onnxruntime-node$': false,
         'onnxruntime-web$': false,
         sharp$: false,
       };
@@ -137,7 +131,6 @@ export default function nextConfig(phase: string): NextConfig {
       config.resolve.alias = {
         ...(config.resolve.alias || {}),
         sharp$: false,
-        'onnxruntime-node$': false,
       };
       config.module.rules.push({
         test: /ort-wasm.*\.wasm$/,

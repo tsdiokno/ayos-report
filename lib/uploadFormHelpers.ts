@@ -175,7 +175,6 @@ export type ValidationGateStage =
   | 'stage1_quality'
   | 'stage1_compress'
   | 'stage1_redaction'
-  | 'stage1_clip'
   | 'stage2_security'
   | 'stage3_ai'
   | 'stage3_relevance'
@@ -189,7 +188,6 @@ export const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage1_quality: 'Stage 1 · Photo Quality Check',
   stage1_compress: 'Stage 1 · Photo Optimization',
   stage1_redaction: 'Stage 1 · On-Device Face & Plate Blur',
-  stage1_clip: 'Stage 1 · On-Device Content Check',
   stage2_security: 'Stage 2 · Storage & Security Scan',
   stage3_ai: 'Photo Check',
   // Same combined vision call, different outcome: a content verdict (spam, selfie, meme) the
@@ -280,16 +278,6 @@ export function formatValidationGateError(params: {
     // An encode/budget failure is deterministic for that file and the format is fine, so never
     // answer with "try another photo (JPG, PNG, or WebP)".
     message = PHOTO_ENCODE_FAILURE_MESSAGE;
-  } else if (stage === 'stage1_clip') {
-    if (code === 'NSFW_OR_EXPLICIT') {
-      message =
-        'Explicit or unsafe content detected. Please upload a clear photo of the infrastructure issue.';
-    } else if (code === 'OFF_TOPIC_SELFIE_OR_MEME') {
-      message =
-        lower.includes('selfie') || lower.includes('portrait')
-          ? 'Selfie or portrait detected — not an infrastructure photo. Please upload an infra photo or submit a clearer one.'
-          : 'Screenshot, meme, or flyer detected — not an infrastructure photo. Please upload an on-site photo of the issue.';
-    }
   } else if (stage === 'stage3_ai' || stage === 'stage3_relevance') {
     if (code === 'SPAM_OR_OFF_TOPIC' && !message) {
       message =

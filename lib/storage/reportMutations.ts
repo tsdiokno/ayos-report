@@ -280,7 +280,6 @@ export async function voteReportFixed(params: {
   photoDataUrl?: string;
   moderationImageDataUrl?: string;
   imageBytes?: number;
-  clientClipChecked?: boolean;
   r2Key?: string;
   csamProbeToken?: string;
   photoClearanceToken?: string;
@@ -302,7 +301,6 @@ export async function voteReportFixed(params: {
     photoDataUrl,
     moderationImageDataUrl,
     imageBytes,
-    clientClipChecked,
     r2Key,
     csamProbeToken,
     photoClearanceToken,
@@ -395,8 +393,6 @@ export async function voteReportFixed(params: {
         photoDataUrl: addedPhoto ? photoDataUrl : undefined,
         moderationImageDataUrl: addedPhoto ? moderationImageDataUrl : undefined,
         imageBytes: addedPhoto && typeof imageBytes === 'number' ? imageBytes : undefined,
-        clientClipChecked:
-          addedPhoto && typeof clientClipChecked === 'boolean' ? clientClipChecked : undefined,
         r2Key: addedPhoto ? r2Key : undefined,
         csamProbeToken: addedPhoto ? csamProbeToken : undefined,
         photoClearanceToken: addedPhoto ? photoClearanceToken : undefined,
@@ -434,7 +430,6 @@ export async function addReport(
   newReport: UrbanReport,
   candidateUsername?: string,
   moderationImageDataUrl?: string,
-  clientClipChecked?: boolean,
   moderationMeta?: {
     r2Key?: string;
     csamProbeToken?: string;
@@ -510,7 +505,6 @@ export async function addReport(
       payload: {
         ...authoritativeReport,
         moderationImageDataUrl: moderationImageDataUrl || undefined,
-        clientClipChecked: typeof clientClipChecked === 'boolean' ? clientClipChecked : undefined,
         r2Key: moderationMeta?.r2Key,
         csamProbeToken: moderationMeta?.csamProbeToken,
         photoClearanceToken: moderationMeta?.photoClearanceToken,

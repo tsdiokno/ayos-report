@@ -1,6 +1,8 @@
 import {
   REDACTION_FACE_MODEL_URL,
   REDACTION_MODEL_TIMEOUT_MS,
+  REDACTION_ORT_ASSET_BASE,
+  REDACTION_ORT_VERSION,
   REDACTION_PLATE_ENABLED,
   REDACTION_PLATE_MODEL_URL,
 } from '@/lib/constants';
@@ -17,12 +19,14 @@ import { downloadAsset, getCachedAssetBytes } from './assets';
  * Threads are unavailable on Workers without COOP/COEP, so the runtime is pinned to a single
  * thread and no proxy worker.
  *
- * **Deterministic runtime files.** `wasmPaths` is set to the explicit `.wasm`/`.mjs` pair of
- * the default (non-JSEP) build rather than to a directory prefix. A prefix makes ORT pick a
- * variant at run time (JSEP/asyncify/JSPI by browser feature), which means the setup step
- * cannot know what to force-download or how large it is. Naming both files pins one 14 MB pair
- * that only serves the `wasm` execution provider this deployment uses, and lets
- * `preloadRedaction()` stream exactly those URLs into the browser cache ORT then reads from.
+ * **Deterministic, same-origin runtime files.** `wasmPaths` is set to the explicit `.wasm`/
+ * `.mjs` pair served from this origin under a version-stamped path
+ * (`REDACTION_ORT_ASSET_BASE`), rather than to a directory prefix or a public CDN. A prefix
+ * makes ORT pick a variant at run time (JSEP/asyncify/JSPI by browser feature), which means the
+ * setup step cannot know what to force-download or how large it is; a CDN puts a third party on
+ * the critical path of a privacy guarantee and can 404 a dev-tagged runtime without warning.
+ * `scripts/sync-redaction-assets.mjs` copies the pair out of `node_modules` on every build, and
+ * the version in the path is what makes the immutable cache rule in `public/_headers` honest.
  *
  * `startRedactionPreload()` in `./preload` is the only entry point: it downloads these assets
  * with progress and then calls `getFaceSession()`/`getPlateSession()`, which build their
@@ -63,10 +67,19 @@ async function loadRuntime(): Promise<OrtModule | null> {
     runtimePromise = (async () => {
       try {
         const ort = await import('onnxruntime-web');
+        // The served wasm pair was copied out of this exact package build, so a difference here
+        // means `scripts/sync-redaction-assets.mjs` never ran. Fail visibly (a retryable
+        // `runtime_unavailable`) rather than instantiating a mismatched glue/wasm pair.
+        if (ort.env.versions.web !== REDACTION_ORT_VERSION) {
+          console.warn(
+            `[redaction] ONNX Runtime ${ort.env.versions.web} does not match the served ${REDACTION_ORT_VERSION}`
+          );
+          return null;
+        }
         // No COOP/COEP on Workers: threading silently degrades, so be explicit.
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.proxy = false;
-        const files = ortRuntimeFiles(ort);
+        const files = ortRuntimeFiles();
         // Pin both files: one known download for the setup step, one known cache entry for ORT.
         ort.env.wasm.wasmPaths = { wasm: files.wasmUrl, mjs: files.loaderUrl };
         runtimeFiles = files;
@@ -80,12 +93,11 @@ async function loadRuntime(): Promise<OrtModule | null> {
   return runtimePromise;
 }
 
-/** The exact CDN pair this runtime loads, so the setup step can stream those two URLs. */
-export function ortRuntimeFiles(ort: OrtModule): OrtRuntimeFiles {
-  const base = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
+/** The exact same-origin pair this runtime loads, so the setup step can stream those URLs. */
+export function ortRuntimeFiles(): OrtRuntimeFiles {
   return {
-    wasmUrl: `${base}ort-wasm-simd-threaded.wasm`,
-    loaderUrl: `${base}ort-wasm-simd-threaded.mjs`,
+    wasmUrl: `${REDACTION_ORT_ASSET_BASE}/ort-wasm-simd-threaded.wasm`,
+    loaderUrl: `${REDACTION_ORT_ASSET_BASE}/ort-wasm-simd-threaded.mjs`,
   };
 }
 
@@ -109,6 +121,7 @@ async function createSession(url: string): Promise<OrtSession | null> {
       const downloaded = await downloadAsset(url, {
         keepBytes: true,
         timeoutMs: REDACTION_MODEL_TIMEOUT_MS,
+        persist: true,
       });
       bytes = downloaded.bytes;
     }

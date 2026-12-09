@@ -26,7 +26,6 @@ import {
   computeRgbaVarianceMetrics,
   evaluatePixelVarianceMetrics,
 } from '../image/canvasBlankCheck';
-import { evaluateClipScores } from '../image/clipClassifier';
 import { moderateServerImage } from '../image/serverImageModeration';
 import { getConfiguredVisionProviderId, resolveVisionProvider } from '../image/visionProvider';
 import { openRouterVisionProvider } from '../image/providers/openRouterVision';
@@ -64,40 +63,12 @@ function makeRichTexturedRgba(count = 32 * 32): Uint8ClampedArray {
 }
 
 describe('client image triage evaluators', () => {
-  const LABEL_INFRA =
-    'an outdoor street, road, pothole, flooded street, utility pole, sidewalk, bridge, or infrastructure issue';
-  const LABEL_SELFIE = 'a close-up selfie or portrait of a person face';
-  const LABEL_NSFW = 'explicit nudity, pornography, or sexually explicit content';
-  const LABEL_MEME = 'a text screenshot, internet meme, flyer, or chat screenshot';
-
-  it('rejects solid dummy frames and dominant (>0.65) selfie/NSFW/meme CLIP scores while allowing infrastructure', () => {
+  it('rejects solid dummy frames while allowing a textured photo', () => {
     const black = evaluatePixelVarianceMetrics(computeRgbaVarianceMetrics(makeSolidRgba(0, 0, 0)));
     expect(black.ok).toBe(false);
     if (!black.ok) expect(black.code).toBe('BLANK_OR_DUMMY_IMAGE');
     expect(
       evaluatePixelVarianceMetrics(computeRgbaVarianceMetrics(makeRichTexturedRgba()))
-    ).toEqual({ ok: true });
-
-    const selfieRes = evaluateClipScores([
-      { label: LABEL_SELFIE, score: 0.78 },
-      { label: LABEL_INFRA, score: 0.12 },
-    ]);
-    expect(selfieRes.ok).toBe(false);
-    if (!selfieRes.ok) expect(selfieRes.code).toBe('OFF_TOPIC_SELFIE_OR_MEME');
-
-    const nsfwRes = evaluateClipScores([
-      { label: LABEL_NSFW, score: 0.81 },
-      { label: LABEL_INFRA, score: 0.1 },
-    ]);
-    expect(nsfwRes.ok).toBe(false);
-    if (!nsfwRes.ok) expect(nsfwRes.code).toBe('NSFW_OR_EXPLICIT');
-
-    expect(
-      evaluateClipScores([
-        { label: LABEL_INFRA, score: 0.62 },
-        { label: LABEL_SELFIE, score: 0.2 },
-        { label: LABEL_MEME, score: 0.15 },
-      ])
     ).toEqual({ ok: true });
   });
 });
@@ -128,7 +99,6 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
 
     const result = await moderateServerImage({
       moderationImageDataUrl: `data:image/jpeg;base64,${payload.toString('base64')}`,
-      clientClipChecked: false,
     });
 
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -140,7 +110,7 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
     }
   });
 
-  it('returns terminal block on OpenAI sexual/minors and skips Gemini when clientClipChecked is true', async () => {
+  it('returns terminal block on OpenAI sexual/minors without a vision call', async () => {
     const sampleDataUrl = `data:image/jpeg;base64,${Buffer.from('sample').toString('base64')}`;
     process.env.OPENAI_API_KEY = 'sk-test';
     process.env.GEMINI_API_KEY = 'gem-test';
@@ -157,13 +127,7 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
       expect(flagged.terminal).toBe(true);
       expect(flagged.code).toBe('SAFETY_POLICY_VIOLATION');
     }
-
-    delete process.env.OPENAI_API_KEY;
-    const skipped = await moderateServerImage({
-      moderationImageDataUrl: sampleDataUrl,
-      clientClipChecked: true,
-    });
-    expect(skipped).toEqual({ ok: true });
+    // A terminal CSAM hit returns before the vision provider is ever asked.
     expect(generateContentMock).not.toHaveBeenCalled();
   });
 
@@ -180,7 +144,6 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
     });
     const selfieRes = await moderateServerImage({
       moderationImageDataUrl: sampleDataUrl,
-      clientClipChecked: false,
     });
     expect(selfieRes.ok).toBe(false);
     if (!selfieRes.ok) expect(selfieRes.code).toBe('OFF_TOPIC_SELFIE_OR_MEME');
@@ -190,19 +153,18 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
     });
     const safetyBlock = await moderateServerImage({
       moderationImageDataUrl: sampleDataUrl,
-      clientClipChecked: false,
     });
     expect(safetyBlock.ok).toBe(false);
     if (!safetyBlock.ok) expect(safetyBlock.code).toBe('NSFW_OR_EXPLICIT');
 
     generateContentMock.mockResolvedValueOnce({ text: 'not-valid-json' });
     expect(
-      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl, clientClipChecked: false })
+      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl })
     ).toEqual({ ok: true });
 
     generateContentMock.mockRejectedValueOnce(new Error('429'));
     expect(
-      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl, clientClipChecked: false })
+      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl })
     ).toEqual({ ok: true });
   });
 });
@@ -252,7 +214,6 @@ describe('API route synchronous 422 gatekeeper', () => {
           location: { coordinates: { lat: 14.676, lng: 121.0437 } },
           imageUrl: 'data:image/jpeg;base64,AAAA',
           moderationImageDataUrl: 'data:image/jpeg;base64,AAAA',
-          clientClipChecked: false,
           clientId: 'dev-test-client-1',
           registeredUsername: 'QC_Commuter',
         },
@@ -402,7 +363,6 @@ describe('one combined AI vision call per photo', () => {
 
     const gate = await moderateServerImage({
       moderationImageDataUrl: dataUrl,
-      clientClipChecked: false,
       photoClearanceToken: analyzeJson.photoClearanceToken,
     });
 
@@ -428,7 +388,6 @@ describe('one combined AI vision call per photo', () => {
 
     const result = await moderateServerImage({
       moderationImageDataUrl: dataUrl,
-      clientClipChecked: false,
       photoClearanceToken: token,
     });
 
@@ -494,7 +453,6 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
 
     const result = await moderateServerImage({
       moderationImageDataUrl: frameDataUrl,
-      clientClipChecked: false,
     });
 
     expect(result.ok).toBe(false);
@@ -517,7 +475,7 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
     }) as unknown as typeof fetch;
 
     expect(
-      await moderateServerImage({ moderationImageDataUrl: frameDataUrl, clientClipChecked: false })
+      await moderateServerImage({ moderationImageDataUrl: frameDataUrl })
     ).toEqual({ ok: true });
   });
 
@@ -527,7 +485,7 @@ describe('vision provider selection (IMAGE_VISION_PROVIDER)', () => {
     global.fetch = fetchSpy as unknown as typeof fetch;
 
     expect(
-      await moderateServerImage({ moderationImageDataUrl: frameDataUrl, clientClipChecked: false })
+      await moderateServerImage({ moderationImageDataUrl: frameDataUrl })
     ).toEqual({ ok: true });
     expect(fetchSpy).not.toHaveBeenCalled();
   });

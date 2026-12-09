@@ -167,7 +167,9 @@ jobs:
 
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
-        run: pnpm exec opennextjs-cloudflare build && pnpm exec opennextjs-cloudflare deploy
+        # `pnpm run deploy` also syncs the generated redaction assets from node_modules;
+        # `pnpm exec opennextjs-cloudflare build` would skip pnpm lifecycle scripts entirely.
+        run: pnpm run deploy
 
       - name: Sync runtime secrets to Cloudflare Worker
         env:

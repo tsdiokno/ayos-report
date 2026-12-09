@@ -118,7 +118,6 @@ interface UseUploadReportFormOptions {
     report: UrbanReport,
     candidateUsername?: string,
     moderationImageDataUrl?: string,
-    clientClipChecked?: boolean,
     moderationMeta?: {
       r2Key?: string;
       csamProbeToken?: string;
@@ -299,9 +298,8 @@ export function useUploadReportForm({
    * overlap and exactly one source names the current wait.
    */
   const [ownedStep, setOwnedStep] = useState<PhotoPipelineStep | null>(null);
-  /** Bounded frame + clip flag kept for a retry without re-compressing the file. */
+  /** Bounded frame + capture facts kept for a retry without re-compressing the file. */
   const analysisFrameRef = useRef<string>('');
-  const clipCheckedRef = useRef(false);
   const captureMetaRef = useRef<PhotoCaptureMeta | null>(null);
   /** Compressed artifact kept so a failed R2 upload can be retried without re-picking. */
   const compressedArtifactRef = useRef<{ blob: Blob; sizeBytes: number } | null>(null);
@@ -371,7 +369,6 @@ export function useUploadReportForm({
     setVisualEnvironment('unknown');
     setVisualContextEvidence('');
     analysisFrameRef.current = '';
-    clipCheckedRef.current = false;
     captureMetaRef.current = null;
     compressedArtifactRef.current = null;
   }, []);
@@ -552,7 +549,6 @@ export function useUploadReportForm({
     setPhotoCheckPhase(IS_DUMMY_MODE_ENABLED ? 'ready' : 'idle');
     setOwnedStep(null);
     analysisFrameRef.current = '';
-    clipCheckedRef.current = false;
     captureMetaRef.current = null;
     setIsManualOverride(false);
     setIsEditingDescription(false);
@@ -1087,7 +1083,6 @@ export function useUploadReportForm({
     setPhotoCheckPhase('ready');
     setOwnedStep(null);
     analysisFrameRef.current = '';
-    clipCheckedRef.current = false;
     captureMetaRef.current = null;
     setIsEditingDescription(false);
     setIsEditingCategory(false);
@@ -1225,7 +1220,6 @@ export function useUploadReportForm({
       setPhotoCheckPhase('verifying');
       setOwnedStep(null);
       analysisFrameRef.current = '';
-      clipCheckedRef.current = false;
       captureMetaRef.current = null;
       redactionRecordRef.current = null;
       setFieldErrors((prev) => ({ ...prev, photo: undefined, description: undefined }));
@@ -1271,11 +1265,10 @@ export function useUploadReportForm({
         field: 'photo',
       });
     },
-    onCompressed: async (result, _selectionId, isCurrent, clipChecked, captureMeta, redaction) => {
+    onCompressed: async (result, _selectionId, isCurrent, captureMeta, redaction) => {
       // Stage every artifact BEFORE storage so a failed upload stays retryable and
       // the preview/photo never disappear.
       analysisFrameRef.current = result.moderationDataUrl;
-      clipCheckedRef.current = clipChecked;
       captureMetaRef.current = captureMeta;
       redactionRecordRef.current = redaction;
       setRedactionRecord(redaction);
@@ -1417,7 +1410,6 @@ export function useUploadReportForm({
         newReport,
         chosenUsername,
         moderationImageDataUrl || undefined,
-        clipCheckedRef.current || primaryPipeline.clientClipChecked,
         {
           r2Key: activeDraft?.r2Key,
           csamProbeToken: activeDraft?.csamProbeToken,
@@ -1828,7 +1820,6 @@ export function useUploadReportForm({
     redactionStatus: primaryPipeline.redactionStatus,
     /** What the blur step actually did (drives the honest success line + attestation). */
     redactionRecord,
-    isModeratingPhoto: primaryPipeline.isModeratingPhoto,
     isPhotoVerified,
     isAnalyzingPhoto,
     photoCheckPhase,

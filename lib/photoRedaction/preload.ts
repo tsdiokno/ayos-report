@@ -1,10 +1,18 @@
 import {
+  REDACTION_ASSET_STALL_MS,
   REDACTION_ASSET_TIMEOUT_MS,
   REDACTION_FACE_MODEL_URL,
   REDACTION_PLATE_ENABLED,
   REDACTION_PLATE_MODEL_URL,
 } from '@/lib/constants';
-import { AssetUnavailableError, downloadAsset, probeAssetBytes } from './assets';
+import {
+  AssetUnavailableError,
+  downloadAsset,
+  getPersistedAsset,
+  probeAssetBytes,
+  pruneAssetCaches,
+  putCachedAssetBytes,
+} from './assets';
 import {
   getFaceSession,
   getOrtRuntime,
@@ -156,7 +164,7 @@ async function buildManifest(): Promise<PreloadAsset[] | null> {
   const ort = await getOrtRuntime();
   if (!ort) return null;
 
-  const files = getOrtRuntimeFiles() ?? ortRuntimeFiles(ort);
+  const files = getOrtRuntimeFiles() ?? ortRuntimeFiles();
   const assets: PreloadAsset[] = [
     // The runtime is what actually runs the model, so it downloads first and its failure is
     // reported separately from a missing detector.
@@ -180,54 +188,82 @@ async function runPreload(): Promise<boolean> {
     return false;
   }
 
-  // Probe first so the bar has a denominator before the first chunk lands.
-  // Probe first so the bar has a denominator before the first chunk lands. A probe without a
-  // `content-length` leaves that asset out of the total; the streamed response then fills it in.
-  let totalBytes = 0;
-  const probedSizes: number[] = [];
-  for (const asset of assets) {
-    try {
-      const size = await probeAssetBytes(asset.url, REDACTION_ASSET_TIMEOUT_MS);
-      probedSizes.push(size);
-      totalBytes += size;
-    } catch (err) {
-      fail(failureFrom(err, asset));
-      return false;
-    }
-  }
-  publish({ totalBytes, loadedBytes: 0, percent: 0 });
+  // Returning-visitor fast path. The HTTP cache alone is not enough: Safari and private windows
+  // evict it, and paying for ~14 MB again on every visit is exactly what this cache prevents.
+  const persisted = await Promise.all(assets.map((asset) => getPersistedAsset(asset.url)));
+  const everythingCached = persisted.every((bytes) => bytes !== null);
 
+  let totalBytes = 0;
   let loadedBytes = 0;
-  for (const [index, asset] of assets.entries()) {
-    const offset = loadedBytes;
-    let sized = probedSizes[index] > 0;
-    let downloaded: Awaited<ReturnType<typeof downloadAsset>>;
-    try {
-      downloaded = await downloadAsset(asset.url, {
-        keepBytes: asset.keepBytes,
-        timeoutMs: REDACTION_ASSET_TIMEOUT_MS,
-        onProgress: (assetLoaded, assetTotal) => {
-          // HEAD gave no size: take it from the response headers instead of leaving the bar dead.
-          if (!sized && assetTotal > 0) {
-            sized = true;
-            totalBytes += assetTotal;
-          }
-          const loaded = offset + assetLoaded;
-          publish({
-            loadedBytes: loaded,
-            totalBytes: Math.max(totalBytes, loaded),
-            percent: totalBytes > 0 ? Math.floor((loaded / totalBytes) * 100) : 0,
-          });
-        },
-      });
-    } catch (err) {
-      fail(failureFrom(err, asset));
-      return false;
+  let usedNetwork = false;
+
+  if (everythingCached) {
+    for (const [index, asset] of assets.entries()) {
+      const bytes = persisted[index];
+      if (!bytes) continue;
+      totalBytes += bytes.byteLength;
+      if (asset.keepBytes) putCachedAssetBytes(asset.url, bytes);
     }
-    loadedBytes = offset + downloaded.loadedBytes;
-    if (!sized) totalBytes += downloaded.loadedBytes;
-    totalBytes = Math.max(totalBytes, loadedBytes);
+    loadedBytes = totalBytes;
+    // 99, never 100: the sessions still have to be built below.
+    publish({ loadedBytes, totalBytes, percent: 99 });
+  } else {
+    // Probe first so the bar has a denominator before the first chunk lands. A probe without a
+    // `content-length` leaves that asset out of the total; the streamed response then fills it
+    // in. The probe takes the short bound: a HEAD request either answers or the host is gone.
+    const probedSizes: number[] = [];
+    for (const asset of assets) {
+      try {
+        const size = await probeAssetBytes(asset.url, REDACTION_ASSET_STALL_MS);
+        probedSizes.push(size);
+        totalBytes += size;
+      } catch (err) {
+        fail(failureFrom(err, asset));
+        return false;
+      }
+    }
+    publish({ totalBytes, loadedBytes: 0, percent: 0 });
+
+    loadedBytes = 0;
+    for (const [index, asset] of assets.entries()) {
+      const offset = loadedBytes;
+      let sized = probedSizes[index] > 0;
+      let downloaded: Awaited<ReturnType<typeof downloadAsset>>;
+      try {
+        downloaded = await downloadAsset(asset.url, {
+          keepBytes: asset.keepBytes,
+          timeoutMs: REDACTION_ASSET_TIMEOUT_MS,
+          stallMs: REDACTION_ASSET_STALL_MS,
+          // Persist so the next visit is a cache read rather than another 14 MB.
+          persist: true,
+          onProgress: (assetLoaded, assetTotal) => {
+            // HEAD gave no size: take it from the response headers instead of leaving the bar dead.
+            if (!sized && assetTotal > 0) {
+              sized = true;
+              totalBytes += assetTotal;
+            }
+            const loaded = offset + assetLoaded;
+            publish({
+              loadedBytes: loaded,
+              totalBytes: Math.max(totalBytes, loaded),
+              percent: totalBytes > 0 ? Math.floor((loaded / totalBytes) * 100) : 0,
+            });
+          },
+        });
+      } catch (err) {
+        fail(failureFrom(err, asset));
+        return false;
+      }
+      if (!downloaded.fromCache) usedNetwork = true;
+      loadedBytes = offset + downloaded.loadedBytes;
+      if (!sized) totalBytes += downloaded.loadedBytes;
+      totalBytes = Math.max(totalBytes, loadedBytes);
+    }
   }
+
+  // Storage stays bounded: one bucket per version, never a pile of stale 14 MB runtimes.
+  void pruneAssetCaches();
+  const transport = usedNetwork ? 'network' : 'cache';
 
   // Bytes are in: build the sessions from them. The bar holds at 99 for this last step, so a
   // citizen never sees 100% before the blur is actually able to run.
@@ -245,8 +281,11 @@ async function runPreload(): Promise<boolean> {
 
   ready = true;
   publish({ phase: 'ready', percent: 100, loadedBytes: totalBytes, totalBytes });
+  // `runtime=` names the wasm build ORT actually loaded: the one platform claim in this pipeline
+  // that cannot be proven from the source (`ort.bundle` can fall back to the JSEP variant).
+  const wasmName = (getOrtRuntimeFiles()?.wasmUrl ?? '').split('/').pop() || 'unknown';
   console.info(
-    `[redaction] setup=ready bytes=${totalBytes} elapsedMs=${Math.round(Date.now() - startedAt)}`
+    `[redaction] setup=ready runtime=${wasmName} bytes=${totalBytes} transport=${transport} elapsedMs=${Math.round(Date.now() - startedAt)}`
   );
   return true;
 }

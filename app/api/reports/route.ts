@@ -164,7 +164,6 @@ export async function POST(req: NextRequest) {
     const imageGate = await moderateServerImage({
       imageDataUrl: validatedImage,
       moderationImageDataUrl: validated.moderationImageDataUrl,
-      clientClipChecked: validated.clientClipChecked,
       r2Key: resolvedR2Key,
       photoClearanceToken: validated.photoClearanceToken,
       ipHash: quota.ipHash,

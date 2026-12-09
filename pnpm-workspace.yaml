@@ -1,8 +1,6 @@
-# Hoist sharp to the root node_modules so scripts/compact-media.mjs (run by the
-# cron-maintenance workflow, outside the app bundle) can `import('sharp')`.
-# sharp is otherwise only a transitive dep of @huggingface/transformers.
-publicHoistPattern:
-  - sharp
+# `sharp` is a direct devDependency: `scripts/compact-media.mjs` (run by the
+# cron-maintenance workflow, outside the app bundle) imports it, so it must resolve
+# from the root `node_modules`.
 
 allowBuilds:
   '@google/genai': true
@@ -10,10 +8,4 @@ allowBuilds:
   # local Workers runtime (preview/deploy). Both are first-party build tools.
   esbuild: true
   workerd: true
-  # onnxruntime-node is only pulled in as a transitive optional dep of
-  # @huggingface/transformers for Node execution. This app runs CLIP in the
-  # browser and aliases onnxruntime-node/web to false in next.config.ts.
-  # Furthermore onnxruntime-node@1.30.0 ships a corrupt script/install.js, so
-  # keep its postinstall blocked.
-  onnxruntime-node: false
   protobufjs: true

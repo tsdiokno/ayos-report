@@ -28,7 +28,6 @@ interface UploadModalProps {
     report: UrbanReport,
     candidateUsername?: string,
     moderationImageDataUrl?: string,
-    clientClipChecked?: boolean,
     moderationMeta?: {
       r2Key?: string;
       csamProbeToken?: string;

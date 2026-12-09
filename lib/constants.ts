@@ -119,6 +119,14 @@ export const IMAGE_PREVIEW_QUALITY = 0.6;
 // false until a license-clean plate detector clears the gate in
 // `public/models/redaction/README.md`; the plate seams below are already wired, so enabling it
 // is a one-line change.
+// The exact `onnxruntime-web` build whose wasm pair this deployment serves. One home for that
+// fact: `scripts/sync-redaction-assets.mjs` copies the pair out of `node_modules` into
+// `public/models/redaction/ort/<version>/` on every dev/build/deploy, and refuses to run when
+// this constant disagrees with the installed package. The version sits in the path because
+// `public/_headers` serves that subtree as immutable — a bumped runtime must be a new URL.
+export const REDACTION_ORT_VERSION = '1.31.0-dev.20260914-8d85527a0';
+export const REDACTION_ORT_ASSET_BASE = `/models/redaction/ort/${REDACTION_ORT_VERSION}`;
+
 export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx';
 export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
 export const REDACTION_PLATE_ENABLED = false;
@@ -127,8 +135,19 @@ export const REDACTION_STYLE = 'auto' as const;
 // detector weights. Followed by the live byte percentage; the blur starts on its own at 100%.
 export const REDACTION_SETUP_MESSAGE =
   'Setting things up for you. This will only take a moment...';
-// Per-asset ceiling for that forced download (the wasm runtime alone is ~14 MB).
-export const REDACTION_ASSET_TIMEOUT_MS = 60_000;
+// Ceiling for that whole forced transfer (the wasm runtime alone is ~14 MB). Deliberately
+// generous: ~14 MB at 400 kbps is legitimately ~80 s, and the old 60 s cap failed exactly the
+// slow clients this pipeline exists for. A dead connection is caught by the stall bound instead.
+export const REDACTION_ASSET_TIMEOUT_MS = 300_000;
+// Bounds silence, not size: no bytes for this long aborts one asset. This is what makes a broken
+// connection fail in seconds while a slow but working one still finishes.
+export const REDACTION_ASSET_STALL_MS = 15_000;
+// Versioned Cache Storage bucket for the setup assets, so a return visit is a cache read even
+// after the browser evicted its HTTP cache. Bump the version to invalidate every client at once.
+export const REDACTION_ASSET_CACHE = 'ayos-redaction-assets';
+export const REDACTION_ASSET_CACHE_VERSION = 1;
+// Keep this much origin quota free; below it the assets persist to the HTTP cache only.
+export const REDACTION_ASSET_CACHE_MIN_FREE_BYTES = 40 * 1024 * 1024;
 // `best_effort` lets the photo through when this client genuinely cannot blur it (setup failed,
 // no canvas) and leans on the citizen notice; `require` blocks the upload instead. The default
 // stays `best_effort` until a first-visit preload can guarantee a warm session — flipping this
