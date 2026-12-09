@@ -130,6 +130,9 @@ export const PHOTO_STEP_BY_FAILURE_STAGE: Partial<
   stage1_quality: 'validation',
   stage1_compress: 'compress',
   stage1_redaction: 'redaction',
+  // The client cost gate (`lib/moderation/image/clientGate/`) reaches the same verdict the
+  // server's vision call would, but on the device and before R2/vision were paid.
+  stage1_relevance: 'relevance',
   stage2_security: 'upload',
   stage3_ai: 'analysis',
   // The same combined call also returns the relevance verdict (spam / selfie / meme / blank),

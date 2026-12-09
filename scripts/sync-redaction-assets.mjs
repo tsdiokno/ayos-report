@@ -15,6 +15,8 @@
  *               lockfile. Never committed (`public/models/redaction/ort/` is gitignored).
  *   weights     committed once, verified against a pinned sha256. Downloaded only with
  *               `--weights`, because it needs the network and must not be a build dependency.
+ *               Two pinned artifacts: the YuNet face detector (blur) and the MobileNetV2 int8
+ *               classifier (client photo cost gate, `CLIENT_GATE_MODE = 'model'` only).
  *
  * The ORT version has exactly one home: `REDACTION_ORT_VERSION` in `lib/constants.ts`. This
  * script reads it from there and refuses to run when it disagrees with the installed package,
@@ -33,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const constantsPath = join(root, 'lib', 'constants.ts');
 const publicModels = join(root, 'public', 'models', 'redaction');
+const publicClassifier = join(root, 'public', 'models', 'classifier');
 const ortRoot = join(publicModels, 'ort');
 
 /** Runtime files ORT's wasm execution provider loads. Default (non-JSEP) build on purpose. */
@@ -49,16 +52,35 @@ const YUNET = {
 const YUNET_BASE = `https://media.githubusercontent.com/media/opencv/opencv_zoo/${YUNET.commit}/models/face_detection_yunet`;
 const YUNET_LICENSE = `https://raw.githubusercontent.com/opencv/opencv_zoo/${YUNET.commit}/models/face_detection_yunet/LICENSE`;
 
+/**
+ * Client photo cost gate (`lib/moderation/image/clientGate/`): an off-the-shelf ImageNet int8
+ * classifier. Same discipline as the detector above — pinned `size` + `sha256`, promoted notice,
+ * never a build dependency, and `--check` proves the committed bytes still match.
+ *
+ * Pinned against the ONNX Model Zoo's validated MobileNet (opset 12, Apache-2.0). LFS objects are
+ * served from `media.githubusercontent.com`; a plain `raw.githubusercontent.com` fetch returns a
+ * ~132-byte pointer, which is why size AND hash are asserted rather than the HTTP status.
+ */
+const CLASSIFIER = {
+  commit: 'main',
+  path: 'validated/vision/classification/mobilenet/model/mobilenetv2-12-int8.onnx',
+  size: 3_655_033,
+  sha256: 'cc028fe6cae7bc11a4ff53cfc9b79c920e8be65ce33a904ec3e2a8f66d77f95f',
+  output: 'mobilenetv2-12-int8.onnx',
+};
+const CLASSIFIER_BASE = `https://media.githubusercontent.com/media/onnx/models/${CLASSIFIER.commit}`;
+const CLASSIFIER_LICENSE = `https://raw.githubusercontent.com/onnx/models/${CLASSIFIER.commit}/LICENSE`;
+
 const args = new Set(process.argv.slice(2));
 const wantWeights = args.has('--weights');
 const checkOnly = args.has('--check');
 
 function log(message) {
-  console.log(`[redaction-assets] ${message}`);
+  console.log(`[model-assets] ${message}`);
 }
 
 function fail(message) {
-  console.error(`[redaction-assets] ${message}`);
+  console.error(`[model-assets] ${message}`);
   process.exit(1);
 }
 
@@ -131,43 +153,73 @@ async function fetchBytes(url) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** Fetches the pinned detector + its MIT notice and proves both before writing either. */
-async function syncWeights() {
-  const target = join(publicModels, YUNET.output);
-  const licenseTarget = join(publicModels, 'LICENSE');
+/**
+ * Fetches one pinned artifact plus its licence notice and proves both before writing either.
+ * One implementation for every model group: a second copy would drift on the LFS-pointer check,
+ * which is the failure that silently ships a 131-byte "model".
+ */
+async function syncPinnedArtifact({ dir, label, output, url, licenseUrl, size, expectedSha256 }) {
+  const target = join(dir, output);
+  const licenseTarget = join(dir, 'LICENSE');
 
   if (checkOnly) {
-    if (!existsSync(target)) fail(`missing ${YUNET.output}`);
+    if (!existsSync(target)) fail(`missing ${output}`);
     const bytes = readFileSync(target);
-    if (bytes.byteLength !== YUNET.size || sha256(bytes) !== YUNET.sha256) {
-      fail(`${YUNET.output} does not match the pinned size/sha256`);
+    if (bytes.byteLength !== size || sha256(bytes) !== expectedSha256) {
+      fail(`${output} does not match the pinned size/sha256`);
     }
-    if (!existsSync(licenseTarget)) fail('missing LICENSE next to the weights');
-    log('weights ok');
+    if (!existsSync(licenseTarget)) fail(`missing LICENSE next to ${output}`);
+    log(`${label} ok`);
     return;
   }
 
-  log(`downloading ${YUNET.file} (${YUNET.size}B)`);
-  const bytes = await fetchBytes(`${YUNET_BASE}/${YUNET.file}`);
-  // The upstream repo stores these models in Git LFS: a plain raw.githubusercontent.com fetch
-  // returns a 131-byte pointer that loads as garbage. Verify size AND hash, never just status.
-  if (bytes.byteLength !== YUNET.size) {
-    fail(`expected ${YUNET.size}B, received ${bytes.byteLength}B (LFS pointer?)`);
+  log(`downloading ${label} ${output} (${size}B)`);
+  const bytes = await fetchBytes(url);
+  // These repos store the models in Git LFS: a plain raw.githubusercontent.com fetch returns a
+  // pointer file that loads as garbage. Verify size AND hash, never just the HTTP status.
+  if (bytes.byteLength !== size) {
+    fail(`expected ${size}B, received ${bytes.byteLength}B (LFS pointer?)`);
   }
   const digest = sha256(bytes);
-  if (digest !== YUNET.sha256) {
-    fail(`sha256 mismatch: expected ${YUNET.sha256}, got ${digest}`);
+  if (digest !== expectedSha256) {
+    fail(`sha256 mismatch: expected ${expectedSha256}, got ${digest}`);
   }
 
-  const license = await fetchBytes(YUNET_LICENSE);
+  const license = await fetchBytes(licenseUrl);
   if (license.byteLength === 0) {
     fail('empty LICENSE from upstream');
   }
 
-  mkdirSync(publicModels, { recursive: true });
+  mkdirSync(dir, { recursive: true });
   writeFileSync(target, bytes);
   writeFileSync(licenseTarget, license);
-  log(`weights ${YUNET.output} ${bytes.byteLength}B sha256=${digest}`);
+  log(`${label} ${output} ${bytes.byteLength}B sha256=${digest}`);
+}
+
+/**
+ * Every pinned model group, verified in one place: the face detector the blur step needs, and the
+ * classifier the client cost gate needs only in `model` mode (3.5 MB, never fetched in the default
+ * `heuristics` mode — see `CLIENT_GATE_MODE`).
+ */
+async function syncWeights() {
+  await syncPinnedArtifact({
+    dir: publicModels,
+    label: 'detector',
+    output: YUNET.output,
+    url: `${YUNET_BASE}/${YUNET.file}`,
+    licenseUrl: YUNET_LICENSE,
+    size: YUNET.size,
+    expectedSha256: YUNET.sha256,
+  });
+  await syncPinnedArtifact({
+    dir: publicClassifier,
+    label: 'classifier',
+    output: CLASSIFIER.output,
+    url: `${CLASSIFIER_BASE}/${CLASSIFIER.path}`,
+    licenseUrl: CLASSIFIER_LICENSE,
+    size: CLASSIFIER.size,
+    expectedSha256: CLASSIFIER.sha256,
+  });
 }
 
 const pinned = readPinnedOrtVersion();

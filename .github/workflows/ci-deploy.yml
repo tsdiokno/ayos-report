@@ -30,6 +30,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The ORT wasm pair is generated from node_modules and gitignored, so it must be materialised
+      # before `--check` can compare it. The committed weights (YuNet detector, client-gate
+      # classifier) and their LICENSEs are then verified against their pinned size/sha256 offline:
+      # a swapped model or an LFS pointer fails here instead of silently disabling a check.
+      - name: Verify pinned model assets
+        run: pnpm models:sync && pnpm models:sync --weights --check
+
       - name: Run typecheck, ESLint, and unit tests
         run: pnpm run check:ci
 

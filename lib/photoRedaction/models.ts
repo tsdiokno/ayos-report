@@ -6,6 +6,7 @@ import {
   REDACTION_PLATE_ENABLED,
   REDACTION_PLATE_MODEL_URL,
 } from '@/lib/constants';
+import { withTimeout } from '@/lib/asyncTimeout';
 import { downloadAsset, getCachedAssetBytes } from './assets';
 
 /**
@@ -45,22 +46,6 @@ let runtimePromise: Promise<OrtModule | null> | null = null;
 let faceSessionPromise: Promise<OrtSession | null> | null = null;
 let plateSessionPromise: Promise<OrtSession | null> | null = null;
 let runtimeFiles: OrtRuntimeFiles | null = null;
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      () => {
-        clearTimeout(timer);
-        resolve(null);
-      }
-    );
-  });
-}
 
 async function loadRuntime(): Promise<OrtModule | null> {
   if (!runtimePromise) {

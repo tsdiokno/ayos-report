@@ -189,6 +189,57 @@ export const REDACTION_PLATE_MIN_ASPECT = 1.5;
 export const REDACTION_PLATE_MAX_ASPECT = 8;
 export const REDACTION_MOSAIC_BLOCK_PX = 14;
 
+// Client-only photo cost gate (`lib/moderation/image/clientGate/`): the stage that stops a photo
+// the paid pipeline would certainly reject BEFORE Stage 2 (R2 presign + PUT + 451 probe) and
+// Stage 3 (the combined vision call) are paid for. Two tiers behind one seam:
+//   'heuristics'  zero-download frame statistics only. Ships first and stays the default.
+//   'model'       adds one off-the-shelf ImageNet int8 classifier. No text encoder is ever
+//                 shipped: the prompt taxonomy of the retired CLIP stage exists as a frozen
+//                 blocked-class list, because the prompts never changed per citizen.
+// The weights ride the ONNX Runtime wasm pair the blur step already force-downloads, so the
+// model tier adds bytes but never a second runtime. Every uncertainty fails open (`skipped`),
+// which is recorded in state and in one `[gate]` ledger line — never degraded silently into a
+// block, and never treated as a safety verdict (NSFW stays server-side).
+export const CLIENT_GATE_MODE: 'heuristics' | 'model' = 'heuristics';
+export const CLIENT_GATE_MODEL_URL = '/models/classifier/mobilenetv2-12-int8.onnx';
+// Static-input model: a non-square input is a shape error, not a classification miss.
+export const CLIENT_GATE_INPUT_PX = 224;
+// The model card's preprocessing, quoted verbatim in `public/models/classifier/README.md`:
+// RGB in [0,1], then per-channel mean/std. One home; the tensor builder and its test share it.
+export const CLIENT_GATE_INPUT_MEAN = [0.485, 0.456, 0.406] as const;
+export const CLIENT_GATE_INPUT_STD = [0.229, 0.224, 0.225] as const;
+// Heuristic sample grid. 32 px (the blank check's grid) carries no usable high-frequency signal,
+// so sharpness needs its own, larger read of the same decoded canvas — never a second decode.
+export const CLIENT_GATE_SAMPLE_PX = 96;
+// Extreme-blur floor: variance of the 3x3 discrete Laplacian on 0-255 luma, sampled on the grid
+// above and divided by pixel count. Deliberately far below anything a real photo measures —
+// night streets measure high because sensor noise is high-frequency energy, while a pocket shot,
+// a smeared frame or a lens-smudged wall measures ~0. Calibrated from `[gate]` ledger lines on
+// real uploads; `CLIENT_GATE_BLUR_BLOCK` is the one-line revert if a floor proves too aggressive.
+export const CLIENT_GATE_BLUR_BLOCK = true;
+export const CLIENT_GATE_BLUR_MIN_VARIANCE = 2;
+// A frame this close to solid white is a screenshot or a blank, and `canvasBlankCheck.ts` owns
+// that verdict and its copy: the blur rule stands down instead of duplicating the decision.
+export const CLIENT_GATE_WHITE_BLOCK_FRACTION = 0.85;
+// Model tier thresholds. Precision first: a false reject is a citizen who cannot report a broken
+// streetlight, so a blocked class must win top-1 at or above this probability AND no context
+// class (traffic light, street sign, manhole cover, pole, fence, truck, ashcan…) may reach the
+// margin. Anything below either bar passes.
+export const CLIENT_GATE_REJECT_MIN_CONFIDENCE = 0.9;
+export const CLIENT_GATE_CONTEXT_MARGIN = 0.05;
+export const CLIENT_GATE_TOP_K = 5;
+// Inference bounds. Warm = the weight is already on the device; cold also covers one fetch.
+export const CLIENT_GATE_WARM_BUDGET_MS = 1_200;
+export const CLIENT_GATE_COLD_BUDGET_MS = 6_000;
+// How long the pipeline waits for an in-flight warm-up before it records `skipped`. A cold gate
+// must never become the reason a photo waits: fail open, say so in the ledger line.
+export const CLIENT_GATE_COLD_READY_WAIT_MS = 1_500;
+/** Bound on building the classifier session from bytes the warm-up already downloaded. */
+export const CLIENT_GATE_MODEL_TIMEOUT_MS = 8_000;
+// Dev-only calibration harness (`clientGate/probe.ts`). Inlined at build time, so the probe chunk
+// and its `window` binding are dropped from the production bundle entirely.
+export const CLASSIFIER_PROBE_ENABLED = process.env.NODE_ENV !== 'production';
+
 export const ARCHIVE_COMPACT_MAX_PX = 480;
 export const ARCHIVE_COMPACT_QUALITY = 0.6;
 export const ARCHIVE_COMPACT_AGE_DAYS = 90;

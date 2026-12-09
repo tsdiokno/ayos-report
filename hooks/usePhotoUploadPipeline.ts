@@ -3,12 +3,23 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { compressImage, CompressionResult, type CompressibleSource } from '@/lib/imageCompressor';
 import {
+  CLASSIFIER_PROBE_ENABLED,
+  CLIENT_GATE_COLD_READY_WAIT_MS,
   HEIC_DECODE_FAILED_MESSAGE,
   IMAGE_UPLOAD_MAX_PX,
   IMAGE_UPLOAD_QUALITY,
   MAX_PRESIGN_IMAGE_BYTES,
   REDACTION_STYLE,
 } from '@/lib/constants';
+import {
+  ensureClientGateReady,
+  evaluateHeuristicTier,
+  isClientGateModelEnabled,
+  logClientGate,
+  runClientPhotoGate,
+  warmClientGate,
+  type FrameHeuristics,
+} from '@/lib/moderation/image/clientGate';
 import { checkCanvasBlankOrDummy } from '@/lib/moderation/image/canvasBlankCheck';
 import { extractPhotoCaptureMeta, type PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { canvasToPreviewUrl, decodeWorkingCanvas } from '@/lib/photoCanvas';
@@ -39,7 +50,11 @@ import type {
 } from '@/lib/failureManifest';
 
 
-export type PhotoPipelineStage = 'stage1_quality' | 'stage1_compress' | 'stage1_redaction';
+export type PhotoPipelineStage =
+  | 'stage1_quality'
+  | 'stage1_compress'
+  | 'stage1_redaction'
+  | 'stage1_relevance';
 
 export interface PhotoRejectionMeta {
   stage: PhotoPipelineStage;
@@ -201,6 +216,17 @@ export function usePhotoUploadPipeline() {
    */
   useEffect(() => {
     void startRedactionPreload();
+    // The cost gate is optional and strictly second: it may only start once the forced
+    // privacy-critical setup finished, so it never competes for the citizen's bandwidth.
+    // `warmClientGate()` is a no-op in `heuristics` mode and downloads nothing.
+    void ensureRedactionReady().then(() => warmClientGate());
+    // Dev-only: makes `await __ayosGateProbe(file)` available while calibrating on a real phone.
+    // The constant is inlined, so the import and the chunk disappear from production builds.
+    if (CLASSIFIER_PROBE_ENABLED) {
+      void import('@/lib/moderation/image/clientGate/probe').then((module) =>
+        module.installClientGateProbe()
+      );
+    }
   }, []);
 
   const redactionSetup: RedactionSetupSnapshot = useSyncExternalStore(
@@ -216,12 +242,15 @@ export function usePhotoUploadPipeline() {
    * 0.    EXIF/container read from the ORIGINAL file (before any re-encode)
    * 0.5   HEIC/HEIF pixels made readable when the browser cannot decode them
    * 0.75  ONE decode into a bounded working canvas, with EXIF orientation applied
-   * 1a.   Canvas blank/dummy check on the selected file
+   * 1a.   Canvas blank/dummy check on the selected file, then the client gate's zero-download
+   *       heuristic tier on the same canvas (extreme blur is the one failure it can prove)
    * 1a.5  Face/plate redaction plus the citizen's own boxes — nothing below sees an
    *       unredacted pixel unless `decideRedactionGate` allows it under `REDACTION_POLICY`
+   * 1c.   Client photo cost gate on the redacted canvas: the heuristics plus, in `model` mode,
+   *       one 3.5 MB ImageNet head that rejects only documents/screens at high confidence
    * 1b.   WebP compression & resize, size-bounded; EXIF is stripped here
-   * 1c.   Lazy client-side CLIP classification on the bounded analysis frame
-   * Stops immediately on rejection BEFORE invoking onCompressed (preventing any R2 or AI call).
+   * Stops immediately on rejection BEFORE invoking onCompressed, so a rejected photo never
+   * reaches Stage 2 (R2 presign + PUT + 451 probe) or Stage 3 (the paid vision call).
    *
    * Stage 0 must stay first: the transcode re-encodes the pixels, so EXIF/GPS and the original
    * byte size are only recoverable from the untouched selection. Redaction must stay before
@@ -366,6 +395,41 @@ export function usePhotoUploadPipeline() {
         detail: `container=${captureMeta.container}`,
       });
 
+      // Client cost gate, tier T0 (`lib/moderation/image/clientGate/`): one extra read of the SAME
+      // decoded canvas (never a second decode) for the frame statistics the blank check's 32 px
+      // grid cannot carry — sharpness above all. `canvasBlankCheck.ts` keeps ownership of the
+      // dark/solid verdicts; this tier adds only what it can prove on its own.
+      const gateContext = {
+        container: captureMeta.container,
+        hasCameraExif: captureMeta.exifReadable,
+        aspectRatio: working.canvas.width / Math.max(1, working.canvas.height),
+      };
+      const gateStartedAt = nowMs();
+      const heuristicTier = evaluateHeuristicTier(working.canvas);
+      let gateMs = Math.round(nowMs() - gateStartedAt);
+      const gateMetrics: FrameHeuristics | null = heuristicTier.metrics;
+      if (heuristicTier.rejection) {
+        logClientGate({
+          verdict: 'reject',
+          reason: 'blur',
+          metrics: gateMetrics,
+          ms: gateMs,
+          context: gateContext,
+        });
+        replacePreview('');
+        recordStage({
+          step: 'relevance',
+          outcome: 'fail',
+          durationMs: gateMs,
+          detail: 'gate=client tier=heuristics reason=blur',
+        });
+        callbacks.onRejected(heuristicTier.rejection.message, {
+          stage: 'stage1_quality',
+          code: heuristicTier.rejection.code,
+        });
+        return;
+      }
+
       // Stage 1a.5: blur faces (and plates, once a license-clean model is wired) BEFORE
       // compression — so the R2 object, the preview, the vision-analysis frame, and the CSAM
       // probe only ever see redacted pixels. The forced setup is awaited here: at 100% the
@@ -423,6 +487,62 @@ export function usePhotoUploadPipeline() {
       }
 
       let compressed: CompressionResult;
+      // Client cost gate, tier T1 (`CLIENT_GATE_MODE = 'model'`; a no-op pass otherwise). It sees
+      // the redacted canvas — the exact pixels that would be uploaded — and runs BEFORE
+      // compression, because a rejected photo never needs an encode and everything this stage
+      // protects (R2, the vision call) is downstream of `onCompressed`.
+      const gateFrameCanvas = redactedCanvas ?? working.canvas;
+      // Attribute any unexpected throw inside the gate to the visible step it belongs to.
+      traceStep = 'relevance';
+      if (isClientGateModelEnabled()) {
+        setPipelineStep('relevance');
+        await ensureClientGateReady(CLIENT_GATE_COLD_READY_WAIT_MS);
+        if (!isCurrent()) return;
+      }
+      const classifyAt = nowMs();
+      const gateVerdict = await runClientPhotoGate(
+        {
+          image: gateFrameCanvas,
+          width: gateFrameCanvas.width,
+          height: gateFrameCanvas.height,
+        },
+        gateMetrics
+      );
+      if (!isCurrent()) return;
+      gateMs += Math.round(nowMs() - classifyAt);
+      logClientGate({
+        verdict: gateVerdict.verdict,
+        reason: gateVerdict.verdict === 'pass' ? undefined : gateVerdict.reason,
+        metrics: gateVerdict.metrics,
+        decision: gateVerdict.decision,
+        ms: gateMs,
+        context: gateContext,
+      });
+      recordStage({
+        step: 'relevance',
+        outcome:
+          gateVerdict.verdict === 'reject'
+            ? 'fail'
+            : gateVerdict.verdict === 'skipped'
+              ? 'skipped'
+              : 'ok',
+        durationMs: gateMs,
+        detail: `gate=client verdict=${gateVerdict.verdict}${
+          gateVerdict.verdict === 'pass' ? '' : ` reason=${gateVerdict.reason}`
+        }`,
+      });
+      if (gateVerdict.verdict === 'reject') {
+        // Terminal for that photo, exactly like the blank check: nothing left the device, so
+        // Stage 2 and Stage 3 were never paid for.
+        replacePreview('');
+        callbacks.onRejected(gateVerdict.rejection.message, {
+          stage: 'stage1_relevance',
+          code: gateVerdict.rejection.code,
+        });
+        return;
+      }
+
+      const compressStartedAt = nowMs();
       setPipelineStep('compress');
       traceStep = 'compress';
 
@@ -478,15 +598,14 @@ export function usePhotoUploadPipeline() {
           `exif=${Math.round(exifAt - dismissedAt)}ms probe=${Math.round(preparedAt - exifAt)}ms ` +
           `decode=${Math.round(decodedAt - preparedAt)}ms preview=${Math.round(previewAt - decodedAt)}ms ` +
           `blank=${Math.round(blankAt - previewAt)}ms redact=${Math.round(redactedAt - blankAt)}ms ` +
-          `compress=${Math.round(compressedAt - redactedAt)}ms`
+          `gate=${gateMs}ms compress=${Math.round(compressedAt - compressStartedAt)}ms`
       );
 
       setIsCompressing(false);
-      // The client-side content check that used to run here is gone: the relevance verdict comes
-      // from the server's single combined vision call, so a photo is never held on a ~150 MB
-      // model download that could not finish on a mobile connection anyway. Stage 2 and Stage 3
-      // are owned by the form hook from this point (`ownedStep`), so the pipeline stops naming
-      // the wait.
+      // The client cost gate above is the only client-side content check: it decides on the
+      // device, from pixels that never left it, and rejects before Stage 2/3. The relevance
+      // *verdict* is still the server's single combined vision call — the gate only refuses the
+      // cases where that call would be a guaranteed waste (an unreadable frame, a screenshot).
       setPipelineStep(null);
 
       await callbacks.onCompressed(compressed, selectionId, isCurrent, captureMeta, redaction);

@@ -103,6 +103,8 @@ const FAILURE_BOUNDARY_HINTS: Record<ValidationGateStage, string> = {
     'Client WebP encode. Every ladder step missed the upload budget, so no bytes were sent; the file itself is the cause.',
   stage1_redaction:
     'On-device face/plate blur (ORT session + detector). The policy blocked before compression, so no pixels left the device.',
+  stage1_relevance:
+    'On-device content gate (lib/moderation/image/clientGate): frame heuristics plus, in model mode, the ImageNet int8 head on the shared ONNX Runtime. It rejected before stage 2, so neither R2 nor the vision call was paid for; this is a relevance verdict, not a transport or safety failure.',
   stage2_security:
     'Stage 2 boundary: /api/uploads/presign then the direct R2 PUT (plus the optional 451 CSAM cache probe). Compression already succeeded, so look at presign/R2 rather than at the client canvas.',
   stage3_ai:

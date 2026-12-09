@@ -1,7 +1,11 @@
 /_next/static/*
   Cache-Control: public,max-age=31536000,immutable
 
-# Redaction models (face/plate detectors). Immutable because the file name is versioned:
-# replacing a model means adding a new file and bumping REDACTION_*_MODEL_URL.
+# Redaction models (face/plate detectors) and the client photo-gate classifier. Immutable
+# because every file name is versioned: replacing a model means adding a new file and bumping
+# the matching *_MODEL_URL constant.
 /models/redaction/*
+  Cache-Control: public,max-age=31536000,immutable
+
+/models/classifier/*
   Cache-Control: public,max-age=31536000,immutable

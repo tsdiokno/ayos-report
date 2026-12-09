@@ -175,6 +175,7 @@ export type ValidationGateStage =
   | 'stage1_quality'
   | 'stage1_compress'
   | 'stage1_redaction'
+  | 'stage1_relevance'
   | 'stage2_security'
   | 'stage3_ai'
   | 'stage3_relevance'
@@ -188,6 +189,9 @@ export const VALIDATION_STAGE_LABELS: Record<ValidationGateStage, string> = {
   stage1_quality: 'Stage 1 · Photo Quality Check',
   stage1_compress: 'Stage 1 · Photo Optimization',
   stage1_redaction: 'Stage 1 · On-Device Face & Plate Blur',
+  // On-device content gate (`lib/moderation/image/clientGate/`): the same verdict the server's
+  // vision call returns, reached locally and therefore before R2 and the vision call were paid.
+  stage1_relevance: 'Stage 1 · On-Device Content Match',
   stage2_security: 'Stage 2 · Storage & Security Scan',
   stage3_ai: 'Photo Check',
   // Same combined vision call, different outcome: a content verdict (spam, selfie, meme) the

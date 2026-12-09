@@ -24,6 +24,10 @@ The weights are Git-LFS objects upstream: `media.githubusercontent.com` is requi
 and `sha256` before writing anything, so a pointer or a swapped model fails the build instead of
 silently disabling the blur.
 
+`pnpm models:sync --weights` fetches **both** pinned model groups through one implementation:
+the detector above, and the client photo-gate classifier under `public/models/classifier/`
+(downloaded only by clients running `CLIENT_GATE_MODE = 'model'`; see that directory's README).
+
 `startRedactionPreload()` (`lib/photoRedaction/preload.ts`) force-downloads every dependency —
 ONNX Runtime's pinned `.wasm`/`.mjs` pair and the weights below — as soon as the upload surface
 mounts, streaming the bytes so the citizen sees "Setting things up for you. This will only take
