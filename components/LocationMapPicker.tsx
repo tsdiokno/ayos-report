@@ -340,7 +340,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
       {/* Interactive Map Container */}
       <div
-        className={`relative w-full h-52 sm:h-60 rounded-xl overflow-hidden border bg-stone-100 shadow-2xs transition-colors ${
+        className={`relative w-full aspect-square rounded-xl overflow-hidden border bg-stone-100 shadow-2xs transition-colors ${
           !isPinInPh
             ? 'border-danger ring-1 ring-danger/40'
             : requiresExplicitPin && !hasUserPinned

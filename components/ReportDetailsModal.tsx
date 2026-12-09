@@ -124,7 +124,7 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
             </div>
           </div>
 
-          <ReportPinMap coordinates={coordinates} />
+          <ReportPinMap coordinates={coordinates} interactive />
 
           {/* Incident Report Narrative */}
           <div className="space-y-2 px-1 text-xs sm:text-[13px] text-stone-800 leading-relaxed">

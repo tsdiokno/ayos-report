@@ -8,10 +8,16 @@ import { addConfiguredTileLayer, createAccentPinIcon } from '@/hooks/useLeafletM
 
 interface ReportPinMapProps {
   coordinates: { lat: number; lng: number };
+  /**
+   * Enables the full pan/zoom interaction surface (zoom control + wheel zoom).
+   * Off by default so the permalink map stays a passive locator.
+   */
+  interactive?: boolean;
 }
 
 export const ReportPinMap: React.FC<ReportPinMapProps> = ({
   coordinates,
+  interactive = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
@@ -29,9 +35,9 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
       const map = L.map(mapContainerRef.current, {
         center: [coordinates.lat, coordinates.lng],
         zoom: 16,
-        zoomControl: false,
+        zoomControl: interactive,
         attributionControl: false,
-        scrollWheelZoom: false,
+        scrollWheelZoom: interactive,
         dragging: true,
       });
 
@@ -65,7 +71,7 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
         mapInstanceRef.current = null;
       }
     };
-  }, [coordinates.lat, coordinates.lng]);
+  }, [coordinates.lat, coordinates.lng, interactive]);
 
   const safeLat = Number.isFinite(coordinates.lat)
     ? Math.max(-90, Math.min(90, coordinates.lat))
@@ -76,7 +82,7 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
   const osmUrl = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(safeLat)}&mlon=${encodeURIComponent(safeLng)}#map=17/${encodeURIComponent(safeLat)}/${encodeURIComponent(safeLng)}`;
 
   return (
-    <div className="w-full h-44 sm:h-52 rounded-xl overflow-hidden border border-stone-200 relative shadow-2xs bg-stone-100">
+    <div className="w-full aspect-square rounded-xl overflow-hidden border border-stone-200 relative shadow-2xs bg-stone-100">
       <div ref={mapContainerRef} className="w-full h-full z-0" />
 
       {/* Attribution & OpenStreetMap Link */}
