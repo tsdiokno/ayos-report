@@ -484,8 +484,14 @@ export function getCityByName(name: string): CityData | undefined {
   );
 }
 
-// Helper to get barangays for a given city name
+/**
+ * Helper to get barangays for a given city name.
+ *
+ * An LGU outside the curated list has no known barangay vocabulary, so the answer is empty.
+ * The previous fallback (`['Barangay Central', 'Poblacion', 'San Jose']`) offered filter options
+ * that no report could ever match.
+ */
 export function getBarangaysForCity(cityName: string): string[] {
   const city = getCityByName(cityName);
-  return city ? city.barangays : ['Barangay Central', 'Poblacion', 'San Jose'];
+  return city ? city.barangays : [];
 }

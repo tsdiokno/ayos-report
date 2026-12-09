@@ -13,3 +13,6 @@ coverage/
 .ayusin-db/
 *.tsbuildinfo
 nul
+
+# Downloaded PSGC source GeoJSON (regenerate public/psgc via pnpm psgc:build)
+data/psgc/

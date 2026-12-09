@@ -110,11 +110,13 @@ export function normalizeReportRecordWithOrigin(
   const createdAt = toSafeIsoString(src.createdAt);
   const updatedAt = toSafeIsoString(src.updatedAt, createdAt);
 
-  const city = sanitizeText(rawLoc.city, 80) || 'Quezon City';
+  // No invented defaults: an empty city/province stays empty and is visible as unconfirmed.
+  // The old `|| 'Quezon City'` / `|| 'Metro Manila'` fabricated jurisdiction for agency routing.
+  const city = sanitizeText(rawLoc.city, 80);
   const barangay = sanitizeText(rawLoc.barangay, 80);
   const street =
     sanitizeText(rawLoc.street, 140) || (barangay ? formatNearPlaceFallback(barangay) : city);
-  const province = sanitizeText(rawLoc.province, 80) || 'Metro Manila';
+  const province = sanitizeText(rawLoc.province, 80);
   const regionId = sanitizeText(rawLoc.regionId, 32);
   const region = sanitizeText(rawLoc.region, 64);
   const landmark = sanitizeText(rawLoc.landmark, 120);

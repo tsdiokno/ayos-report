@@ -104,19 +104,25 @@ export const PRESET_PHOTO_TRIAGE: Record<string, PresetPhotoTriage> = IS_DUMMY_M
   : {};
 
 /**
- * Known coordinate anchors for major Philippine cities to match real EXIF GPS
+ * Known coordinate anchors for major Philippine cities.
+ *
+ * The anchors are a *proximity hint only*: they carry no street or barangay. A city-level
+ * constant used to be pasted in as the answer whenever reverse geocoding was unavailable or a
+ * photo carried EXIF GPS, which labelled every Quezon City report "Brgy. Commonwealth" and every
+ * Manila report "Brgy. Ermita". The authoritative answer now comes from PSGC polygons
+ * (`lib/geo/adminBoundary.ts`); an unknown location stays unknown.
  */
 export const CITY_COORDINATE_ANCHORS = [
-  { city: 'Quezon City', regionId: 'NCR', province: 'Metro Manila', lat: 14.6544, lng: 121.0504, defaultStreet: 'Quezon Avenue', defaultBarangay: 'Commonwealth' },
-  { city: 'City of Manila', regionId: 'NCR', province: 'Metro Manila', lat: 14.5995, lng: 120.9842, defaultStreet: 'Rizal Avenue', defaultBarangay: 'Ermita' },
-  { city: 'Makati City', regionId: 'NCR', province: 'Metro Manila', lat: 14.5547, lng: 121.0244, defaultStreet: 'Ayala Avenue', defaultBarangay: 'Poblacion' },
-  { city: 'Pasig City', regionId: 'NCR', province: 'Metro Manila', lat: 14.5869, lng: 121.0614, defaultStreet: 'Ortigas Avenue', defaultBarangay: 'Kapitolyo' },
-  { city: 'Taguig City', regionId: 'NCR', province: 'Metro Manila', lat: 14.5176, lng: 121.0509, defaultStreet: 'C-5 Road', defaultBarangay: 'Fort Bonifacio' },
-  { city: 'Caloocan City', regionId: 'NCR', province: 'Metro Manila', lat: 14.6416, lng: 120.9762, defaultStreet: 'Monumento Circle', defaultBarangay: 'Bagong Barrio' },
-  { city: 'Cebu City', regionId: 'REGION_7', province: 'Cebu', lat: 10.3157, lng: 123.8854, defaultStreet: 'Colon Street', defaultBarangay: 'Lahug' },
-  { city: 'Davao City', regionId: 'REGION_11', province: 'Davao del Sur', lat: 7.1907, lng: 125.4553, defaultStreet: 'C.M. Recto Avenue', defaultBarangay: 'Poblacion' },
-  { city: 'Baguio City', regionId: 'CAR', province: 'Benguet', lat: 16.4023, lng: 120.5960, defaultStreet: 'Session Road', defaultBarangay: 'Session Road' },
-  { city: 'Iloilo City', regionId: 'REGION_6', province: 'Iloilo', lat: 10.7202, lng: 122.5621, defaultStreet: 'Calle Real (J.M. Basa)', defaultBarangay: 'City Proper' },
+  { city: 'Quezon City', regionId: 'NCR', province: 'Metro Manila', lat: 14.6544, lng: 121.0504 },
+  { city: 'City of Manila', regionId: 'NCR', province: 'Metro Manila', lat: 14.5995, lng: 120.9842 },
+  { city: 'Makati City', regionId: 'NCR', province: 'Metro Manila', lat: 14.5547, lng: 121.0244 },
+  { city: 'Pasig City', regionId: 'NCR', province: 'Metro Manila', lat: 14.5869, lng: 121.0614 },
+  { city: 'Taguig City', regionId: 'NCR', province: 'Metro Manila', lat: 14.5176, lng: 121.0509 },
+  { city: 'Caloocan City', regionId: 'NCR', province: 'Metro Manila', lat: 14.6416, lng: 120.9762 },
+  { city: 'Cebu City', regionId: 'REGION_7', province: 'Cebu', lat: 10.3157, lng: 123.8854 },
+  { city: 'Davao City', regionId: 'REGION_11', province: 'Davao del Sur', lat: 7.1907, lng: 125.4553 },
+  { city: 'Baguio City', regionId: 'CAR', province: 'Benguet', lat: 16.4023, lng: 120.596 },
+  { city: 'Iloilo City', regionId: 'REGION_6', province: 'Iloilo', lat: 10.7202, lng: 122.5621 },
 ];
 
 /**

@@ -1,4 +1,3 @@
-import { getCityByName } from './phLocations';
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { PH_DEFAULT_CENTER, formatCoordPair, isWithinPhilippines } from './phBounds';
 import { DEFAULT_PH_COORDS } from './constants';
@@ -171,45 +170,32 @@ export async function extractExifGps(file: File): Promise<{ lat: number; lng: nu
   });
 }
 
-/** Nearest Philippine city anchor to a coordinate pair (local lookup, no network). */
-export function findClosestCityAnchor(lat: number, lng: number) {
-  let closest = CITY_COORDINATE_ANCHORS[0];
-  let minDistance = Infinity;
-
-  for (const anchor of CITY_COORDINATE_ANCHORS) {
-    const d = getDistanceKm(lat, lng, anchor.lat, anchor.lng);
-    if (d < minDistance) {
-      minDistance = d;
-      closest = anchor;
-    }
-  }
-  return closest;
-}
-
 /**
  * Builds location metadata from the device's live GPS fix (on-the-spot camera fallback).
  * Returns null outside the Philippines so the user must still pin manually.
+ *
+ * Only the coordinates are known here: the administrative names arrive from PSGC polygons once
+ * the pin settles (`lib/geo/adminBoundary.ts`). Nothing is filled in from a city-level constant.
  */
 export function buildDeviceFallbackLocationMeta(coords: {
   lat: number;
   lng: number;
 }): PhotoLocationMetadata | null {
   if (!isWithinPhilippines(coords.lat, coords.lng)) return null;
-  const closest = findClosestCityAnchor(coords.lat, coords.lng);
   return {
     success: true,
     source: 'device_fallback',
     metadataStatus: 'valid_ph',
-    street: closest.defaultStreet,
-    barangay: closest.defaultBarangay,
-    city: closest.city,
-    regionId: closest.regionId,
-    province: closest.province,
+    street: '',
+    barangay: '',
+    city: '',
+    regionId: '',
+    province: '',
     coordinates: { lat: coords.lat, lng: coords.lng },
-    detailsText: `Captured from device location: ${closest.city} (${formatCoordPair(
+    detailsText: `Captured from device location (${formatCoordPair(
       coords.lat,
       coords.lng
-    )})`,
+    )}). The barangay and city are confirmed from official boundaries.`,
   };
 }
 
@@ -287,30 +273,28 @@ export function buildLocationMetaFromExifGps(
         source: 'exif_outside_ph',
         metadataStatus: 'outside_ph',
         street: '',
-        barangay: 'Ermita',
-        city: 'City of Manila',
-        regionId: 'NCR',
-        province: 'Metro Manila',
+        barangay: '',
+        city: '',
+        regionId: '',
+        province: '',
         coordinates: { ...PH_DEFAULT_CENTER },
         exifCoordinates: gps,
         detailsText: `Image GPS metadata (${coordLabel}) is outside the Philippines. Pin the Philippine location on the map below to proceed.`,
       };
     }
 
-    const closest = findClosestCityAnchor(gps.lat, gps.lng);
-
     return {
       success: true,
       source: 'exif_gps',
       metadataStatus: 'valid_ph',
-      street: closest.defaultStreet,
-      barangay: closest.defaultBarangay,
-      city: closest.city,
-      regionId: closest.regionId,
-      province: closest.province,
+      street: '',
+      barangay: '',
+      city: '',
+      regionId: '',
+      province: '',
       coordinates: gps,
       exifCoordinates: gps,
-      detailsText: `Extracted from photo EXIF GPS: ${closest.city} (${coordLabel})${note}`,
+      detailsText: `Extracted from photo EXIF GPS (${coordLabel}). The barangay and city are confirmed from official boundaries.${note}`,
     };
   }
 
@@ -319,10 +303,10 @@ export function buildLocationMetaFromExifGps(
     source: 'no_metadata',
     metadataStatus: 'missing_metadata',
     street: '',
-    barangay: 'Ermita',
-    city: 'City of Manila',
-    regionId: 'NCR',
-    province: 'Metro Manila',
+    barangay: '',
+    city: '',
+    regionId: '',
+    province: '',
     coordinates: { ...PH_DEFAULT_CENTER },
     detailsText: `No location metadata found in this photo.${note} Please pin its location within the Philippines on the map below.`,
   };
@@ -334,6 +318,8 @@ export interface GeocodedAddress {
   city: string;
   province: string;
   regionId: string;
+  /** Display label of the PSGC region (`NCR`, `Region VII`) when a boundary resolved one. */
+  region?: string;
   landmark?: string;
   countryCode?: string;
   countryName?: string;
@@ -342,6 +328,11 @@ export interface GeocodedAddress {
   roadType?: string;
   roadClass?: ReverseGeocodeRoadClass;
   source: 'osm_nominatim' | 'local_database';
+  /** Where the administrative names came from: PSGC polygons, or nothing usable. */
+  adminSource?: 'psgc' | 'unknown';
+  /** PSGC code of the resolved city/municipality, and of the resolved barangay. */
+  cityCode?: string;
+  barangayCode?: string;
 }
 
 const CLIENT_GEOCODE_CACHE_MAX = 120;
@@ -356,9 +347,11 @@ function toCoordCacheKey(lat: number, lng: number): string {
 }
 
 /**
- * Instantaneous local Philippine coordinate reverse-lookup (zero external HTTP calls during map browsing).
- * Full street/barangay reverse-geocoding via Nominatim is executed via `/api/geo/reverse` during pinning
- * and once server-side on `POST /api/reports`.
+ * Instantaneous local Philippine coordinate check used when the server proxy is unreachable
+ * (zero external HTTP calls during map browsing). It deliberately resolves *no* names: the city
+ * anchor table is a proximity hint, not an address, and pasting a constant in here is what put
+ * "Brgy. Commonwealth" on reports from all over Quezon City. `lib/geo/adminBoundary.ts` supplies
+ * the authoritative names; an unresolved pin stays blank and the sheet says so.
  */
 export async function reverseGeocodeLocalPH(
   lat: number,
@@ -378,24 +371,23 @@ export async function reverseGeocodeLocalPH(
       formattedAddress: `Outside the Philippines (${formatCoordPair(lat, lng)})`,
       roadClass: 'unknown',
       source: 'local_database',
+      adminSource: 'unknown',
     };
   }
 
-  const closest = findClosestCityAnchor(lat, lng);
-
-  const cityMatch = getCityByName(closest.city);
   return {
-    street: closest.defaultStreet,
-    barangay: closest.defaultBarangay,
-    city: closest.city,
-    province: closest.province,
-    regionId: cityMatch ? cityMatch.regionId : closest.regionId,
+    street: '',
+    barangay: '',
+    city: '',
+    province: '',
+    regionId: '',
     countryCode: 'ph',
     countryName: 'Philippines',
     isInPhilippines: true,
-    formattedAddress: `${closest.defaultStreet}, Brgy. ${closest.defaultBarangay}, ${closest.city}`,
+    formattedAddress: formatCoordPair(lat, lng),
     roadClass: 'unknown',
     source: 'local_database',
+    adminSource: 'unknown',
   };
 }
 

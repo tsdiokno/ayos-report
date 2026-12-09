@@ -28,6 +28,8 @@ import {
 } from '@/lib/api/writeGuard';
 import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { reverseGeocodeOnServer } from '@/lib/serverGeocoding';
+import { mergeLocationLayers } from '@/lib/geo/adminBoundary';
+import { PH_REGIONS } from '@/lib/phLocations';
 import { deleteR2Object } from '@/lib/r2Storage';
 import { enforceSubmissionQuotaAndIp, recordIpSubmission } from '@/lib/systemConfig';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
@@ -177,30 +179,28 @@ export async function POST(req: NextRequest) {
     }
 
     const geocoded = await reverseGeocodeOnServer(coords.lat, coords.lng);
+    // Precedence lives in exactly one place (`lib/geo/adminBoundary.ts`): the address the pin
+    // resolved (PSGC polygons, or a citizen's own correction) beats an OpenStreetMap tag, which
+    // beats nothing. The route used to hand every field to Nominatim whenever it answered, so a
+    // correct barangay could be overwritten by an OSM district name ("Cubao", "Tondo").
+    //
+    // The client does the polygon work: 42,049 barangay polygons cannot be tested inside a
+    // Workers Free 10 ms CPU budget, and this request already waited on one Nominatim call.
+    const merged = mergeLocationLayers({ citizen: validated.location, osm: geocoded });
+    const resolvedRegionLabel =
+      merged.region ||
+      PH_REGIONS.find((region) => region.id === merged.regionId)?.shortName ||
+      validated.location.region ||
+      '';
     const enrichedLocation = {
       ...validated.location,
-      street:
-        geocoded.source === 'osm_nominatim' && geocoded.street
-          ? geocoded.street
-          : validated.location.street || geocoded.street,
-      barangay:
-        geocoded.source === 'osm_nominatim' && geocoded.barangay
-          ? geocoded.barangay
-          : validated.location.barangay || geocoded.barangay,
-      city:
-        geocoded.source === 'osm_nominatim' && geocoded.city
-          ? geocoded.city
-          : validated.location.city || geocoded.city,
-      province:
-        geocoded.source === 'osm_nominatim' && geocoded.province
-          ? geocoded.province
-          : validated.location.province || geocoded.province,
-      regionId:
-        geocoded.source === 'osm_nominatim' && geocoded.regionId && geocoded.regionId !== 'OUTSIDE_PH'
-          ? geocoded.regionId
-          : validated.location.regionId ||
-            (geocoded.regionId !== 'OUTSIDE_PH' ? geocoded.regionId : undefined),
-      landmark: validated.location.landmark || geocoded.landmark,
+      street: merged.street || '',
+      barangay: merged.barangay,
+      city: merged.city || '',
+      province: merged.province || '',
+      regionId: merged.regionId || '',
+      region: resolvedRegionLabel,
+      landmark: merged.landmark || undefined,
     };
 
     const insertPayload = {

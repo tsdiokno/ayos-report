@@ -1,6 +1,5 @@
 import { getCityByName } from './phLocations';
 import { formatCoordPair, isWithinPhilippines } from './phBounds';
-import { CITY_COORDINATE_ANCHORS, getDistanceKm } from './photoLocationData';
 import type { GeocodedAddress } from './photoMetadata';
 import type { ReverseGeocodeRoadClass } from './types';
 
@@ -95,7 +94,16 @@ export function clearReverseGeocodeCacheForTests() {
 /**
  * Server-side reverse geocoding executed by `/api/geo/reverse` (debounced pin moves)
  * and once on report creation (`POST /api/reports`), eliminating direct browser Nominatim requests.
- * Falls back cleanly to the offline Philippine city coordinate index on timeouts or outages.
+ *
+ * Scope: OpenStreetMap is asked for what it is good at — street name, road class, city,
+ * landmark. It is NOT asked for a barangay. Measured `zoom=18` responses in 2026 returned the
+ * *district* in `suburb` for Cubao (truth: Socorro) and Tondo, a subdivision in `neighbourhood`
+ * for Lahug, and a district in `quarter`/`neighbourhood` for Malolos — the barangay comes from
+ * PSGC polygons in `lib/geo/adminBoundary.ts` instead.
+ *
+ * When Nominatim fails or times out this resolves with empty names. It used to resolve with the
+ * nearest city anchor's `defaultBarangay`, which labelled every Quezon City report
+ * "Brgy. Commonwealth"; a blank the citizen can confirm beats a plausible invention.
  */
 export async function reverseGeocodeOnServer(
   lat: number,
@@ -103,30 +111,20 @@ export async function reverseGeocodeOnServer(
 ): Promise<GeocodedAddress> {
   const inPhBounds = isWithinPhilippines(lat, lng);
 
-  let closest = CITY_COORDINATE_ANCHORS[0];
-  let minDistance = Infinity;
-
-  for (const anchor of CITY_COORDINATE_ANCHORS) {
-    const d = getDistanceKm(lat, lng, anchor.lat, anchor.lng);
-    if (d < minDistance) {
-      minDistance = d;
-      closest = anchor;
-    }
-  }
-
   const localFallback: GeocodedAddress = inPhBounds
     ? {
-        street: closest.defaultStreet,
-        barangay: closest.defaultBarangay,
-        city: closest.city,
-        province: closest.province,
-        regionId: closest.regionId,
+        street: '',
+        barangay: '',
+        city: '',
+        province: '',
+        regionId: '',
         countryCode: 'ph',
         countryName: 'Philippines',
         isInPhilippines: true,
-        formattedAddress: `${closest.defaultStreet}, Brgy. ${closest.defaultBarangay}, ${closest.city}`,
+        formattedAddress: formatCoordPair(lat, lng),
         roadClass: 'unknown',
         source: 'local_database',
+        adminSource: 'unknown',
       }
     : {
         street: '',
@@ -140,6 +138,7 @@ export async function reverseGeocodeOnServer(
         formattedAddress: `Outside the Philippines (${formatCoordPair(lat, lng)})`,
         roadClass: 'unknown',
         source: 'local_database',
+        adminSource: 'unknown',
       };
 
   if (!inPhBounds) {
@@ -188,35 +187,21 @@ export async function reverseGeocodeOnServer(
       addr.cycleway ||
       addr.footway ||
       addr.path ||
-      (isPhResolved ? closest.defaultStreet : '');
+      '';
 
-    const barangay =
-      addr.suburb ||
-      addr.neighbourhood ||
-      addr.quarter ||
-      addr.residential ||
-      addr.village ||
-      (isPhResolved ? closest.defaultBarangay : '');
-
+    // No barangay: OSM's place tags here are districts, subdivisions and landuse names.
     const cityName =
       addr.city ||
       addr.municipality ||
       addr.town ||
       addr.city_district ||
       addr.state ||
-      (isPhResolved ? closest.city : osmCountryName || 'Outside Philippines');
+      (isPhResolved ? '' : osmCountryName || 'Outside Philippines');
 
-    const province =
-      addr.province ||
-      addr.state ||
-      (isPhResolved ? closest.province : osmCountryName || '');
+    const province = addr.province || addr.state || (isPhResolved ? '' : osmCountryName || '');
 
-    const cityMatch = isPhResolved ? getCityByName(cityName) || getCityByName(closest.city) : null;
-    const regionId = isPhResolved
-      ? cityMatch
-        ? cityMatch.regionId
-        : closest.regionId
-      : 'OUTSIDE_PH';
+    const cityMatch = isPhResolved ? getCityByName(cityName) : null;
+    const regionId = isPhResolved ? cityMatch?.regionId || '' : 'OUTSIDE_PH';
 
     const { roadType, roadClass } = classifyOsmRoadType({
       osmCategory: data?.category,
@@ -225,15 +210,11 @@ export async function reverseGeocodeOnServer(
       roadName: road,
     });
 
-    const parts = [
-      road || null,
-      barangay ? (isPhResolved ? `Brgy. ${barangay}` : barangay) : null,
-      cityName || null,
-    ].filter(Boolean);
+    const parts = [road || null, cityName || null].filter(Boolean);
 
     const resolved: GeocodedAddress = {
       street: road,
-      barangay,
+      barangay: '',
       city: cityName,
       province,
       regionId,
@@ -245,6 +226,7 @@ export async function reverseGeocodeOnServer(
       roadType,
       roadClass,
       source: 'osm_nominatim',
+      adminSource: 'unknown',
     };
 
     if (serverGeocodeCache.size >= GEOCODE_CACHE_MAX_ENTRIES) {
