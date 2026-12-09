@@ -23,6 +23,11 @@ export interface PhotoLocationMetadata {
   landmark?: string;
   coordinates?: { lat: number; lng: number };
   exifCoordinates?: { lat: number; lng: number };
+  /**
+   * Horizontal accuracy radius in metres. Only the device fix reports one; an EXIF GPS block
+   * carries no such claim, so the field stays absent there instead of being invented.
+   */
+  accuracyMeters?: number;
   detailsText: string;
 }
 

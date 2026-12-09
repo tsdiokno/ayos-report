@@ -5,10 +5,10 @@ import { RefreshCw, Check, ArrowLeftRight } from 'lucide-react';
 import { IssueCategory, AgencyId, UrbanReport } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
-import { LocationMapPicker } from './LocationMapPicker';
 import { SubmissionGate } from './SubmissionGate';
 import { isTurnstileMissingInProd } from './TurnstileWidget';
 import { PhotoUploadSection } from './upload/PhotoUploadSection';
+import { ReportLocationSection } from './upload/ReportLocationSection';
 import { DuplicateMatchBanner } from './upload/DuplicateMatchBanner';
 import { UploadSuccessView } from './upload/UploadSuccessView';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
@@ -143,16 +143,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             onPresetSelect={form.handlePresetSelect}
           />
 
-          {hasStagedPhoto && Boolean(form.imageDataUrl) && (
-          <LocationMapPicker
-            initialCoordinates={form.mapCoordinates}
-            initialAddress={form.presetLocationAddress}
-            originalPhotoCoordinates={form.photoOriginalCoords}
-            onLocationChange={form.handleMapLocationChange}
-            requiresExplicitPin={form.requiresExplicitPhPin}
-            hasUserPinned={form.hasUserPinnedInPh}
-          />
-          )}
+          {/* Location: a pre-filled summary card once a photo is validated and its position was
+              acquired automatically, and the map + street search only as a deliberate correction.
+              `lib/reportLocationDisclosure.ts` owns that decision; this file only renders it. */}
+          <ReportLocationSection location={form.location} />
 
           {/* 1. Description Summary Card (pre-filled by AI, unlocked only via Change) */}
           {hasStagedPhoto && (

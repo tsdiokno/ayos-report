@@ -177,11 +177,19 @@ export async function extractExifGps(file: File): Promise<{ lat: number; lng: nu
  * Only the coordinates are known here: the administrative names arrive from PSGC polygons once
  * the pin settles (`lib/geo/adminBoundary.ts`). Nothing is filled in from a city-level constant.
  */
-export function buildDeviceFallbackLocationMeta(coords: {
+/** A device position fix plus the horizontal accuracy the browser reported, when it did. */
+export interface DevicePositionFix {
   lat: number;
   lng: number;
-}): PhotoLocationMetadata | null {
-  if (!isWithinPhilippines(coords.lat, coords.lng)) return null;
+  /** `Position.coords.accuracy`: radius in metres. Absent when the browser omits it. */
+  accuracyMeters?: number;
+}
+
+export function buildDeviceFallbackLocationMeta(
+  fix: DevicePositionFix
+): PhotoLocationMetadata | null {
+  const { lat, lng } = fix;
+  if (!isWithinPhilippines(lat, lng)) return null;
   return {
     success: true,
     source: 'device_fallback',
@@ -191,11 +199,9 @@ export function buildDeviceFallbackLocationMeta(coords: {
     city: '',
     regionId: '',
     province: '',
-    coordinates: { lat: coords.lat, lng: coords.lng },
-    detailsText: `Captured from device location (${formatCoordPair(
-      coords.lat,
-      coords.lng
-    )}). The barangay and city are confirmed from official boundaries.`,
+    coordinates: { lat, lng },
+    accuracyMeters: fix.accuracyMeters,
+    detailsText: `Captured from device location (${formatCoordPair(lat, lng)}). The barangay and city are confirmed from official boundaries.`,
   };
 }
 
@@ -214,14 +220,24 @@ export async function getGeolocationPermissionState(): Promise<
 }
 
 /** One-shot device GPS fix. Resolves null on denial, timeout, or missing support. */
-export function getDeviceCurrentPosition(): Promise<{ lat: number; lng: number } | null> {
+export function getDeviceCurrentPosition(): Promise<DevicePositionFix | null> {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
-      (position) =>
-        resolve({ lat: position.coords.latitude, lng: position.coords.longitude }),
+      (position) => {
+        // The accuracy radius is the one honest confidence signal a device fix carries, and the
+        // location summary card prints it under the address. Dropping it here left the card with
+        // either no precision claim or an invented one.
+        const accuracy = position.coords.accuracy;
+        resolve({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracyMeters:
+            Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : undefined,
+        });
+      },
       () => resolve(null),
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }
     );

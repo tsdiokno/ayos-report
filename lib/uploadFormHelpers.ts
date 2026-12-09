@@ -2,6 +2,7 @@ import {
   AgencyId,
   DB_SCHEMA_VERSION,
   IssueCategory,
+  type ReportLocationSource,
   UrbanReport,
   VisualRoadEnvironment,
 } from './types';
@@ -83,6 +84,10 @@ export function buildNewReportPayload(params: {
   selectedRegionId: string;
   landmark: string;
   mapCoordinates: { lat: number; lng: number };
+  /** How the pin was produced; omitted rather than guessed when nothing recorded it. */
+  locationSource?: ReportLocationSource | null;
+  /** Accuracy radius from the device fix, when that is what located the report. */
+  locationAccuracyMeters?: number | null;
   category: IssueCategory;
   description: string;
   assignedAgency: AgencyId;
@@ -101,6 +106,8 @@ export function buildNewReportPayload(params: {
     selectedRegionId,
     landmark,
     mapCoordinates,
+    locationSource,
+    locationAccuracyMeters,
     category,
     description,
     assignedAgency,
@@ -127,6 +134,11 @@ export function buildNewReportPayload(params: {
     region: reg ? reg.shortName : 'NCR',
     landmark: landmark.trim() || undefined,
     coordinates: mapCoordinates,
+    source: locationSource || undefined,
+    accuracyMeters:
+      typeof locationAccuracyMeters === 'number' && locationAccuracyMeters > 0
+        ? Math.round(locationAccuracyMeters)
+        : undefined,
   };
 
   return {

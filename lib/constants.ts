@@ -460,5 +460,20 @@ export const PSGC_ASSET_BASE_PATH = '/psgc';
 export const PSGC_LOOKUP_TIMEOUT_MS = 4_000;
 // Parsed boundary documents held per session/isolate: manifest + one region + one LGU.
 export const PSGC_CACHE_MAX_FILES = 8;
-
-
+// Street search in the report form's location correction drawer (`lib/geo/addressSearch/`).
+// The minimum length and the debounce are the two numbers that bound upstream volume: one request
+// per settled query, never one per keystroke, and nothing at all for a 1-2 letter fragment.
+export const ADDRESS_SEARCH_MIN_CHARS = 3;
+export const ADDRESS_SEARCH_DEBOUNCE_MS = 300;
+export const ADDRESS_SEARCH_LIMIT = 6;
+// Per-IP ceiling for `/api/geo/search`. Typed queries are chattier than pin moves, which the
+// reverse route caps at 45/min.
+export const ADDRESS_SEARCH_RATE_LIMIT_PER_MINUTE = 30;
+// One bounded upstream attempt. Past this the route answers from the local city tier and says so.
+export const ADDRESS_SEARCH_TIMEOUT_MS = 2_500;
+// Server isolate cache, mirroring `serverGeocodeCache`, so a repeated prefix costs no upstream call.
+export const ADDRESS_SEARCH_CACHE_MAX = 500;
+export const ADDRESS_SEARCH_CACHE_TTL_MS = 15 * 60_000;
+// Client mirror of the same rule, so re-opening the drawer never re-asks for a prefix it already has.
+export const ADDRESS_SEARCH_QUERY_CACHE_MAX = 60;
+export const ADDRESS_SEARCH_QUERY_CACHE_TTL_MS = 10 * 60_000;

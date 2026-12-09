@@ -17,9 +17,19 @@ import {
   detectLocationFromPhoto,
   PhotoLocationMetadata,
   GeocodedAddress,
+  DevicePositionFix,
 } from '@/lib/photoMetadata';
 import { preloadExifr } from '@/lib/photoCaptureMeta';
 import { resolveLocationAcquisition } from '@/lib/photoLocationSource';
+import {
+  describeLocationSource,
+  formatLocationSummaryLines,
+  resolveLocationDisclosure,
+  type ReportLocationSearchTarget,
+  type ReportLocationSource,
+  type ReportLocationView,
+} from '@/lib/reportLocationDisclosure';
+import type { AddressSearchSuggestion } from '@/lib/geo/addressSearch/addressSearchContract';
 import { isMobileCaptureDevice } from '@/lib/installPlatform';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
 import { PRESET_PHOTO_TRIAGE, type PhotoCaptureSource } from '@/lib/photoLocationData';
@@ -218,6 +228,38 @@ export function useUploadReportForm({
   const [photoOriginalCoords, setPhotoOriginalCoords] = useState<{ lat: number; lng: number }>(
     defaultInitialCoords
   );
+
+  /** The committed location, captured when the drawer opens so `Cancel` can restore it exactly. */
+  interface LocationSnapshot {
+    coordinates: { lat: number; lng: number };
+    source: ReportLocationSource;
+    accuracyMeters: number | null;
+    street: string;
+    barangay: string;
+    city: string;
+    province: string;
+    regionId: string;
+    landmark: string;
+    roadClass: ReverseGeocodeRoadClass;
+    roadType?: string;
+    hasUserPinnedInPh: boolean;
+  }
+
+  /**
+   * How the pin on screen was produced (`lib/reportLocationDisclosure.ts`). `null` means nothing
+   * usable has been acquired yet, which is exactly what opens the correction drawer.
+   */
+  const [locationSource, setLocationSource] = useState<ReportLocationSource | null>(
+    IS_DUMMY_MODE_ENABLED ? 'exif' : null
+  );
+  const [locationAccuracyMeters, setLocationAccuracyMeters] = useState<number | null>(null);
+  const [isEditingLocation, setIsEditingLocation] = useState(false);
+  /** Non-null only when the drawer opened on an already-valid location: the one Cancel case. */
+  const [locationSnapshot, setLocationSnapshot] = useState<LocationSnapshot | null>(null);
+  const [searchTarget, setSearchTarget] = useState<ReportLocationSearchTarget | null>(null);
+  /** Tags the next citizen pin as `search_pin` (a picked suggestion) instead of `manual_pin`. */
+  const pendingSearchPickRef = useRef(false);
+  const searchNonceRef = useRef(0);
 
   const [selectedRegionId, setSelectedRegionId] = useState(initialPresetMeta.regionId);
   const [selectedCityName, setSelectedCityName] = useState(initialPresetMeta.city);
@@ -548,6 +590,11 @@ export function useUploadReportForm({
     setIsMapPinInPh(true);
     setMapCoordinates(resetCoords);
     setPhotoOriginalCoords(resetCoords);
+    setLocationSource(IS_DUMMY_MODE_ENABLED ? 'exif' : null);
+    setLocationAccuracyMeters(null);
+    setIsEditingLocation(false);
+    setLocationSnapshot(null);
+    setSearchTarget(null);
     setSelectedRegionId(resetMeta.regionId);
     setSelectedCityName(resetMeta.city);
     setSelectedProvince(resetMeta.province);
@@ -851,12 +898,28 @@ export function useUploadReportForm({
       meta.metadataStatus === 'outside_ph' || meta.metadataStatus === 'missing_metadata';
     setHasUserPinnedInPh(!needsExplicitPin);
 
-    const resolvedCoords = meta.coordinates || mapCoordinates;
-    if (meta.coordinates) {
+    // Only a PH-valid acquisition becomes a coordinate. `missing_metadata` and `outside_ph` carry
+    // `PH_DEFAULT_CENTER` as a *viewport* suggestion, and writing it into `mapCoordinates` claimed
+    // a location the photo never had (the summary card then read "City of Manila" for a gallery
+    // pick with no GPS). Those paths keep the previous centre, leave `locationSource` null, and
+    // open the correction drawer instead of inventing an address.
+    const acquired = meta.metadataStatus === 'valid_ph' && Boolean(meta.coordinates);
+    const resolvedCoords = (acquired ? meta.coordinates : null) || mapCoordinates;
+    if (acquired && meta.coordinates) {
       setMapCoordinates(meta.coordinates);
       setPhotoOriginalCoords(meta.coordinates);
       setIsMapPinInPh(isWithinPhilippines(meta.coordinates.lat, meta.coordinates.lng));
     }
+    setLocationSource(
+      acquired
+        ? meta.source === 'device_fallback'
+          ? 'device_gps'
+          : meta.source === 'exif_gps' || meta.source === 'preset_metadata'
+          ? 'exif'
+          : null
+        : null
+    );
+    setLocationAccuracyMeters(acquired ? meta.accuracyMeters ?? null : null);
     setSelectedRegionId(meta.regionId);
     setSelectedCityName(meta.city);
     setSelectedProvince(meta.province);
@@ -906,8 +969,8 @@ export function useUploadReportForm({
    * Applies a device GPS fix as the photo location. `buildDeviceFallbackLocationMeta`
    * returns null outside the Philippines, which correctly leaves the manual pin in place.
    */
-  const applyDeviceLocation = (coords: { lat: number; lng: number }) => {
-    const meta = buildDeviceFallbackLocationMeta(coords);
+  const applyDeviceLocation = (fix: DevicePositionFix) => {
+    const meta = buildDeviceFallbackLocationMeta(fix);
     if (meta) applyPhotoLocationMeta(meta);
   };
 
@@ -935,6 +998,14 @@ export function useUploadReportForm({
     if (isUserAction) {
       setHasUserPinnedInPh(pinInPh);
       if (pinInPh && (submitError || validationFailure)) clearValidationErrors();
+      // A citizen-placed pin is its own provenance, and it is no longer the device fix, so that
+      // fix's accuracy radius must not survive on the card. An out-of-PH pan records no source at
+      // all: there is nothing to stand behind yet.
+      if (pinInPh) {
+        setLocationSource(pendingSearchPickRef.current ? 'search_pin' : 'manual_pin');
+        setLocationAccuracyMeters(null);
+      }
+      pendingSearchPickRef.current = false;
     }
     const nextRoadClass = loc.roadClass || 'unknown';
     setRoadClass(nextRoadClass);
@@ -1328,6 +1399,8 @@ export function useUploadReportForm({
         selectedRegionId,
         landmark,
         mapCoordinates,
+        locationSource,
+        locationAccuracyMeters,
         category,
         description,
         assignedAgency,
@@ -1397,6 +1470,115 @@ export function useUploadReportForm({
   const requiresExplicitPhPin =
     detectedLocationMeta?.metadataStatus === 'outside_ph' ||
     detectedLocationMeta?.metadataStatus === 'missing_metadata';
+
+  /** Opens the correction drawer, snapshotting the committed location so Cancel can restore it. */
+  const beginLocationEdit = () => {
+    setLocationSnapshot(
+      locationSource
+        ? {
+            coordinates: { ...mapCoordinates },
+            source: locationSource,
+            accuracyMeters: locationAccuracyMeters,
+            street,
+            barangay: selectedBarangay,
+            city: selectedCityName,
+            province: selectedProvince,
+            regionId: selectedRegionId,
+            landmark,
+            roadClass,
+            roadType,
+            hasUserPinnedInPh,
+          }
+        : null
+    );
+    setIsEditingLocation(true);
+  };
+
+  /** Collapses the drawer. The form already holds the settled pin, so nothing else moves. */
+  const confirmLocationEdit = () => {
+    setIsEditingLocation(false);
+    setLocationSnapshot(null);
+  };
+
+  /** Restores the snapshot taken at open; only offered when one exists (never in manual_pin). */
+  const cancelLocationEdit = () => {
+    const snapshot = locationSnapshot;
+    setIsEditingLocation(false);
+    setLocationSnapshot(null);
+    setSearchTarget(null);
+    if (!snapshot) return;
+
+    setLocationSource(snapshot.source);
+    setLocationAccuracyMeters(snapshot.accuracyMeters);
+    setMapCoordinates({ ...snapshot.coordinates });
+    setStreet(snapshot.street);
+    setSelectedBarangay(snapshot.barangay);
+    setSelectedCityName(snapshot.city);
+    setSelectedProvince(snapshot.province);
+    setSelectedRegionId(snapshot.regionId);
+    setLandmark(snapshot.landmark);
+    setRoadClass(snapshot.roadClass);
+    setRoadType(snapshot.roadType);
+    setHasUserPinnedInPh(snapshot.hasUserPinnedInPh);
+    applyDeterministicAgency(category, {
+      lat: snapshot.coordinates.lat,
+      lng: snapshot.coordinates.lng,
+      street: snapshot.street,
+      city: snapshot.city,
+      province: snapshot.province,
+      regionId: snapshot.regionId,
+      roadClass: snapshot.roadClass,
+      roadType: snapshot.roadType,
+    });
+  };
+
+  /**
+   * A search hit carries coordinates and a display label; the picker re-settles the address from
+   * PSGC + one reverse geocode. The flag only makes the resulting pin report `search_pin`.
+   */
+  const handleSearchPick = (suggestion: AddressSearchSuggestion) => {
+    pendingSearchPickRef.current = true;
+    searchNonceRef.current += 1;
+    setSearchTarget({
+      lat: suggestion.lat,
+      lng: suggestion.lng,
+      label: suggestion.label,
+      nonce: searchNonceRef.current,
+    });
+  };
+
+  const locationSummary = formatLocationSummaryLines({
+    street,
+    barangay: selectedBarangay,
+    city: selectedCityName,
+    province: selectedProvince,
+  });
+
+  const location: ReportLocationView = {
+    mode: resolveLocationDisclosure({
+      isPhotoVerified,
+      source: locationSource,
+      isEditRequested: isEditingLocation,
+    }),
+    source: locationSource,
+    provenanceLabel: describeLocationSource(locationSource),
+    primaryLine: locationSummary.primaryLine,
+    secondaryLine: locationSummary.secondaryLine,
+    coordinates: mapCoordinates,
+    accuracyMeters: locationAccuracyMeters,
+    isPinInPh: isMapPinInPh,
+    requiresExplicitPin: requiresExplicitPhPin,
+    hasUserPinned: hasUserPinnedInPh,
+    canCancel: locationSnapshot !== null,
+    initialAddress: presetLocationAddress,
+    originalPhotoCoordinates: photoOriginalCoords,
+    searchTarget,
+    beginEdit: beginLocationEdit,
+    confirmEdit: confirmLocationEdit,
+    cancelEdit: cancelLocationEdit,
+    onLocationChange: handleMapLocationChange,
+    onSearchPick: handleSearchPick,
+  };
 
   /**
    * The failed step the preview reports. A terminal block owns the whole modal body
@@ -1691,6 +1873,8 @@ export function useUploadReportForm({
     handleToggleManualAgency,
     handleUseMapAgency,
     handleMapLocationChange,
+    /** The two-state disclosure view read by `components/upload/ReportLocationSection.tsx`. */
+    location,
     handlePresetSelect,
     handleFileChange,
     handleSubmit,

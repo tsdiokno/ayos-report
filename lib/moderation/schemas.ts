@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ISSUE_CATEGORIES } from '@/lib/types';
-import { IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
+import { ISSUE_CATEGORIES, REPORT_LOCATION_SOURCES } from '@/lib/types';
+import { ADDRESS_SEARCH_MIN_CHARS, IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
 import { MAX_IMAGE_DATA_URL_LENGTH, SAFE_ID_REGEX } from '@/lib/security';
 
 const SafeIdSchema = z.string().trim().regex(SAFE_ID_REGEX, 'Invalid identifier.');
@@ -35,6 +35,10 @@ export const CreateReportRequestSchema = z
         lat: z.number().finite(),
         lng: z.number().finite(),
       }),
+      // Provenance for triage: how the pin was produced, plus the accuracy the acquisition
+      // reported. Both optional on purpose, so an older client simply omits them.
+      source: z.enum(REPORT_LOCATION_SOURCES).optional(),
+      accuracyMeters: z.number().int().nonnegative().max(100_000).optional(),
     }),
     imageUrl: BoundedImageStringSchema.min(1, 'Please upload a photo of the issue.'),
     secondaryImageUrl: BoundedImageStringSchema.optional(),
@@ -244,6 +248,16 @@ export const AnalyzePhotoResponseSchema = z
 export const ReverseGeocodeQuerySchema = z.object({
   lat: z.coerce.number().finite().min(-90).max(90),
   lng: z.coerce.number().finite().min(-180).max(180),
+});
+
+/**
+ * Street search (`/api/geo/search`). `lat`/`lng` are an optional ranking bias taken from the pin
+ * already on screen; a request that omits them still gets an answer, just a less local one.
+ */
+export const AddressSearchQuerySchema = z.object({
+  q: z.string().trim().min(ADDRESS_SEARCH_MIN_CHARS).max(80),
+  lat: z.coerce.number().finite().min(-90).max(90).optional(),
+  lng: z.coerce.number().finite().min(-180).max(180).optional(),
 });
 
 export const SuggestAgencyRequestSchema = z.object({

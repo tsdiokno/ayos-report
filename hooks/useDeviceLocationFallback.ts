@@ -1,11 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getDeviceCurrentPosition, getGeolocationPermissionState } from '@/lib/photoMetadata';
+import {
+  getDeviceCurrentPosition,
+  getGeolocationPermissionState,
+  type DevicePositionFix,
+} from '@/lib/photoMetadata';
 
 export interface UseDeviceLocationFallbackOptions {
-  /** Receives a fresh device fix. Each flow decides how to apply it (report VS fix pin). */
-  onResolved: (coords: { lat: number; lng: number }) => void | Promise<void>;
+  /**
+   * Receives a fresh device fix, including the accuracy radius when the browser reported one. Each
+   * flow decides how to apply it: the report form shows it on the location card, the fix flow
+   * ignores it (`lib/photoLocationSource.ts` step 2).
+   */
+  onResolved: (fix: DevicePositionFix) => void | Promise<void>;
   /** Mirrors the extraction spinner owned by the calling form. */
   onExtractingChange?: (isExtracting: boolean) => void;
 }

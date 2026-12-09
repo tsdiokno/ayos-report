@@ -54,6 +54,15 @@ export type ReverseGeocodeRoadClass =
   | 'local_street_or_alley'
   | 'unknown';
 
+/**
+ * How a report's pin was produced. Single home for these four values: the client tags them in
+ * `lib/reportLocationDisclosure.ts`, the write schema accepts only these, and the card copy lives
+ * in `describeLocationSource`.
+ */
+export const REPORT_LOCATION_SOURCES = ['exif', 'device_gps', 'manual_pin', 'search_pin'] as const;
+
+export type ReportLocationSource = (typeof REPORT_LOCATION_SOURCES)[number];
+
 export type VisualRoadEnvironment =
   | 'narrow_alley_eskinita'
   | 'residential_side_street'
@@ -78,6 +87,10 @@ export interface ReportLocation {
   region?: string;
   landmark?: string;
   coordinates?: GeoCoordinates;
+  /** Provenance of `coordinates`; recorded at submit, never re-derived on read. */
+  source?: ReportLocationSource;
+  /** Horizontal accuracy radius in metres, when the acquisition reported one. */
+  accuracyMeters?: number;
 }
 
 /**

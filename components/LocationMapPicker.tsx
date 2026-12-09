@@ -13,6 +13,7 @@ import {
   toMapOptions,
 } from '@/hooks/useLeafletMap';
 import { useMapGestureHint } from '@/hooks/useMapGestureHint';
+import type { ReportLocationSearchTarget } from '@/lib/reportLocationDisclosure';
 import { formatLandmarkProximity } from '@/lib/reportTitle';
 import type * as LeafletType from 'leaflet';
 import { Button } from './Button';
@@ -57,6 +58,8 @@ interface LocationMapPickerProps {
   originalPhotoCoordinates?: { lat: number; lng: number };
   requiresExplicitPin?: boolean;
   hasUserPinned?: boolean;
+  /** A street-search hit to jump to. Coordinates only: the address is re-derived here. */
+  searchTarget?: ReportLocationSearchTarget | null;
 }
 
 interface PinOverrideState {
@@ -78,6 +81,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   originalPhotoCoordinates,
   requiresExplicitPin = false,
   hasUserPinned = false,
+  searchTarget = null,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   /** Wraps the Leaflet container: the cooperative gesture gate listens here (see useLeafletMap). */
@@ -89,6 +93,10 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const programmaticCenterRef = useRef<{ lat: number; lng: number } | null>(null);
   /** Set while the synchronous `invalidateSize` pan runs, which must not count as a citizen pin. */
   const suppressMoveEndRef = useRef(false);
+  /** A search hit already turned into a citizen pin; the nonce stops a re-render re-applying it. */
+  const consumedSearchNonceRef = useRef<number | null>(null);
+  /** A hit that arrived before the lazy Leaflet import finished, applied once the map exists. */
+  const pendingSearchTargetRef = useRef<ReportLocationSearchTarget | null>(null);
 
   const externalKey = `${initialCoordinates.lat.toFixed(6)},${initialCoordinates.lng.toFixed(6)}:${initialAddress?.formattedAddress || ''}`;
   const [overrideState, setOverrideState] = useState<PinOverrideState | null>(null);
@@ -259,6 +267,24 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   }, []);
 
   /**
+   * A chosen search hit is a citizen action carrying a *target* only. The map jumps there and the
+   * settled centre then goes through the same reverse-geocode + PSGC pipeline as a hand-moved pin,
+   * so the street and barangay are never taken from the search provider.
+   */
+  useEffect(() => {
+    if (!searchTarget) return;
+    if (consumedSearchNonceRef.current === searchTarget.nonce) return;
+    if (!mapInstanceRef.current) {
+      pendingSearchTargetRef.current = searchTarget;
+      return;
+    }
+    consumedSearchNonceRef.current = searchTarget.nonce;
+    pendingSearchTargetRef.current = null;
+    moveMapTo(searchTarget.lat, searchTarget.lng);
+    handlePositionChange(searchTarget.lat, searchTarget.lng, true);
+  }, [searchTarget, moveMapTo, handlePositionChange]);
+
+  /**
    * A citizen correction of the polygon result. It lands as a normal pin update (so the form, the
    * report payload and the server-side precedence all see the same value) and is never re-derived
    * from the pin until the pin itself moves again.
@@ -333,6 +359,16 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         cancelPendingGeocode();
       } else {
         handlePositionChange(resolvedCoords.lat, resolvedCoords.lng, false);
+      }
+
+      // A hit that landed while the lazy Leaflet chunk was still loading is applied here, once,
+      // instead of being dropped on the floor.
+      const pendingSearch = pendingSearchTargetRef.current;
+      if (pendingSearch) {
+        pendingSearchTargetRef.current = null;
+        consumedSearchNonceRef.current = pendingSearch.nonce;
+        moveMapTo(pendingSearch.lat, pendingSearch.lng);
+        handlePositionChange(pendingSearch.lat, pendingSearch.lng, true);
       }
 
       // Invalidate size to ensure crisp rendering inside modals. Leaflet pans by the size delta and
