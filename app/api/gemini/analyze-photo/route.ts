@@ -1,20 +1,15 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { enforceVerifySession } from '@/lib/api/verifySessionGate';
-import {
-  TERMINAL_BLOCK_FALLBACK_MESSAGE,
-  API_BODY_LIMITS,
-  IMAGE_ANALYSIS_MAX_PX,
-} from '@/lib/constants';
+import { API_BODY_LIMITS, IMAGE_ANALYSIS_MAX_PX } from '@/lib/constants';
 import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
 import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
-import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
-import { executeCsam451Takedown } from '@/lib/csam/takedown';
 import {
-  createPhotoClearanceToken,
-  verifyCsamProbeClearanceToken,
-  verifyDraftDeleteToken,
-} from '@/lib/csam/tokens';
+  buildCsamBlockedResponse,
+  enforceCloudflareCsamRouteProbe,
+} from '@/lib/csam/routeProbeGate';
+import { executeCsam451Takedown } from '@/lib/csam/takedown';
+import { createPhotoClearanceToken, verifyDraftDeleteToken } from '@/lib/csam/tokens';
 import {
   getCachedAnalyzePhotoResult,
   setCachedAnalyzePhotoResult,
@@ -23,6 +18,7 @@ import { resolveVisionProvider } from '@/lib/moderation/image/visionProvider';
 import {
   hasLocalCsamHashBlocklist,
   isLocalCsamHashMatch,
+  parseDataUrlParts,
 } from '@/lib/moderation/image/serverImageModeration';
 import { frameExceedsPixelCap } from '@/lib/moderation/image/frameDimensions';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
@@ -36,17 +32,6 @@ import { describeUpstreamError } from '@/lib/upstreamRetry';
 export const dynamic = 'force-dynamic';
 
 const MAX_ANALYZE_BODY_BYTES = API_BODY_LIMITS.ANALYZE_PHOTO_BYTES;
-
-function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string; bytes: Buffer } | null {
-  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
-    dataUrl.trim()
-  );
-  if (!match) return null;
-  const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
-  const base64 = match[2].replace(/\s+/g, '');
-  if (!base64) return null;
-  return { mimeType, base64, bytes: Buffer.from(base64, 'base64') };
-}
 
 async function cleanupRejectedR2Draft(r2Key?: string, draftDeleteToken?: string) {
   if (!r2Key || !draftDeleteToken) return;
@@ -135,29 +120,16 @@ export async function POST(req: NextRequest) {
           { status: 422 }
         );
       }
-      const probeCleared = Boolean(
-        csamProbeToken && verifyCsamProbeClearanceToken(csamProbeToken, r2Key)
-      );
-      if (!probeCleared) {
-        const probeRes = await probeCloudflareCacheFor451({
-          key: r2Key,
-          ipHash,
-          userAgent: req.headers.get('user-agent'),
-        });
-        if (probeRes.blocked) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-              field: 'photo',
-              code: 'SAFETY_POLICY_VIOLATION',
-              message: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-              terminal: true,
-            },
-            { status: 451, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-          );
-        }
-      }
+      // Canonical gate: verifies the clearance token, runs the 451 probe once and returns the
+      // shared terminal body. Inlined here previously, which let this route's response drift from
+      // the one every write route serves.
+      const probeBlock = await enforceCloudflareCsamRouteProbe({
+        key: r2Key,
+        probeToken: csamProbeToken,
+        ipHash,
+        userAgent: req.headers.get('user-agent'),
+      });
+      if (probeBlock) return probeBlock;
     }
 
     const parsedImage = imageDataUrl ? parseDataUrlParts(imageDataUrl) : null;
@@ -208,17 +180,7 @@ export async function POST(req: NextRequest) {
         ipHash,
         networkMetadata: { userAgent: req.headers.get('user-agent') || undefined },
       }).catch(() => {});
-      return NextResponse.json(
-        {
-          ok: false,
-          error: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-          field: 'photo',
-          code: 'SAFETY_POLICY_VIOLATION',
-          message: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-          terminal: true,
-        },
-        { status: 451, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-      );
+      return buildCsamBlockedResponse();
     }
 
     // Boundary-level enforcement of the 384 px cap the compressor guarantees on the client.

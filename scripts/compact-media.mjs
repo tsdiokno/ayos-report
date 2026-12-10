@@ -61,6 +61,47 @@ async function main() {
     region: 'auto',
   });
 
+  /**
+   * Downscale one stored R2 object in place. Returns `null` when the URL is not one of ours or the
+   * object is missing, and never throws: the two callers keep their own PUT-failure policy (the
+   * report pass aborts the run so it can be retried, the proof pass has always counted it as done).
+   */
+  async function compactRemoteImage(rawUrl) {
+    const key = extractR2Key(rawUrl);
+    if (!key) return null;
+
+    const objUrl = `${endpoint}/${encodeURIComponent(r2Bucket)}/${key}`;
+    const getRes = await r2.fetch(objUrl, { method: 'GET' });
+    if (!getRes.ok) return null;
+
+    const inputBuf = Buffer.from(await getRes.arrayBuffer());
+    const compactedBuf = await sharp(inputBuf)
+      .rotate()
+      .resize({ width: TARGET_MAX_PX, height: TARGET_MAX_PX, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: TARGET_QUALITY })
+      .toBuffer();
+
+    const rewritten = compactedBuf.byteLength < inputBuf.byteLength;
+    const finalBuf = rewritten ? compactedBuf : inputBuf;
+
+    let putOk = true;
+    let putStatus = null;
+    if (rewritten) {
+      const putRes = await r2.fetch(objUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'image/webp',
+          'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
+        },
+        body: finalBuf,
+      });
+      putOk = putRes.ok;
+      putStatus = putRes.status;
+    }
+
+    return { key, bytes: finalBuf.byteLength, rewritten, putOk, putStatus };
+  }
+
   const cutoffIso = new Date(Date.now() - AGE_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const { data: reports, error: repErr } = await supabase
     .from('reports')
@@ -85,36 +126,13 @@ async function main() {
     let updatedAny = false;
 
     for (const url of urls) {
-      const key = extractR2Key(url);
-      if (!key) continue;
-
-      const objUrl = `${endpoint}/${encodeURIComponent(r2Bucket)}/${key}`;
-      const getRes = await r2.fetch(objUrl, { method: 'GET' });
-      if (!getRes.ok) continue;
-
-      const inputBuf = Buffer.from(await getRes.arrayBuffer());
-      const compactedBuf = await sharp(inputBuf)
-        .rotate()
-        .resize({ width: TARGET_MAX_PX, height: TARGET_MAX_PX, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: TARGET_QUALITY })
-        .toBuffer();
-
-      const finalBuf = compactedBuf.byteLength < inputBuf.byteLength ? compactedBuf : inputBuf;
-      if (compactedBuf.byteLength < inputBuf.byteLength) {
-        const putRes = await r2.fetch(objUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'image/webp',
-            'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
-          },
-          body: finalBuf,
-        });
-        if (!putRes.ok) {
-          throw new Error(`R2 PUT failed (${putRes.status}) for ${key}`);
-        }
+      const result = await compactRemoteImage(url);
+      if (!result) continue;
+      if (result.rewritten && !result.putOk) {
+        throw new Error(`R2 PUT failed (${result.putStatus}) for ${result.key}`);
       }
 
-      totalBytes += finalBuf.byteLength;
+      totalBytes += result.bytes;
       updatedAny = true;
     }
 
@@ -148,37 +166,14 @@ async function main() {
 
   let compactedProofs = 0;
   for (const proof of proofs || []) {
-    const key = extractR2Key(proof.image_url);
-    if (!key) continue;
-
-    const objUrl = `${endpoint}/${encodeURIComponent(r2Bucket)}/${key}`;
-    const getRes = await r2.fetch(objUrl, { method: 'GET' });
-    if (!getRes.ok) continue;
-
-    const inputBuf = Buffer.from(await getRes.arrayBuffer());
-    const compactedBuf = await sharp(inputBuf)
-      .rotate()
-      .resize({ width: TARGET_MAX_PX, height: TARGET_MAX_PX, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: TARGET_QUALITY })
-      .toBuffer();
-
-    const finalBuf = compactedBuf.byteLength < inputBuf.byteLength ? compactedBuf : inputBuf;
-    if (compactedBuf.byteLength < inputBuf.byteLength) {
-      await r2.fetch(objUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'image/webp',
-          'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
-        },
-        body: finalBuf,
-      });
-    }
+    const result = await compactRemoteImage(proof.image_url);
+    if (!result) continue;
 
     await supabase
       .from('fix_proofs')
       .update({
         compacted_at: nowIso,
-        image_bytes: finalBuf.byteLength,
+        image_bytes: result.bytes,
       })
       .eq('id', proof.id);
     compactedProofs += 1;

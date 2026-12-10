@@ -38,7 +38,9 @@ export function hasLocalCsamHashBlocklist(): boolean {
   return getLocalCsamHashBlocklist().size > 0;
 }
 
-function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string; bytes: Buffer } | null {
+/** Decodes a supported `data:` image URL. Shared by the analyze route and the moderation gate so
+ * the accepted MIME set and whitespace handling have exactly one definition. */
+export function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string; bytes: Buffer } | null {
   const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
     dataUrl.trim()
   );

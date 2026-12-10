@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { API_BODY_LIMITS, API_RATE_LIMITS, TERMINAL_BLOCK_FALLBACK_MESSAGE } from '@/lib/constants';
+import { API_BODY_LIMITS, API_RATE_LIMITS } from '@/lib/constants';
 import { enforceWriteRateLimit } from '@/lib/api/writeGuard';
 import { parseVerifiedPostingBody } from '@/lib/api/verifySessionGate';
 import { probeCloudflareCacheFor451 } from '@/lib/csam/probe';
+import { buildCsamBlockedResponse } from '@/lib/csam/routeProbeGate';
 import { verifyDraftDeleteToken } from '@/lib/csam/tokens';
 import { CsamProbeRequestSchema } from '@/lib/moderation/schemas';
 import { zodErrorTo422Response } from '@/lib/moderation/serverResponse';
@@ -50,20 +51,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (probeRes.blocked) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-          field: 'photo',
-          code: 'SAFETY_POLICY_VIOLATION',
-          message: TERMINAL_BLOCK_FALLBACK_MESSAGE,
-          terminal: true,
-        },
-        {
-          status: 451,
-          headers: { 'Cache-Control': 'no-store, max-age=0' },
-        }
-      );
+      return buildCsamBlockedResponse();
     }
 
     return NextResponse.json(

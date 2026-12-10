@@ -4,16 +4,14 @@ import {
   insertServerReport,
   PersistenceConfigError,
 } from '@/lib/db/serverStore';
-import { extractR2MediaKey } from '@/lib/assetUrl';
-import { enforceCloudflareCsamRouteProbe } from '@/lib/csam/routeProbeGate';
+import { enforcePhotoWriteGates } from '@/lib/api/photoWriteGates';
 import { verifyDraftDeleteToken } from '@/lib/csam/tokens';
-import { cleanupRejectedDraftIfOwned, estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
+import { estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
 import { getClientIp } from '@/lib/serverSecurity';
 import { sanitizeSafeImageUrl } from '@/lib/security';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import { CreateReportRequestSchema } from '@/lib/moderation/schemas';
 import { moderateText } from '@/lib/moderation/text';
-import { moderateServerImage } from '@/lib/moderation/image/serverImageModeration';
 import {
   buildModeration422Response,
   zodErrorTo422Response,
@@ -150,32 +148,15 @@ export async function POST(req: NextRequest) {
     });
     if (!identityRes.ok) return identityRes.response;
 
-    const resolvedR2Key = validated.r2Key || extractR2MediaKey(validatedImage) || undefined;
-    const probeBlock = await enforceCloudflareCsamRouteProbe({
-      key: resolvedR2Key,
-      probeToken: validated.csamProbeToken,
+    const photoGate = await enforcePhotoWriteGates({
+      imageDataUrl: validatedImage,
+      photo: validated,
       ipHash: quota.ipHash,
       uploaderDeviceId: identityRes.identity.deviceId,
       uploaderAlias: identityRes.identity.username,
       userAgent: req.headers.get('user-agent'),
     });
-    if (probeBlock) return probeBlock;
-
-    const imageGate = await moderateServerImage({
-      imageDataUrl: validatedImage,
-      moderationImageDataUrl: validated.moderationImageDataUrl,
-      r2Key: resolvedR2Key,
-      photoClearanceToken: validated.photoClearanceToken,
-      ipHash: quota.ipHash,
-      uploaderDeviceId: identityRes.identity.deviceId,
-      uploaderAlias: identityRes.identity.username,
-    });
-    if (!imageGate.ok) {
-      if (!imageGate.terminal) {
-        await cleanupRejectedDraftIfOwned(resolvedR2Key, validated.draftDeleteToken);
-      }
-      return buildModeration422Response(imageGate);
-    }
+    if (photoGate) return photoGate;
 
     const geocoded = await reverseGeocodeOnServer(coords.lat, coords.lng);
     // Precedence lives in exactly one place (`lib/geo/adminBoundary.ts`): the address the pin

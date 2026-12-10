@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, useMemo, useCallback } from 'react';
-import { SortMode, StatusFilter } from '@/components/FilterBar';
 import { calculateBlameAggregates } from '@/lib/storage';
 import {
   DateRangePreset,
   ExplorePreset,
   NormalizedGeoFilter,
+  SortMode,
+  StatusFilter,
   UrbanReport,
 } from '@/lib/types';
 import { getCityByName } from '@/lib/phLocations';

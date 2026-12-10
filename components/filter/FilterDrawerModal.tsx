@@ -10,8 +10,12 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
-import { DateRangePreset, NormalizedGeoFilter } from '@/lib/types';
-import type { SortMode, StatusFilter } from '../FilterBar';
+import {
+  DateRangePreset,
+  NormalizedGeoFilter,
+  SortMode,
+  StatusFilter,
+} from '@/lib/types';
 import { ModalShell } from '../ModalShell';
 import { ModalHeader } from '../ModalPrimitives';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';

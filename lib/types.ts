@@ -188,6 +188,8 @@ export interface ClientInteractionState {
 
 export type ExplorePreset = 'all' | 'near_me' | 'saved';
 export type DateRangePreset = 'all' | 'week' | 'month' | 'custom';
+export type SortMode = 'most_upvotes' | 'recent' | 'critical' | 'nearest';
+export type StatusFilter = 'all' | 'active' | 'resolved';
 
 export interface NormalizedGeoFilter {
   lat: number;

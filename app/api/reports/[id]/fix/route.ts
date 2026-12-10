@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { extractR2MediaKey } from '@/lib/assetUrl';
-import { enforceCloudflareCsamRouteProbe } from '@/lib/csam/routeProbeGate';
 import { verifyDraftDeleteToken } from '@/lib/csam/tokens';
-import { cleanupRejectedDraftIfOwned, estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
+import { estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
+import { enforcePhotoWriteGates } from '@/lib/api/photoWriteGates';
 import { PersistenceConfigError, recordServerFix } from '@/lib/db/serverStore';
 import { deleteR2Object } from '@/lib/r2Storage';
 import { isValidSafeId, validateSafeUploadedImage } from '@/lib/security';
@@ -10,7 +9,6 @@ import { checkReportIpDeviceBurst } from '@/lib/serverDeviceAuth';
 import { getClientIp } from '@/lib/serverSecurity';
 import { FixReportRequestSchema } from '@/lib/moderation/schemas';
 import { moderateText } from '@/lib/moderation/text';
-import { moderateServerImage } from '@/lib/moderation/image/serverImageModeration';
 import {
   buildModeration422Response,
   zodErrorTo422Response,
@@ -151,32 +149,15 @@ export async function POST(
     }
 
     if (hasPhoto && photoDataUrl) {
-      const resolvedR2Key = validated.r2Key || extractR2MediaKey(photoDataUrl) || undefined;
-      const probeBlock = await enforceCloudflareCsamRouteProbe({
-        key: resolvedR2Key,
-        probeToken: validated.csamProbeToken,
+      const photoGate = await enforcePhotoWriteGates({
+        imageDataUrl: photoDataUrl,
+        photo: validated,
         ipHash: quota.ipHash,
         uploaderDeviceId: identityRes.identity.deviceId,
         uploaderAlias: identityRes.identity.username,
         userAgent: req.headers.get('user-agent'),
       });
-      if (probeBlock) return probeBlock;
-
-      const imageGate = await moderateServerImage({
-        imageDataUrl: photoDataUrl,
-        moderationImageDataUrl: validated.moderationImageDataUrl,
-        r2Key: resolvedR2Key,
-        photoClearanceToken: validated.photoClearanceToken,
-        ipHash: quota.ipHash,
-        uploaderDeviceId: identityRes.identity.deviceId,
-        uploaderAlias: identityRes.identity.username,
-      });
-      if (!imageGate.ok) {
-        if (!imageGate.terminal) {
-          await cleanupRejectedDraftIfOwned(resolvedR2Key, validated.draftDeleteToken);
-        }
-        return buildModeration422Response(imageGate);
-      }
+      if (photoGate) return photoGate;
     }
 
     const notes = typeof validated.notes === 'string' ? validated.notes : undefined;

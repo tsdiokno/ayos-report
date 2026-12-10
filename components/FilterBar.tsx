@@ -21,7 +21,13 @@ import {
 } from 'lucide-react';
 import { CATEGORY_LABELS, AGENCIES } from '@/lib/agencies';
 import { PH_REGIONS, getBarangaysForCity } from '@/lib/phLocations';
-import { DateRangePreset, ExplorePreset, NormalizedGeoFilter } from '@/lib/types';
+import {
+  DateRangePreset,
+  ExplorePreset,
+  NormalizedGeoFilter,
+  SortMode,
+  StatusFilter,
+} from '@/lib/types';
 import {
   buildFilterPresetLabel,
   findMatchingFilterPreset,
@@ -45,9 +51,6 @@ const DeleteFilterPresetModal = dynamic(
   () => import('./DeleteFilterPresetModal').then((m) => m.DeleteFilterPresetModal),
   { ssr: false }
 );
-
-export type SortMode = 'most_upvotes' | 'recent' | 'critical' | 'nearest';
-export type StatusFilter = 'all' | 'active' | 'resolved';
 
 interface FilterBarProps {
   activePreset: ExplorePreset;

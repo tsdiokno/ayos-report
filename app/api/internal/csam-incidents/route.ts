@@ -1,25 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCsamAdminSecret } from '@/lib/csam/config';
+import { enforceCsamAdminAccess } from '@/lib/csam/adminGate';
 import { listCsamIncidents } from '@/lib/csam/incidentStore';
-import { verifyConstantTimeBearer } from '@/lib/csam/tokens';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const adminSecret = getCsamAdminSecret();
-  if (!adminSecret) {
-    return NextResponse.json(
-      { ok: false, error: 'Developer CSAM incident console is not configured.' },
-      { status: 503 }
-    );
-  }
-
-  if (!verifyConstantTimeBearer(req, adminSecret)) {
-    return NextResponse.json(
-      { ok: false, error: 'Unauthorized.' },
-      { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-    );
-  }
+  const denied = enforceCsamAdminAccess(req);
+  if (denied) return denied;
 
   const limitParam = Number(req.nextUrl.searchParams.get('limit') || '50');
   const limit = Number.isFinite(limitParam) ? Math.min(200, Math.max(1, Math.floor(limitParam))) : 50;

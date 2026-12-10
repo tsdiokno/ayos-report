@@ -32,6 +32,16 @@ export async function enforceCloudflareCsamRouteProbe(params: {
   });
   if (!probeRes.blocked) return null;
 
+  return buildCsamBlockedResponse();
+}
+
+/**
+ * The one terminal 451 body returned whenever CSAM enforcement blocks a photo. Shared by the probe
+ * gate and by the callers that must read the probe result themselves (the clearance-token minting
+ * route, and the local hash-blocklist branch of the analyze route), so the response a citizen sees
+ * cannot drift between the paths that produce it.
+ */
+export function buildCsamBlockedResponse(): NextResponse {
   return NextResponse.json(
     {
       ok: false,
