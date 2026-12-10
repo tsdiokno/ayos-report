@@ -248,22 +248,41 @@ jobs:
           # (service-role key, Turnstile secret, R2 keys, signing secrets, provider keys) that shares
           # a name with a plain var is a real misconfiguration — it would expose the value in plain
           # text — so those keep failing loudly.
+          #
+          # A secret write on a Worker that uses versions creates a new version and deploys it, and
+          # Cloudflare refuses the next write until that deployment has settled: `[code: 10215]
+          # Secret edit failed. You attempted to modify a secret, but the latest version of your
+          # Worker isn't currently deployed.` (10214 is the same refusal for version *settings*).
+          # The names are written one at a time, so the rejection lands on whichever write arrives
+          # while the previous version is still rolling out — an intermittent failure that succeeds
+          # on a re-run and says nothing about the values. Wait for the deployment instead of
+          # re-deploying or failing the run: the write is idempotent and bounded below.
           put_secret() {
-            local name="$1" out="" rc=0 allowed=0
+            local name="$1" out="" rc=0 allowed=0 attempt=1
+            local max_attempts=4 settle_seconds=10
             case "$name" in
               SUPABASE_URL|R2_BUCKET_NAME|R2_ACCOUNT_ID) allowed=1 ;;
             esac
-            out=$(printf '%s' "${!name}" | pnpm exec wrangler secret put "$name" 2>&1) || rc=$?
-            if [ "$rc" -eq 0 ]; then
-              echo "synced $name"
-              return 0
-            fi
-            if [ "$allowed" -eq 1 ] && printf '%s' "$out" | grep -Eq 'already in use|10053'; then
-              echo "$name is already bound on the Worker as a variable; keeping it"
-              return 0
-            fi
-            printf '%s\n' "$out" >&2
-            return "$rc"
+            while :; do
+              out=$(printf '%s' "${!name}" | pnpm exec wrangler secret put "$name" 2>&1) || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                echo "synced $name"
+                return 0
+              fi
+              if [ "$allowed" -eq 1 ] && printf '%s' "$out" | grep -Eq 'already in use|10053'; then
+                echo "$name is already bound on the Worker as a variable; keeping it"
+                return 0
+              fi
+              if printf '%s' "$out" | grep -Eq "isn't currently deployed|10215|10214" && [ "$attempt" -lt "$max_attempts" ]; then
+                echo "$name: the previous Worker version is still being deployed; retrying in ${settle_seconds}s (attempt $attempt/$max_attempts)" >&2
+                sleep "$settle_seconds"
+                attempt=$((attempt + 1))
+                rc=0
+                continue
+              fi
+              printf '%s\n' "$out" >&2
+              return "$rc"
+            done
           }
           for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY TURNSTILE_SECRET_KEY DEVICE_AUTH_SECRET CRON_SECRET; do
             if [ -z "${!name}" ]; then
