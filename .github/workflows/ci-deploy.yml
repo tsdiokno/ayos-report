@@ -240,20 +240,25 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          # `SUPABASE_URL` is documented as a plain Worker *variable* (DEPLOY.md Step 4), and a
-          # secret cannot share a name with a var: `wrangler secret put` answers
-          # "Binding name 'SUPABASE_URL' already in use ... [code: 10053]" and killed the deploy
-          # after a green build. For that one public URL the existing binding is already the value
-          # the Worker reads, so the step continues and says so; for any other name a same-named var
-          # would expose server-only material in plain text, so those keep failing loudly.
+          # `SUPABASE_URL` and `R2_BUCKET_NAME` are documented as plain Worker *variables*
+          # (DEPLOY.md Step 4), and a secret cannot share a name with a var: `wrangler secret put`
+          # answers "Binding name '...' already in use ... [code: 10053]" and kills the deploy after
+          # a green build. Those names are configuration, not credentials, so an existing binding is
+          # already the value the Worker reads and the step continues with a log line. A credential
+          # (service-role key, Turnstile secret, R2 keys, signing secrets, provider keys) that shares
+          # a name with a plain var is a real misconfiguration — it would expose the value in plain
+          # text — so those keep failing loudly.
           put_secret() {
-            local name="$1" out="" rc=0
+            local name="$1" out="" rc=0 allowed=0
+            case "$name" in
+              SUPABASE_URL|R2_BUCKET_NAME|R2_ACCOUNT_ID) allowed=1 ;;
+            esac
             out=$(printf '%s' "${!name}" | pnpm exec wrangler secret put "$name" 2>&1) || rc=$?
             if [ "$rc" -eq 0 ]; then
               echo "synced $name"
               return 0
             fi
-            if [ "$name" = "SUPABASE_URL" ] && printf '%s' "$out" | grep -Eq 'already in use|10053'; then
+            if [ "$allowed" -eq 1 ] && printf '%s' "$out" | grep -Eq 'already in use|10053'; then
               echo "$name is already bound on the Worker as a variable; keeping it"
               return 0
             fi
