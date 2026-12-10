@@ -56,8 +56,12 @@ import {
   type PhotoOverlayFailure,
   type PhotoPipelineStep,
 } from '@/lib/photoCheckPhase';
-import { getRedactionSetupFailure, type RedactionRecord } from '@/lib/photoRedaction';
-import { describeRedactionFacts, describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { getRedactionRuntimeFacts, getRedactionSetupFailure, type RedactionRecord } from '@/lib/photoRedaction';
+import {
+  describeRedactionFacts,
+  describeRedactionStatus,
+  redactionAdvisoryActionLabel,
+} from '@/lib/photoRedaction/notices';
 import {
   createFailureFacts,
   type FailureDiagnostics,
@@ -1748,7 +1752,10 @@ export function useUploadReportForm({
       return {
         step: 'redaction',
         message: redactionNotice.message,
-        actionLabel: redactionNotice.retryable ? 'Try again' : undefined,
+        // A failure that survived its own rebuild-and-retry has nothing left to retry, and
+        // `decideRedactionGate` already treats it as final: the strip keeps the fact and drops the
+        // button instead of promising a loop that has failed twice on this device.
+        actionLabel: redactionAdvisoryActionLabel(primaryPipeline.redactionRecord),
       };
     }
     if (!requiresExplicitPhPin || hasUserPinnedInPh) return null;
@@ -1765,6 +1772,7 @@ export function useUploadReportForm({
   }, [
     photoFailure,
     primaryPipeline.redactionStatus,
+    primaryPipeline.redactionRecord,
     isPhotoVerified,
     requiresExplicitPhPin,
     hasUserPinnedInPh,
@@ -1789,6 +1797,10 @@ export function useUploadReportForm({
       step: 'redaction',
       detail: describeRedactionFacts(record, getRedactionSetupFailure()),
       diagnostics: getFailureDiagnostics(),
+      // The photo continued (best_effort policy): the copied report must say so, or a degraded
+      // photo reads as a blocked upload and every diagnosis starts from a false premise.
+      continued: true,
+      runtime: getRedactionRuntimeFacts(),
     });
   }, [
     photoAdvisory,
@@ -1830,7 +1842,7 @@ export function useUploadReportForm({
   /** Re-runs the failed step on the retained photo (non-retryable steps re-pick instead). */
   const handleRetryPhotoStep = () => {
     if (!photoOverlay || photoOverlay.kind === 'busy') return;
-    if (photoOverlay.action.kind !== 'retry') return;
+    if (photoOverlay.action?.kind !== 'retry') return;
     if (photoOverlay.step === 'upload') {
       void handleRetryPhotoUpload();
       return;

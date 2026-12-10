@@ -27,8 +27,12 @@ import {
   VALIDATION_STAGE_LABELS,
   type ValidationGateStage,
 } from '@/lib/uploadFormHelpers';
-import { getRedactionSetupFailure } from '@/lib/photoRedaction';
-import { describeRedactionFacts, describeRedactionStatus } from '@/lib/photoRedaction/notices';
+import { getRedactionRuntimeFacts, getRedactionSetupFailure } from '@/lib/photoRedaction';
+import {
+  describeRedactionFacts,
+  describeRedactionStatus,
+  redactionAdvisoryActionLabel,
+} from '@/lib/photoRedaction/notices';
 import { createFailureFacts, type FailureFacts } from '@/lib/failureManifest';
 import {
   PHOTO_STEP_BY_FAILURE_STAGE,
@@ -627,7 +631,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       return {
         step: 'redaction',
         message: redactionNotice.message,
-        actionLabel: redactionNotice.retryable ? 'Try again' : undefined,
+        // A failure that survived its own rebuild-and-retry has nothing left to retry, and
+        // `decideRedactionGate` already treats it as final.
+        actionLabel: redactionAdvisoryActionLabel(photoPipeline.redactionRecord),
       };
     }
     if (!requiresExplicitFixPin || (hasUserPinnedFixInPh && isFixPinInPh)) {
@@ -647,6 +653,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   }, [
     photoFailure,
     photoPipeline.redactionStatus,
+    photoPipeline.redactionRecord,
     photoDataUrl,
     requiresExplicitFixPin,
     hasUserPinnedFixInPh,
@@ -657,8 +664,8 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
 
   /**
    * Degraded-but-continuing: the blur was skipped rather than failing, so the proof continues and
-   * the citizen sees a strip with "Try again". That strip is still a failed step, and without a
-   * reference row a report about a blur that never runs carries no facts in it.
+   * the citizen sees a strip. That strip is still a failed step, and without a reference row a
+   * report about a blur that never runs carries no facts in it.
    */
   const photoAdvisoryReport = useMemo<FailureFacts | null>(() => {
     if (!photoAdvisory || photoAdvisory.step !== 'redaction' || terminalBlockMessage) return null;
@@ -671,6 +678,10 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
       step: 'redaction',
       detail: describeRedactionFacts(record, getRedactionSetupFailure()),
       diagnostics: getFailureDiagnostics(),
+      // The proof continued (best_effort policy): the copied report must say so, or a degraded
+      // photo reads as a blocked upload.
+      continued: true,
+      runtime: getRedactionRuntimeFacts(),
     });
   }, [photoAdvisory, terminalBlockMessage, photoPipeline.redactionRecord, getFailureDiagnostics]);
 
@@ -725,7 +736,7 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
   /** Re-runs the failed step on the retained proof (non-retryable steps re-pick instead). */
   const handleRetryPhotoStep = () => {
     if (!photoOverlay || photoOverlay.kind === 'busy') return;
-    if (photoOverlay.action.kind !== 'retry') return;
+    if (photoOverlay.action?.kind !== 'retry') return;
     if (photoOverlay.step === 'upload') {
       void handleRetryPhotoUpload();
       return;

@@ -47,7 +47,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
     if (
       form.photoOverlay &&
       form.photoOverlay.kind !== 'busy' &&
-      form.photoOverlay.action.kind === 'choose_another'
+      form.photoOverlay.action?.kind === 'choose_another'
     ) {
       fileInputRef.current?.click();
       return;

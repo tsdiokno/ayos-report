@@ -125,6 +125,9 @@ export default function nextConfig(phase: string): NextConfig {
       config.resolve.alias = {
         ...(config.resolve.alias || {}),
         'onnxruntime-web$': false,
+        // The redaction step imports the explicit wasm-only entry; a `$`-anchored alias on the
+        // bare specifier would not match it, and the server must not pull either one in.
+        'onnxruntime-web/wasm$': false,
         sharp$: false,
       };
     } else {

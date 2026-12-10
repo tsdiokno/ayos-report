@@ -160,6 +160,16 @@ export const REDACTION_WARM_BUDGET_MS = 2500;
 export const REDACTION_COLD_BUDGET_MS = 8000;
 /** Bound on building a detector session from the weights the setup step already downloaded. */
 export const REDACTION_MODEL_TIMEOUT_MS = 8000;
+// Bound on the one synthetic inference that proves a freshly built session can actually run.
+//
+// It exists because a session that *builds* is not a session that *runs*: the device that produced
+// the `detect_failed` report had a live session whose every `run()` was refused in ~134 ms. Probing
+// at build time turns that into a failed load (handled by the existing retry paths) instead of a
+// citizen discovering it with a photo in hand, and it separates "this runtime cannot execute this
+// model here" from "this photo's tensor is wrong" — the two causes that look identical in a copied
+// report. Generous on purpose: it is one 640 px frame, and losing this race is reported as its own
+// cause rather than swallowed.
+export const REDACTION_WARMUP_TIMEOUT_MS = 4000;
 // One detect pass is attempted this many times before the step reports a failure. A wasm
 // inference that aborted (the usual iOS answer to memory pressure: `failed to call OrtRun()`)
 // usually succeeds on a session rebuilt from the bytes already on the device, and that recovery

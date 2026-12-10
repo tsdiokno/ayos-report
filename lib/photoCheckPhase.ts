@@ -177,7 +177,11 @@ export type PhotoOverlayState =
       kind: 'advisory';
       step: PhotoPipelineStep;
       message: string;
-      action: PhotoOverlayAction;
+      /**
+       * Omitted when the step already knows a retry cannot help (a failure that survived its own
+       * rebuild): the strip still tells the citizen what happened, without a button that lies.
+       */
+      action?: PhotoOverlayAction;
     };
 
 /** Between two steps the overlay still runs; this is what it says when no step owns the wait. */
@@ -192,8 +196,11 @@ export interface PhotoOverlayFailure {
 export interface PhotoOverlayAdvisory {
   step: PhotoPipelineStep;
   message: string;
-  /** Overrides the step's CTA label (e.g. "Try again" for a best-effort blur notice). */
-  actionLabel?: string;
+  /**
+   * Overrides the step's CTA label (e.g. "Try again" for a best-effort blur notice). `null`
+   * suppresses the CTA entirely, which is what a failure a retry cannot fix requires.
+   */
+  actionLabel?: string | null;
 }
 
 export interface PhotoOverlayInput {
@@ -242,7 +249,9 @@ export function resolvePhotoOverlay(input: PhotoOverlayInput): PhotoOverlayState
       kind: 'advisory',
       step: advisory.step,
       message: advisory.message,
-      action: { kind: copy.remedy, label: advisory.actionLabel || copy.action },
+      ...(advisory.actionLabel === null
+        ? {}
+        : { action: { kind: copy.remedy, label: advisory.actionLabel || copy.action } }),
     };
   }
 
