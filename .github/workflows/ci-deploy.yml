@@ -54,6 +54,7 @@ jobs:
 
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
+          NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
         run: pnpm run build
 
   preflight:
@@ -174,6 +175,7 @@ jobs:
 
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
+          NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
         # `pnpm run deploy` also syncs the generated redaction assets from node_modules;
         # `pnpm exec opennextjs-cloudflare build` would skip pnpm lifecycle scripts entirely.
         run: pnpm run deploy
@@ -221,3 +223,10 @@ jobs:
           body=$(curl -sS --retry 5 --retry-delay 10 --retry-all-errors "$APP_URL/api/health")
           echo "$body"
           echo "$body" | grep -q '"ok":true'
+          # A push that deploys nothing still answers ok; the build id is what proves the code is
+          # live, and it is the same value a copied failure manifest will report.
+          short_sha="${GITHUB_SHA:0:12}"
+          echo "$body" | grep -q "\"build\":\"$short_sha\"" || {
+            echo "::error::Deployed build does not match $short_sha (see the 'build' field above)."
+            exit 1
+          }

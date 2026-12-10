@@ -5,6 +5,7 @@ import { isHostedVercelRuntime } from '@/lib/db/supabaseMappers';
 import { isTurnstileEnabled } from '@/lib/serverSecurity';
 import { IS_DUMMY_MODE_ENABLED, isProductionModeRuntime } from '@/lib/demoConfig';
 import { isR2Configured } from '@/lib/r2Storage';
+import { BUILD_ID } from '@/lib/buildInfo';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +32,9 @@ export async function GET() {
       turnstile: turnstileReady ? 'enabled' : 'disabled',
       dummyData: IS_DUMMY_MODE_ENABLED ? 'enabled' : 'offloaded',
       schemaVersion: DB_SCHEMA_VERSION,
+      // The deployed build, so a post-deploy check can assert *which* code is live instead of
+      // assuming the push landed (a manifest without it is how an undeployed fix gets re-diagnosed).
+      build: BUILD_ID,
     },
     { status: ok ? 200 : 503, headers }
   );

@@ -1717,6 +1717,12 @@ export function useUploadReportForm({
       step: PHOTO_STEP_BY_FAILURE_STAGE[validationFailure.stage],
       diagnostics: validationFailure.diagnostics,
       occurredAt: validationFailure.occurredAt,
+      // A blocked blur is the one failure whose report needs the engine: `warmup:` / `session:`
+      // separate "this runtime cannot run the model" from "this photo's tensor is wrong", and the
+      // citizen gets a usable next step instead of another round trip. Every other stage has no
+      // wasm session to describe.
+      runtime:
+        validationFailure.stage === 'stage1_redaction' ? getRedactionRuntimeFacts() : undefined,
     });
   }, [validationFailure]);
 

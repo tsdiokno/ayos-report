@@ -20,7 +20,9 @@
  * engine flags leave the device — a copied report must never widen what the citizen already shared.
  * The flags are the closed set in `FailureRuntimeFacts` (ONNX Runtime version, served wasm
  * filename, session ladder step, SIMD/cross-origin isolation, `deviceMemory`); never a user agent,
- * never a device model, never anything that identifies a person.
+ * never a device model, never anything that identifies a person. The `build` attribute on
+ * `<environment>` is the public commit short-SHA (`lib/buildInfo.ts`): a version label, which is
+ * what lets a report name the code that produced it.
  *
  * There is deliberately no decoy masking: a terminal safety block never reaches this module (it
  * replaces the modal body with `TerminalBlockCard`, which has no copy line), and the non-terminal
@@ -28,6 +30,7 @@
  * into a false one.
  */
 import { APP_NAME } from './brand';
+import { BUILD_ID } from './buildInfo';
 import { FAILURE_MANIFEST_MAX_TRACE_ENTRIES, FAILURE_REFERENCE_MAX_CHARS } from './constants';
 import { detectClientPlatform } from './installPlatform';
 import type { ModerationErrorCode } from './moderation/types';
@@ -119,6 +122,8 @@ interface FailureEnvironment {
   browser: string;
   network?: string;
   saveData?: boolean;
+  /** Public commit short-SHA of the build that produced the report (`lib/buildInfo.ts`). */
+  build?: string;
   displayMode?: string;
 }
 
@@ -187,7 +192,10 @@ function normalizeDetail(detail: string | undefined): string {
 
 function readEnvironment(): FailureEnvironment {
   const { os, browser } = detectClientPlatform();
-  const environment: FailureEnvironment = { os, browser };
+  // Which code produced this report. Without it a manifest from an undeployed fix and one from the
+  // bug it fixes are indistinguishable, which is a whole debugging round trip per report.
+  const build = BUILD_ID;
+  const environment: FailureEnvironment = { os, browser, build };
   if (typeof navigator === 'undefined') return environment;
 
   const connection = (
@@ -219,6 +227,8 @@ export function createFailureFacts(params: {
   occurredAt?: string;
   continued?: boolean;
   runtime?: FailureRuntimeFacts;
+  /** Test seam; production always reads the live environment. */
+  environment?: FailureEnvironment;
 }): FailureFacts | null {
   const detail = normalizeDetail(params.detail);
   if (!detail) return null;
@@ -251,6 +261,7 @@ export function createFailureFacts(params: {
     trace: trace.length > 0 ? trace : undefined,
     continued: params.continued,
     runtime: params.runtime,
+    environment: params.environment,
   };
 }
 
@@ -323,6 +334,7 @@ export function buildFailureManifest(facts: FailureFacts | null | undefined): st
     environment.network ? `network="${escapeXml(environment.network)}"` : null,
     typeof environment.saveData === 'boolean' ? `save_data="${environment.saveData}"` : null,
     environment.displayMode ? `display_mode="${escapeXml(environment.displayMode)}"` : null,
+    environment.build ? `build="${escapeXml(environment.build)}"` : null,
   ].filter(Boolean);
 
   const trace = (facts.trace ?? []).slice(0, FAILURE_MANIFEST_MAX_TRACE_ENTRIES);

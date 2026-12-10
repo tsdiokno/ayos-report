@@ -184,6 +184,9 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
           code: params.code,
           detail: params.detail,
           step: PHOTO_STEP_BY_FAILURE_STAGE[params.stage],
+          // A blocked blur is the one failure whose report needs the engine (`warmup:`/`session:`
+          // separate a runtime that cannot run the model from a bad tensor on this photo).
+          runtime: params.stage === 'stage1_redaction' ? getRedactionRuntimeFacts() : undefined,
           diagnostics: getFailureDiagnostics(),
         })
       );
