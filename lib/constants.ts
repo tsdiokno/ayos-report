@@ -127,7 +127,12 @@ export const IMAGE_PREVIEW_QUALITY = 0.6;
 export const REDACTION_ORT_VERSION = '1.31.0-dev.20260914-8d85527a0';
 export const REDACTION_ORT_ASSET_BASE = `/models/redaction/ort/${REDACTION_ORT_VERSION}`;
 
-export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx';
+// fp32 on purpose. The block-quantized (`_int8bq`) export cannot run here at all: its 64
+// `DequantizeLinear` nodes carry a `block_size` attribute, and ONNX Runtime's CPU/wasm kernel only
+// implements per-tensor QDQ, so a session builds and then refuses every `run()` with
+// `block_size must be 0 for per-tensor quantization`. The fp32 file is the same static
+// `1x3x640x640` contract (so `mode: 'square'` and the decoder are unchanged) at 227 KB.
+export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-fp32.onnx';
 export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
 export const REDACTION_PLATE_ENABLED = false;
 export const REDACTION_STYLE = 'auto' as const;

@@ -8,6 +8,7 @@ import {
 } from '@/lib/photoRedaction/geometry';
 import { decodeYuNetOutputs, sigmoid, type YuNetTensor } from '@/lib/photoRedaction/yunet';
 import { decodePlateOutputs, type PlateTensor } from '@/lib/photoRedaction/plates';
+import { classifyRunFailure, describeRunFailure } from '@/lib/photoRedaction/runFailure';
 import { decideRedactionGate } from '@/lib/photoRedaction/gate';
 import { describeRedactionFacts } from '@/lib/photoRedaction/notices';
 import type {
@@ -154,6 +155,39 @@ describe('YuNet output decoding', () => {
     // stride 16, prior 0 => row 0, col 0, centred at (8, 8) with a 16 px box.
     const coarse = boxes.find((candidate) => candidate.w === 16);
     expect(coarse?.x).toBeCloseTo(0, 5);
+  });
+});
+
+/**
+ * The cause code is what a copied report carries instead of the runtime's message, so the closed
+ * vocabulary is pinned here. The regression it guards: ONNX Runtime's refusal for a kernel it
+ * cannot execute quotes `quantize_linear.cc` and `TensorShape` in one string, so `shape` matched
+ * first and every report pointed the next fix at the detect frame instead of the model artifact.
+ */
+describe('redaction run-failure classification', () => {
+  const ortKernelRefusal = new Error(
+    'failed to call OrtRun(). ERROR_CODE: 1, ERROR_MESSAGE: /build/onnxruntime/core/providers/cpu/' +
+      'quantization/quantize_linear.cc:81 void onnxruntime::PrepareForQDQ(const TensorShape &, ' +
+      'const Tensor &, const Tensor *, int64_t, int64_t, int64_t &, int64_t &, int64_t &) ' +
+      'quant_block_size == 0 was false. block_size must be 0 for per-tensor quantization.'
+  );
+
+  it('names a block-quantized kernel refusal instead of blaming the frame', () => {
+    expect(classifyRunFailure(ortKernelRefusal)).toBe('quant');
+    expect(describeRunFailure(ortKernelRefusal)).toBe('Error:quant');
+  });
+
+  it('keeps a genuine shape or dtype fault under its own cause', () => {
+    expect(classifyRunFailure(new Error('Got invalid dimensions for input: input'))).toBe('shape');
+    expect(describeRunFailure(new Error('tensor(float) expected but got tensor(uint8)'))).toBe(
+      'Error:dtype'
+    );
+  });
+
+  it('never invents a cause for an unrecognised message', () => {
+    // No suffix at all: `:unknown` would add noise without adding a fact.
+    expect(describeRunFailure(new Error('boom'))).toBe('Error');
+    expect(describeRunFailure(new Error('Redaction detection overran its budget'))).toBe('Error');
   });
 });
 

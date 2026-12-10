@@ -13,6 +13,7 @@
  * got reported as a budget overrun.
  */
 export type RedactionRunFailure =
+  | 'quant'
   | 'shape'
   | 'dtype'
   | 'oom'
@@ -24,6 +25,11 @@ export type RedactionRunFailure =
 
 /** First match wins, so the order is the precedence: the specific causes before the generic ones. */
 const SIGNATURES: readonly (readonly [RedactionRunFailure, RegExp])[] = [
+  // First, because ORT's refusal message embeds the *source path* of the kernel
+  // (`quantize_linear.cc`) and `TensorShape` in the same string: without this the block-quantized
+  // model's kernel fault was reported as `shape`, which pointed every report at the detect frame
+  // instead of the artifact. `quant` is the model's fault, never this photo's.
+  ['quant', /block_size|per-tensor quantization|quantize_linear|blockwise quant/i],
   ['dtype', /data ?type|unexpected input|expected: tensor|tensor\((?:float|uint|int)/i],
   ['shape', /shape|dimension|size mismatch|invalid input/i],
   ['oom', /out of memory|bad_alloc|allocation failed|failed to allocate/i],
