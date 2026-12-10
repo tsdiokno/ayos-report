@@ -18,8 +18,15 @@ const dialog = (page: Page): Locator => page.getByRole('dialog');
 
 /** Waits for the Explore shell, which is the last thing the dev server compiles. */
 async function openExplore(page: Page): Promise<void> {
+  // `useInstallBanner` mounts its banner on the first client commit (`isHydrated`), which
+  // shifts the omnibar's toolbar down a frame after hydration: a click that Playwright
+  // hit-tests just before that commit lands on the banner (or its dismiss button) instead
+  // of the button it aimed at, so the sheet never opens. Waiting for the banner is the
+  // deterministic part of that — it also fixes the layout the baselines were taken in, so
+  // suppressing it instead (INSTALL_BANNER_SUPPRESSED_KEY) would reflow every sheet.
   await page.goto('/');
   await expect(page.getByRole('region', { name: 'Explore Reports Omnibar' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Install AyosReport as an app' })).toBeVisible();
 }
 
 async function openHeaderMenuItem(page: Page, name: string): Promise<void> {
@@ -115,6 +122,40 @@ test.describe('icon + title modals', () => {
     await openExplore(page);
     await page.getByRole('button', { name: /^Open filters/ }).click();
     await expect(page.getByRole('dialog', { name: 'Refine Reports' })).toBeVisible();
+
+    // The eight field labels are the drawer's two label ranks, and each one is pinned to
+    // its literal class string: a 12 px `stone-900` group heading (Status, Sort Order,
+    // Date Range) and an 11 px `stone-700` sub-field label (the location section plus the
+    // two classification selects). A shade-only change would hide under
+    // `maxDiffPixels: 60`, so the class attribute — not the pixels — is the contract.
+    // The custom-date pair is absent by design: it only renders for `datePreset === 'custom'`.
+    const drawer = dialog(page);
+    await expect(drawer.locator('label')).toHaveCount(8);
+    await expect(drawer.getByText('Status', { exact: true })).toHaveClass(
+      'block text-xs font-bold text-stone-900'
+    );
+    await expect(drawer.getByText('Sort Order', { exact: true })).toHaveClass(
+      'block text-xs font-bold text-stone-900'
+    );
+    await expect(drawer.getByText('Date Range', { exact: true })).toHaveClass(
+      'block text-xs font-bold text-stone-900'
+    );
+    await expect(drawer.getByText('Region', { exact: true })).toHaveClass(
+      'block text-[11px] font-bold text-stone-700 mb-1'
+    );
+    await expect(drawer.getByText('City / Municipality', { exact: true })).toHaveClass(
+      'block text-[11px] font-bold text-stone-700 mb-1'
+    );
+    await expect(drawer.getByText('Barangay', { exact: true })).toHaveClass(
+      'block text-[11px] font-bold text-stone-700 mb-1'
+    );
+    await expect(drawer.getByText('Issue Category', { exact: true })).toHaveClass(
+      'block text-[11px] font-bold text-stone-700 mb-1'
+    );
+    await expect(drawer.getByText('Concerned Agency', { exact: true })).toHaveClass(
+      'block text-[11px] font-bold text-stone-700 mb-1'
+    );
+
     await expect(dialog(page)).toHaveScreenshot('filter-drawer-modal.png');
   });
 });
