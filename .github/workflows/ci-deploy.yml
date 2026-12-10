@@ -80,6 +80,8 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
           NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          APP_URL_VAR: ${{ vars.APP_URL }}
+          CARTO_KEY_VAR: ${{ vars.NEXT_PUBLIC_CARTO_API_KEY }}
           DEVICE_AUTH_SECRET: ${{ secrets.DEVICE_AUTH_SECRET }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -99,6 +101,14 @@ jobs:
           else
             echo "cloudflare_ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Cloudflare credentials missing (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID). Deploy is skipped."
+          fi
+          # Both variables fail the deploy job *after* it has already built, so name them here with
+          # the rest of the missing configuration instead of one wasted build later.
+          missing_vars=""
+          if [ -z "$APP_URL_VAR" ]; then missing_vars="$missing_vars APP_URL"; fi
+          if [ -z "$CARTO_KEY_VAR" ]; then missing_vars="$missing_vars NEXT_PUBLIC_CARTO_API_KEY"; fi
+          if [ -n "$missing_vars" ]; then
+            echo "::warning::Repository variables missing:${missing_vars}. The deploy job fails without them."
           fi
 
   supabase-migrate:
