@@ -20,6 +20,7 @@ import { ModalShell } from '../ModalShell';
 import { ModalHeader, ModalTitle } from '../ModalPrimitives';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
 import { Button } from '../Button';
+import { FieldLabel } from '../FieldLabel';
 
 interface FilterDrawerModalProps {
   isOpen: boolean;
@@ -99,7 +100,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
         <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-5 bg-stone-100/60">
           {/* Status */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-stone-900">Status</label>
+            <FieldLabel tone="group">Status</FieldLabel>
             <div className="flex items-center gap-1.5 p-1.5 neu-well rounded-xl">
               <Button
                 variant="segment"
@@ -140,7 +141,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
 
           {/* Sort Order */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-stone-900">Sort Order</label>
+            <FieldLabel tone="group">Sort Order</FieldLabel>
             <div className="flex items-center gap-1.5 p-1.5 neu-well rounded-xl overflow-x-auto">
               <Button
                 variant="segment"
@@ -200,7 +201,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
 
           {/* Date Range */}
           <div className="space-y-2">
-            <label className="block text-xs font-bold text-stone-900">Date Range</label>
+            <FieldLabel tone="group">Date Range</FieldLabel>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(
                 [
@@ -265,9 +266,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
           {/* Classification */}
           <div className="space-y-2.5 pt-1 border-t border-stone-200">
             <div className="pt-2">
-              <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                Issue Category
-              </label>
+              <FieldLabel>Issue Category</FieldLabel>
               <select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
@@ -283,9 +282,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                Concerned Agency
-              </label>
+              <FieldLabel>Concerned Agency</FieldLabel>
               <select
                 value={selectedAgency}
                 onChange={(e) => setSelectedAgency(e.target.value)}

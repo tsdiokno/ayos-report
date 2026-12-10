@@ -4,6 +4,7 @@ import React from 'react';
 import { MapPin } from 'lucide-react';
 import { PH_REGIONS } from '@/lib/phLocations';
 import { NormalizedGeoFilter } from '@/lib/types';
+import { FieldLabel } from '../FieldLabel';
 
 interface FilterDrawerLocationSectionProps {
   geoFilter: NormalizedGeoFilter | null;
@@ -44,7 +45,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
 
       <div className="grid grid-cols-1 gap-2.5">
         <div>
-          <label className="block text-[11px] font-bold text-stone-700 mb-1">Region</label>
+          <FieldLabel>Region</FieldLabel>
           <select
             value={selectedRegion}
             onChange={(e) => onSelectRegion(e.target.value)}
@@ -60,9 +61,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
         </div>
 
         <div>
-          <label className="block text-[11px] font-bold text-stone-700 mb-1">
-            City / Municipality
-          </label>
+          <FieldLabel>City / Municipality</FieldLabel>
           <select
             value={selectedCity}
             onChange={(e) => onSelectCity(e.target.value)}
@@ -80,7 +79,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
         </div>
 
         <div>
-          <label className="block text-[11px] font-bold text-stone-700 mb-1">Barangay</label>
+          <FieldLabel>Barangay</FieldLabel>
           <select
             value={selectedBarangay}
             onChange={(e) => onSelectBarangay(e.target.value)}
