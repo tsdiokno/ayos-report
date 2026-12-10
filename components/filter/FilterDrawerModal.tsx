@@ -21,6 +21,7 @@ import { ModalHeader, ModalTitle } from '../ModalPrimitives';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
 import { Button } from '../Button';
 import { FieldLabel } from '../FieldLabel';
+import { SelectField } from '../SelectField';
 
 interface FilterDrawerModalProps {
   isOpen: boolean;
@@ -267,10 +268,9 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
           <div className="space-y-2.5 pt-1 border-t border-stone-200">
             <div className="pt-2">
               <FieldLabel>Issue Category</FieldLabel>
-              <select
+              <SelectField
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
               >
                 <option value="all">All Categories</option>
                 {Object.entries(CATEGORY_LABELS).map(([catKey, val]) => (
@@ -278,15 +278,14 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                     {val.label}
                   </option>
                 ))}
-              </select>
+              </SelectField>
             </div>
 
             <div>
               <FieldLabel>Concerned Agency</FieldLabel>
-              <select
+              <SelectField
                 value={selectedAgency}
                 onChange={(e) => setSelectedAgency(e.target.value)}
-                className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
               >
                 <option value="all">All Government Agencies</option>
                 {Object.entries(AGENCIES).map(([agencyKey, ag]) => (
@@ -294,7 +293,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                     {ag.code} · {ag.shortName}
                   </option>
                 ))}
-              </select>
+              </SelectField>
             </div>
           </div>
         </div>

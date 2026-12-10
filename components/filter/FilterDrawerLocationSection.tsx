@@ -5,6 +5,7 @@ import { MapPin } from 'lucide-react';
 import { PH_REGIONS } from '@/lib/phLocations';
 import { NormalizedGeoFilter } from '@/lib/types';
 import { FieldLabel } from '../FieldLabel';
+import { SelectField } from '../SelectField';
 
 interface FilterDrawerLocationSectionProps {
   geoFilter: NormalizedGeoFilter | null;
@@ -46,10 +47,9 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
       <div className="grid grid-cols-1 gap-2.5">
         <div>
           <FieldLabel>Region</FieldLabel>
-          <select
+          <SelectField
             value={selectedRegion}
             onChange={(e) => onSelectRegion(e.target.value)}
-            className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
           >
             <option value="all">All Regions</option>
             {PH_REGIONS.map((r) => (
@@ -57,15 +57,14 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
                 {r.name}
               </option>
             ))}
-          </select>
+          </SelectField>
         </div>
 
         <div>
           <FieldLabel>City / Municipality</FieldLabel>
-          <select
+          <SelectField
             value={selectedCity}
             onChange={(e) => onSelectCity(e.target.value)}
-            className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors"
           >
             <option value="all">
               {selectedRegion === 'all' ? 'All Cities' : `Cities in ${selectedRegionName}`}
@@ -75,16 +74,15 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
                 {c.name}
               </option>
             ))}
-          </select>
+          </SelectField>
         </div>
 
         <div>
           <FieldLabel>Barangay</FieldLabel>
-          <select
+          <SelectField
             value={selectedBarangay}
             onChange={(e) => onSelectBarangay(e.target.value)}
             disabled={selectedCity === 'all'}
-            className="w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors disabled:opacity-40 disabled:bg-stone-100"
           >
             <option value="all">
               {selectedCity === 'all' ? 'Select a city first' : 'All Barangays'}
@@ -94,7 +92,7 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
                 {b}
               </option>
             ))}
-          </select>
+          </SelectField>
         </div>
       </div>
     </div>
