@@ -63,8 +63,8 @@ async function main() {
 
   /**
    * Downscale one stored R2 object in place. Returns `null` when the URL is not one of ours or the
-   * object is missing, and never throws: the two callers keep their own PUT-failure policy (the
-   * report pass aborts the run so it can be retried, the proof pass has always counted it as done).
+   * object is missing. Throws when the R2 rewrite fails: neither caller may stamp the row as
+   * compacted, because the object is still full size in the bucket and the next run has to retry it.
    */
   async function compactRemoteImage(rawUrl) {
     const key = extractR2Key(rawUrl);
@@ -82,24 +82,21 @@ async function main() {
       .toBuffer();
 
     const rewritten = compactedBuf.byteLength < inputBuf.byteLength;
-    const finalBuf = rewritten ? compactedBuf : inputBuf;
+    if (!rewritten) return { bytes: inputBuf.byteLength };
 
-    let putOk = true;
-    let putStatus = null;
-    if (rewritten) {
-      const putRes = await r2.fetch(objUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'image/webp',
-          'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
-        },
-        body: finalBuf,
-      });
-      putOk = putRes.ok;
-      putStatus = putRes.status;
+    const putRes = await r2.fetch(objUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
+      },
+      body: compactedBuf,
+    });
+    if (!putRes.ok) {
+      throw new Error(`R2 PUT failed (${putRes.status}) for ${key}`);
     }
 
-    return { key, bytes: finalBuf.byteLength, rewritten, putOk, putStatus };
+    return { bytes: compactedBuf.byteLength };
   }
 
   const cutoffIso = new Date(Date.now() - AGE_DAYS * 24 * 60 * 60 * 1000).toISOString();
@@ -128,9 +125,6 @@ async function main() {
     for (const url of urls) {
       const result = await compactRemoteImage(url);
       if (!result) continue;
-      if (result.rewritten && !result.putOk) {
-        throw new Error(`R2 PUT failed (${result.putStatus}) for ${result.key}`);
-      }
 
       totalBytes += result.bytes;
       updatedAny = true;

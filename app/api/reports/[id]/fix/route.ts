@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyDraftDeleteToken } from '@/lib/csam/tokens';
 import { estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
 import { enforcePhotoWriteGates } from '@/lib/api/photoWriteGates';
 import { PersistenceConfigError, recordServerFix } from '@/lib/db/serverStore';
-import { deleteR2Object } from '@/lib/r2Storage';
 import { isValidSafeId, validateSafeUploadedImage } from '@/lib/security';
 import { checkReportIpDeviceBurst } from '@/lib/serverDeviceAuth';
 import { getClientIp } from '@/lib/serverSecurity';

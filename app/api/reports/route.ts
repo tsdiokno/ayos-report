@@ -5,7 +5,6 @@ import {
   PersistenceConfigError,
 } from '@/lib/db/serverStore';
 import { enforcePhotoWriteGates } from '@/lib/api/photoWriteGates';
-import { verifyDraftDeleteToken } from '@/lib/csam/tokens';
 import { estimateDataUrlBytes } from '@/lib/api/rejectedDraftCleanup';
 import { getClientIp } from '@/lib/serverSecurity';
 import { sanitizeSafeImageUrl } from '@/lib/security';
@@ -28,7 +27,6 @@ import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { reverseGeocodeOnServer } from '@/lib/serverGeocoding';
 import { mergeLocationLayers } from '@/lib/geo/adminBoundary';
 import { PH_REGIONS } from '@/lib/phLocations';
-import { deleteR2Object } from '@/lib/r2Storage';
 import { enforceSubmissionQuotaAndIp, recordIpSubmission } from '@/lib/systemConfig';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 
