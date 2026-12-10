@@ -17,7 +17,7 @@ import {
   StatusFilter,
 } from '@/lib/types';
 import { ModalShell } from '../ModalShell';
-import { ModalHeader } from '../ModalPrimitives';
+import { ModalHeader, ModalTitle } from '../ModalPrimitives';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
 import { Button } from '../Button';
 
@@ -89,16 +89,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       maxHeightClass="max-h-[90dvh]"
-      ariaLabelledBy="filters-drawer-title"
     >
         {/* Drawer Header */}
         <ModalHeader onClose={onClose} closeAriaLabel="Close filters">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-yellow-600" />
-            <h2 id="filters-drawer-title" className="text-base font-bold text-stone-950">
-              Refine Reports
-            </h2>
-          </div>
+          <ModalTitle icon={SlidersHorizontal}>Refine Reports</ModalTitle>
         </ModalHeader>
 
         {/* Scrollable Filter Sections */}

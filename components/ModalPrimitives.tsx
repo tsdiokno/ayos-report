@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { AlertCircle, AlertTriangle, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, X, type LucideIcon } from 'lucide-react';
 import { Button } from './Button';
 
 interface ModalCloseButtonProps {
@@ -48,6 +48,54 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
     >
       {children}
       <ModalCloseButton onClick={onClose} ariaLabel={closeAriaLabel} />
+    </div>
+  );
+};
+
+/**
+ * How a `ModalTitle` hands its generated id to the `ModalShell` that labels the dialog.
+ * `null` means "no title is mounted", so the panel drops `aria-labelledby` instead of
+ * pointing at an id nothing renders.
+ */
+type ModalTitleIdRegistrar = (id: string | null) => void;
+
+export const ModalTitleIdContext = React.createContext<ModalTitleIdRegistrar | null>(null);
+
+interface ModalTitleProps {
+  /** Icon shown before the title. The tone (and any shrink behaviour) lives in `iconClassName`. */
+  icon?: LucideIcon;
+  iconClassName?: string;
+  children: React.ReactNode;
+}
+
+/**
+ * The icon + `h2` header row every self-naming modal renders inside `ModalHeader`.
+ *
+ * The title owns its id: it is generated here and registered with `ModalShell`, so a call
+ * site can neither forget the `ariaLabelledBy` prop nor let it drift from the `<h2>`.
+ * Unmounting clears the registration, so a sheet that swaps its title never leaves the
+ * panel labelled by a dead id.
+ */
+export const ModalTitle: React.FC<ModalTitleProps> = ({
+  icon: Icon,
+  iconClassName = 'text-yellow-600',
+  children,
+}) => {
+  const titleId = React.useId();
+  const registerTitleId = React.useContext(ModalTitleIdContext);
+
+  React.useEffect(() => {
+    if (!registerTitleId) return;
+    registerTitleId(titleId);
+    return () => registerTitleId(null);
+  }, [registerTitleId, titleId]);
+
+  return (
+    <div className="flex items-center gap-2">
+      {Icon && <Icon className={`w-4 h-4 ${iconClassName}`} />}
+      <h2 id={titleId} className="text-base font-bold text-stone-950">
+        {children}
+      </h2>
     </div>
   );
 };

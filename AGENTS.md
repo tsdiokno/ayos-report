@@ -130,3 +130,11 @@ Reuse these; do not fork them.
 - **Client photo cost gate:** `lib/moderation/image/clientGate/` (`heuristics.ts` + `imageNet.ts` pure and unit-tested, `session.ts` borrows `getOrtRuntime`/`downloadAsset`, `index.ts` is the only decision function and the only `[gate]` ledger line). Wired only from `hooks/usePhotoUploadPipeline.ts` (tier T0 at stage 1a, tier T1 at stage 1c); rejections go through `mapStatusToRejection`; assets are `public/models/classifier/` via `pnpm models:sync --weights`.
 - **Persistence & storage:** `lib/db/serverStore.ts` (local store vs `supabaseStore.ts`), `lib/storage.ts` (client cache and sync barrel).
 - **Test fixtures:** `lib/__tests__/helpers/testFactories.ts`.
+
+# Rules SPECIFICALLY for executing according to the goals of `tools\class-audit`
+- Make one change at a time. No unrelated cleanup or formatting.
+- Don't write raw <button>, <input>, or modal titles with Tailwind
+  classes. Use the shared components in /components.
+- Before finishing, run: pnpm check && pnpm test:visual
+- If screenshots change, fix the code. Never update the screenshots
+  unless I say the change is intentional.

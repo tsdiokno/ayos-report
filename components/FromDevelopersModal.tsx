@@ -3,7 +3,7 @@
 import React from 'react';
 import { Heart } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalTitle } from './ModalPrimitives';
 import { APP_NAME } from '@/lib/brand';
 
 interface FromDevelopersModalProps {
@@ -21,18 +21,14 @@ export const FromDevelopersModal: React.FC<FromDevelopersModalProps> = ({
       onClose={onClose}
       maxWidthClass="sm:max-w-lg"
       bgClass="bg-stone-100"
-      ariaLabelledBy="from-developers-modal-title"
     >
       <ModalHeader onClose={onClose} closeAriaLabel="Close message from the developers">
-        <div className="flex items-center gap-2">
-          <Heart className="w-4 h-4 text-yellow-600 shrink-0" />
-          <h2
-            id="from-developers-modal-title"
-            className="text-base font-bold text-stone-950"
-          >
-            From The Developer/s
-          </h2>
-        </div>
+        <ModalTitle
+          icon={Heart}
+          iconClassName="text-yellow-600 shrink-0"
+        >
+          From The Developer/s
+        </ModalTitle>
       </ModalHeader>
 
       <div className="overflow-y-auto p-3 sm:p-5 flex-1">

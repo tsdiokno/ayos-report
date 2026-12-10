@@ -5,6 +5,11 @@ node_modules/
 .wrangler/
 .dev.vars
 coverage/
+test-results/
+playwright-report/
+tools/class-audit/node_modules/
+tools/class-audit/out/
+blob-report/
 .DS_Store
 *.log
 .env*

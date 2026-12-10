@@ -1,0 +1,13 @@
+{
+  "name": "class-audit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only audit of hand-written Tailwind className strings in the AyosReport app.",
+  "scripts": {
+    "audit": "node audit.mjs"
+  },
+  "devDependencies": {
+    "ts-morph": "^27.0.0"
+  }
+}

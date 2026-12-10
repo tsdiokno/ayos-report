@@ -3,7 +3,7 @@
 import React from 'react';
 import { Building2 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalTitle } from './ModalPrimitives';
 import { APP_NAME } from '@/lib/brand';
 
 interface AgencyInquiryModalProps {
@@ -21,18 +21,14 @@ export const AgencyInquiryModal: React.FC<AgencyInquiryModalProps> = ({
       onClose={onClose}
       maxWidthClass="sm:max-w-lg"
       bgClass="bg-stone-100"
-      ariaLabelledBy="agency-inquiry-modal-title"
     >
       <ModalHeader onClose={onClose} closeAriaLabel="Close agency inquiry message">
-        <div className="flex items-center gap-2">
-          <Building2 className="w-4 h-4 text-yellow-600 shrink-0" />
-          <h2
-            id="agency-inquiry-modal-title"
-            className="text-base font-bold text-stone-950"
-          >
-            Representing a Government Agency?
-          </h2>
-        </div>
+        <ModalTitle
+          icon={Building2}
+          iconClassName="text-yellow-600 shrink-0"
+        >
+          Representing a Government Agency?
+        </ModalTitle>
       </ModalHeader>
 
       <div className="overflow-y-auto p-3 sm:p-5 flex-1">

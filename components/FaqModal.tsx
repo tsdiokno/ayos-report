@@ -3,7 +3,7 @@
 import React from 'react';
 import { HelpCircle } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalTitle } from './ModalPrimitives';
 import { APP_NAME } from '@/lib/brand';
 
 interface FaqItem {
@@ -61,15 +61,9 @@ export const FaqModal: React.FC<FaqModalProps> = ({ isOpen, onClose }) => {
       onClose={onClose}
       maxWidthClass="sm:max-w-2xl"
       bgClass="bg-stone-100"
-      ariaLabelledBy="faq-modal-title"
     >
       <ModalHeader onClose={onClose} closeAriaLabel="Close FAQ">
-        <div className="flex items-center gap-2">
-          <HelpCircle className="w-4 h-4 text-yellow-600" />
-          <h2 id="faq-modal-title" className="text-base font-bold text-stone-950">
-            Frequently Asked Questions
-          </h2>
-        </div>
+        <ModalTitle icon={HelpCircle}>Frequently Asked Questions</ModalTitle>
       </ModalHeader>
 
       <div className="overflow-y-auto p-3 sm:p-5 flex-1 space-y-2.5 sm:space-y-3">

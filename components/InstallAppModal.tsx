@@ -12,7 +12,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalTitle } from './ModalPrimitives';
 import { Button } from './Button';
 import { getPlatformInstallCopy, type DetectedPlatform } from '@/lib/installPlatform';
 import { getInstallGuide, type InstallStepIcon } from '@/lib/installInstructions';
@@ -79,15 +79,14 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
       onClose={onClose}
       maxWidthClass="sm:max-w-lg"
       bgClass="bg-stone-100"
-      ariaLabelledBy="install-app-modal-title"
     >
       <ModalHeader onClose={onClose} closeAriaLabel="Close install instructions">
-        <div className="flex items-center gap-2">
-          <Smartphone className="w-4 h-4 text-yellow-600 shrink-0" />
-          <h2 id="install-app-modal-title" className="text-base font-bold text-stone-950">
-            Install {APP_NAME} as an App
-          </h2>
-        </div>
+        <ModalTitle
+          icon={Smartphone}
+          iconClassName="text-yellow-600 shrink-0"
+        >
+          Install {APP_NAME} as an App
+        </ModalTitle>
       </ModalHeader>
 
       <div className="overflow-y-auto p-4 sm:p-5 flex-1 space-y-3">

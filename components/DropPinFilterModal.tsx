@@ -8,7 +8,7 @@ import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import { GeocodedAddress } from '@/lib/photoMetadata';
 import { NormalizedGeoFilter } from '@/lib/types';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalTitle } from './ModalPrimitives';
 import { Button } from './Button';
 
 interface DropPinFilterModalProps {
@@ -63,15 +63,9 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
     <ModalShell
       isOpen={isOpen}
       onClose={onClose}
-      ariaLabelledBy="drop-pin-filter-title"
     >
         <ModalHeader onClose={onClose} closeAriaLabel="Close map picker">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-yellow-600" />
-            <h2 id="drop-pin-filter-title" className="text-base font-bold text-stone-950">
-              Drop a Pin
-            </h2>
-          </div>
+          <ModalTitle icon={MapPin}>Drop a Pin</ModalTitle>
         </ModalHeader>
 
         <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3 bg-stone-100/60">

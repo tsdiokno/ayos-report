@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ModalPortal } from './ModalPortal';
+import { ModalTitleIdContext } from './ModalPrimitives';
 import { useLockBodyScroll } from '@/lib/useLockBodyScroll';
 
 interface ModalShellProps {
@@ -16,6 +17,7 @@ interface ModalShellProps {
   maxWidthClass?: string;
   maxHeightClass?: string;
   bgClass?: string;
+  /** Explicit label target. Omit it when the sheet renders a `ModalTitle`, which names the dialog itself. */
   ariaLabelledBy?: string;
   closeOnBackdropClick?: boolean;
   closeOnEscape?: boolean;
@@ -46,6 +48,10 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 }) => {
   useLockBodyScroll(lockBodyScroll && isOpen);
 
+  // `aria-labelledby` is derived, never restated: a `ModalTitle` registers the id it
+  // rendered, and the panel is labelled by it until that title unmounts.
+  const [titleId, setTitleId] = useState<string | null>(null);
+
   useEffect(() => {
     if (!isOpen || !closeOnEscape || !onClose) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -74,9 +80,11 @@ export const ModalShell: React.FC<ModalShellProps> = ({
           onClick={(e) => e.stopPropagation()}
           role="dialog"
           aria-modal="true"
-          aria-labelledby={ariaLabelledBy}
+          aria-labelledby={ariaLabelledBy ?? titleId ?? undefined}
         >
-          {children}
+          <ModalTitleIdContext.Provider value={setTitleId}>
+            {children}
+          </ModalTitleIdContext.Provider>
         </div>
       </div>
       {extraOverlay}
