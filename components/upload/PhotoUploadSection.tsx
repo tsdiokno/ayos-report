@@ -56,7 +56,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
 
   /** The overlay's single CTA: re-pick here, retry the step in the owning form. */
   const handleOverlayAction = () => {
-    if (overlay && overlay.kind !== 'busy' && overlay.action.kind === 'choose_another') {
+    if (overlay && overlay.kind !== 'busy' && overlay.action?.kind === 'choose_another') {
       galleryInputRef.current?.click();
       return;
     }

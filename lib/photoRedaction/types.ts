@@ -111,5 +111,15 @@ export interface RedactionRecord {
    * report; it is stripped by `AnalyzePhotoRequestSchema` and never reaches storage.
    */
   detail?: string;
+  /**
+   * True when this run already rebuilt the detector and re-ran the pass, so a "Try again" tap
+   * cannot fix it (`decideRedactionGate` treats that cause as non-retryable). The advisory strip
+   * reads this to stay consistent with the gate instead of offering a loop that always fails.
+   *
+   * Safe on the attestation: `RedactionAttestationSchema` is a non-strict object, so an unknown
+   * key is stripped rather than rejected — a diagnostic field must never be able to 400 the photo
+   * check (that is exactly how `detect_failed` once broke every blurring device).
+   */
+  recovered?: boolean;
 }
 

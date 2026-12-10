@@ -18,6 +18,7 @@ import {
   getOrtRuntime,
   getOrtRuntimeFiles,
   getPlateSession,
+  getRedactionSessionFacts,
   hasFaceSession,
   ortRuntimeFiles,
   resetRedactionSessions,
@@ -146,7 +147,12 @@ export function startRedactionPreload(): Promise<boolean> {
 
 function fail(failure: RedactionSetupFailure): void {
   publish({ phase: 'failed', percent: snapshot.percent, failure });
-  console.warn(`[redaction] setup=failed reason=${failure}`);
+  // A failed session carries the closed cause (`create:wasm_trap`, `warmup:shape`, …): without it
+  // "the blur could not start" is the only thing anyone can say about this device.
+  const session = getRedactionSessionFacts().warmup;
+  console.warn(
+    `[redaction] setup=failed reason=${failure}${session ? ` session=${session}` : ''}`
+  );
 }
 
 /**
@@ -297,8 +303,11 @@ async function runPreload(): Promise<boolean> {
   // `runtime=` names the wasm build ORT actually loaded: the one platform claim in this pipeline
   // that cannot be proven from the source (`ort.bundle` can fall back to the JSEP variant).
   const wasmName = (getOrtRuntimeFiles()?.wasmUrl ?? '').split('/').pop() || 'unknown';
+  // `session=` is which ladder step produced the live session: 2 means the fast options could not
+  // execute this model here and the conservative ones did, which is the fact a repeat report needs.
+  const session = getRedactionSessionFacts().step ?? 1;
   console.info(
-    `[redaction] setup=ready runtime=${wasmName} bytes=${totalBytes} transport=${transport} elapsedMs=${Math.round(Date.now() - startedAt)}`
+    `[redaction] setup=ready runtime=${wasmName} session=${session} bytes=${totalBytes} transport=${transport} elapsedMs=${Math.round(Date.now() - startedAt)}`
   );
   return true;
 }

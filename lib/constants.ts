@@ -127,7 +127,12 @@ export const IMAGE_PREVIEW_QUALITY = 0.6;
 export const REDACTION_ORT_VERSION = '1.31.0-dev.20260914-8d85527a0';
 export const REDACTION_ORT_ASSET_BASE = `/models/redaction/ort/${REDACTION_ORT_VERSION}`;
 
-export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-int8.onnx';
+// fp32 on purpose. The block-quantized (`_int8bq`) export cannot run here at all: its 64
+// `DequantizeLinear` nodes carry a `block_size` attribute, and ONNX Runtime's CPU/wasm kernel only
+// implements per-tensor QDQ, so a session builds and then refuses every `run()` with
+// `block_size must be 0 for per-tensor quantization`. The fp32 file is the same static
+// `1x3x640x640` contract (so `mode: 'square'` and the decoder are unchanged) at 227 KB.
+export const REDACTION_FACE_MODEL_URL = '/models/redaction/yunet-faces-fp32.onnx';
 export const REDACTION_PLATE_MODEL_URL = '/models/redaction/plate-detector-int8.onnx';
 export const REDACTION_PLATE_ENABLED = false;
 export const REDACTION_STYLE = 'auto' as const;
@@ -160,6 +165,16 @@ export const REDACTION_WARM_BUDGET_MS = 2500;
 export const REDACTION_COLD_BUDGET_MS = 8000;
 /** Bound on building a detector session from the weights the setup step already downloaded. */
 export const REDACTION_MODEL_TIMEOUT_MS = 8000;
+// Bound on the one synthetic inference that proves a freshly built session can actually run.
+//
+// It exists because a session that *builds* is not a session that *runs*: the device that produced
+// the `detect_failed` report had a live session whose every `run()` was refused in ~134 ms. Probing
+// at build time turns that into a failed load (handled by the existing retry paths) instead of a
+// citizen discovering it with a photo in hand, and it separates "this runtime cannot execute this
+// model here" from "this photo's tensor is wrong" — the two causes that look identical in a copied
+// report. Generous on purpose: it is one 640 px frame, and losing this race is reported as its own
+// cause rather than swallowed.
+export const REDACTION_WARMUP_TIMEOUT_MS = 4000;
 // One detect pass is attempted this many times before the step reports a failure. A wasm
 // inference that aborted (the usual iOS answer to memory pressure: `failed to call OrtRun()`)
 // usually succeeds on a session rebuilt from the bytes already on the device, and that recovery

@@ -97,14 +97,16 @@ export const PhotoPreviewOverlay: React.FC<PhotoPreviewOverlayProps> = ({ overla
     >
       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-yellow-600" />
       <p className="text-[11px] font-semibold leading-snug min-w-0 flex-1">{overlay.message}</p>
-      <Button
-        variant="surface"
-        size="xs"
-        onClick={onAction}
-        className="shrink-0 whitespace-nowrap"
-      >
-        {overlay.action.label}
-      </Button>
+      {overlay.action ? (
+        <Button
+          variant="surface"
+          size="xs"
+          onClick={onAction}
+          className="shrink-0 whitespace-nowrap"
+        >
+          {overlay.action.label}
+        </Button>
+      ) : null}
     </div>
   );
 };

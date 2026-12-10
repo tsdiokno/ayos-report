@@ -20,7 +20,6 @@ import {
   REDACTION_STYLE,
   REDACTION_WARM_BUDGET_MS,
 } from '@/lib/constants';
-import { withTimeoutOutcome } from '@/lib/asyncTimeout';
 import {
   buildLetterboxCanvas,
   canvasToNchw,
@@ -40,11 +39,14 @@ import {
   getFaceSession,
   getOrtRuntime,
   getPlateSession,
+  getRedactionSessionFacts,
   releaseRedactionSessions,
   resetRedactionSessions,
+  runSessionBounded,
 } from './models';
 import { decodePlateOutputs, type PlateTensor } from './plates';
 import { ensureRedactionReady, isRedactionWarm } from './preload';
+import { describeCauseText, describeRunFailure } from './runFailure';
 import { decodeYuNetOutputs, type YuNetTensor } from './yunet';
 import type {
   BoxFrame,
@@ -65,6 +67,11 @@ export type {
   RedactionStyle,
 } from './types';
 export type { RedactionSetupSnapshot } from './preload';
+export type { RedactionRuntimeFacts, RedactionSessionFacts } from './models';
+export {
+  getRedactionRuntimeFacts,
+  getRedactionSessionFacts,
+} from './models';
 export {
   ensureRedactionReady,
   getRedactionSetupFailure,
@@ -135,7 +142,11 @@ class DetectBudgetExceededError extends Error {
  */
 class DetectRunFailedError extends Error {
   constructor(readonly cause: unknown) {
-    super('Redaction detection run failed');
+    // The platform message is truncated onto the error so the *derived* cause code is right and a
+    // console attached to the device names the real reason. Only the code (`shape`, `wasm_trap`,
+    // …) is ever copied into a report — the message itself never is, which is what keeps the
+    // allow-list honest while still making this diagnosable.
+    super(`Redaction detection run failed: ${describeCauseText(cause)}`);
     this.name = 'DetectRunFailedError';
   }
 }
@@ -173,10 +184,10 @@ function logRedaction(input: {
   );
 }
 
-/** Error class only: never the message, which can embed payload-ish detail. */
-function errorName(err: unknown): string {
-  const name = (err as { name?: unknown })?.name;
-  return typeof name === 'string' && name ? name : 'Error';
+/** `no_session`, plus the cause the session ladder recorded when it has one. */
+function missingSessionDetail(): string {
+  const failure = getRedactionSessionFacts().warmup;
+  return failure ? `no_session:${failure}` : 'no_session';
 }
 
 async function resolveDetectors(): Promise<{
@@ -251,7 +262,7 @@ async function detectBoxes(
   // The outcome is kept apart rather than collapsed into a bare `null`: losing the race against
   // the timer is an overrun (and is reported as one), while a *rejected* run settled in
   // milliseconds and carries a real platform error worth retrying on a fresh session.
-  const outcome = await withTimeoutOutcome(
+  const outcome = await runSessionBounded(
     spec.session.run({ [inputName]: input }),
     spec.budgetMs
   );
@@ -425,7 +436,7 @@ export async function redactPhoto(
       // a broken client state whose rebuild already failed above, so the copy must not blame the
       // setup — the report names the missing session instead.
       skipReason = cold ? 'models_unavailable' : 'detect_failed';
-      failureDetail = 'no_session';
+      failureDetail = missingSessionDetail();
     } else {
       drawable = await loadDrawableSource(source);
       // The detect budget starts HERE. Building a session, importing the runtime and decoding the
@@ -445,7 +456,7 @@ export async function redactPhoto(
         if (detectMs > budget * 2) skipReason = 'budget_exceeded';
       } else if (outcome.kind === 'no_session') {
         skipReason = cold ? 'models_unavailable' : 'detect_failed';
-        failureDetail = 'no_session';
+        failureDetail = missingSessionDetail();
       } else if (outcome.error) {
         throw outcome.error;
       } else {
@@ -455,7 +466,7 @@ export async function redactPhoto(
     }
   } catch (err) {
     console.warn('[redaction] detection failed (best effort):', err);
-    failureDetail = errorName(err);
+    failureDetail = describeRunFailure(err);
     // Still report the time the pass actually spent: a run cut short by the bound must show the
     // bound in the ledger line, not `detectMs=0`.
     if (detectStartedAt !== null) detectMs = now() - detectStartedAt;
@@ -484,9 +495,9 @@ export async function redactPhoto(
         cold,
         attempts,
         outcome: 'unsupported',
-        error: errorName(err),
+        error: describeRunFailure(err),
       });
-      return { applied: false, reason: 'unsupported', detail: errorName(err) };
+      return { applied: false, reason: 'unsupported', detail: describeRunFailure(err) };
     }
   }
 
@@ -549,9 +560,9 @@ export async function redactPhoto(
       cold,
       attempts,
       outcome: 'detect_failed',
-      error: errorName(err),
+      error: describeRunFailure(err),
     });
-    return { applied: false, reason: 'detect_failed', detail: errorName(err) };
+    return { applied: false, reason: 'detect_failed', detail: describeRunFailure(err) };
   } finally {
     drawTarget.release();
   }

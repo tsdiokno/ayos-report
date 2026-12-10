@@ -75,6 +75,21 @@ export function describeRedactionOutcome(record: RedactionRecord | null): string
 }
 
 /**
+ * CTA label for the best-effort advisory, or `null` when a tap cannot fix anything.
+ *
+ * `decideRedactionGate` already treats a failure that survived its own rebuild-and-retry as
+ * non-retryable; this keeps the strip from contradicting the gate with a "Try again" that re-runs
+ * a call the device has already refused twice. `undefined` keeps the step's default CTA.
+ */
+export function redactionAdvisoryActionLabel(
+  record: RedactionRecord | null
+): string | null | undefined {
+  if (!record) return undefined;
+  if (record.recovered) return null;
+  return describeRedactionStatus(record.status)?.retryable ? 'Try again' : undefined;
+}
+
+/**
  * Allow-listed facts for a copied failure report: the technical sibling of the notice above, read
  * from the same record.
  *

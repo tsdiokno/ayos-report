@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Lets a deploy be re-run from the Actions UI or `gh workflow run` without inventing an empty
+  # commit, which is what a secret was added for in the first place.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -45,7 +48,7 @@ jobs:
 
       - name: Build Next.js production bundle
         env:
-          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY || vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
           NEXT_PUBLIC_ASSETS_BASE_URL: ${{ vars.NEXT_PUBLIC_ASSETS_BASE_URL || '/cdn' }}
           NEXT_PUBLIC_REPORTS_FEED_URL: ${{ vars.NEXT_PUBLIC_REPORTS_FEED_URL || '/cdn/reports.json' }}
           NEXT_PUBLIC_PMTILES_URL: ${{ vars.NEXT_PUBLIC_PMTILES_URL || '' }}
@@ -54,6 +57,7 @@ jobs:
 
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
+          NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
         run: pnpm run build
 
   preflight:
@@ -72,35 +76,71 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          # Two of these are not secret in nature (`SUPABASE_URL`, and the *public* Turnstile site
+          # key), so either context counts: storing them under Variables is the natural reading of
+          # DEPLOY.md Step 4, and a value sitting in the "wrong" bucket must not silently skip the
+          # deploy. Everything here is repository-level — an environment-scoped secret is invisible
+          # to a job that declares no `environment:`.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
-          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY || vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          APP_URL_VAR: ${{ vars.APP_URL }}
+          CARTO_KEY_VAR: ${{ vars.NEXT_PUBLIC_CARTO_API_KEY }}
           DEVICE_AUTH_SECRET: ${{ secrets.DEVICE_AUTH_SECRET }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && [ -n "$TURNSTILE_SECRET_KEY" ] && [ -n "$NEXT_PUBLIC_TURNSTILE_SITE_KEY" ] && [ -n "$DEVICE_AUTH_SECRET" ] && [ -n "$CRON_SECRET" ]; then
+          # One annotation per missing name. A single sentence listing six possible causes is read
+          # as "I already set those"; the job that follows is then skipped and the run stays green,
+          # which is indistinguishable from a deploy that ran.
+          missing_runtime=""
+          for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY TURNSTILE_SECRET_KEY NEXT_PUBLIC_TURNSTILE_SITE_KEY DEVICE_AUTH_SECRET CRON_SECRET; do
+            if [ -z "${!name}" ]; then missing_runtime="$missing_runtime $name"; fi
+          done
+          if [ -z "$missing_runtime" ]; then
             echo "runtime_secrets_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "runtime_secrets_ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Runtime secrets missing (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TURNSTILE_SECRET_KEY, NEXT_PUBLIC_TURNSTILE_SITE_KEY, DEVICE_AUTH_SECRET, CRON_SECRET). Deploy is skipped."
+            for name in $missing_runtime; do
+              echo "::warning title=Deploy skipped::Repository secret $name resolves empty. Add it under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow. SUPABASE_URL and NEXT_PUBLIC_TURNSTILE_SITE_KEY may live in Variables instead."
+            done
           fi
           if [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_PROJECT_REF" ] && [ -n "$SUPABASE_DB_PASSWORD" ]; then
             echo "supabase_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "supabase_ready=false" >> "$GITHUB_OUTPUT"
+            # A skipped migration job prints nothing at all today, which is how a schema change can
+            # sit unapplied while every run reports green. Name each missing piece instead.
+            for name in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT_REF SUPABASE_DB_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::warning title=Migrations skipped::Repository secret $name resolves empty, so supabase db push cannot run. Migrations stay manual until it is set."
+              fi
+            done
           fi
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "cloudflare_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "cloudflare_ready=false" >> "$GITHUB_OUTPUT"
+            for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+              if [ -z "${!name}" ]; then
+                echo "::warning title=Deploy skipped::Repository secret $name resolves empty. Add it (the API token needs Workers Scripts: Edit) and re-run this workflow."
+              fi
+            done
+          fi
+          # Both variables fail the deploy job *after* it has already built, so name them here with
+          # the rest of the missing configuration instead of one wasted build later.
+          missing_vars=""
+          if [ -z "$APP_URL_VAR" ]; then missing_vars="$missing_vars APP_URL"; fi
+          if [ -z "$CARTO_KEY_VAR" ]; then missing_vars="$missing_vars NEXT_PUBLIC_CARTO_API_KEY"; fi
+          if [ -n "$missing_vars" ]; then
+            echo "::warning::Repository variables missing:${missing_vars}. The deploy job fails without them."
           fi
 
   supabase-migrate:
     name: Apply Supabase Migrations (includes viral hardening schema)
     needs: [quality-gate, preflight]
     if: >-
-      github.event_name == 'push' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
       needs.preflight.outputs.supabase_ready == 'true'
     runs-on: ubuntu-latest
@@ -124,11 +164,15 @@ jobs:
   cloudflare-deploy:
     name: Deploy to Cloudflare Pages + Functions
     needs: [quality-gate, supabase-migrate, preflight]
+    # `workflow_dispatch` is here on purpose: it is the documented way to re-run a deploy after
+    # adding a secret, so gating on `push` alone made that re-run skip both this job and the
+    # migration with a green run and no annotation — the exact "CI passes but nothing deployed"
+    # symptom. `github.ref` is the branch selected in the dispatch UI (main), so it still holds.
     if: >-
       always() &&
       needs.quality-gate.result == 'success' &&
       (needs.supabase-migrate.result == 'success' || needs.supabase-migrate.result == 'skipped') &&
-      github.event_name == 'push' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
       needs.preflight.outputs.cloudflare_ready == 'true' &&
       needs.preflight.outputs.runtime_secrets_ready == 'true'
@@ -165,7 +209,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY || vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
           NEXT_PUBLIC_ASSETS_BASE_URL: ${{ vars.NEXT_PUBLIC_ASSETS_BASE_URL || '/cdn' }}
           NEXT_PUBLIC_REPORTS_FEED_URL: ${{ vars.NEXT_PUBLIC_REPORTS_FEED_URL || '/cdn/reports.json' }}
           NEXT_PUBLIC_PMTILES_URL: ${{ vars.NEXT_PUBLIC_PMTILES_URL || '' }}
@@ -174,6 +218,7 @@ jobs:
 
           NEXT_PUBLIC_OFFLOAD_DUMMY_DATA: "true"
           OFFLOAD_DUMMY_DATA: "true"
+          NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
         # `pnpm run deploy` also syncs the generated redaction assets from node_modules;
         # `pnpm exec opennextjs-cloudflare build` would skip pnpm lifecycle scripts entirely.
         run: pnpm run deploy
@@ -182,7 +227,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
           DEVICE_AUTH_SECRET: ${{ secrets.DEVICE_AUTH_SECRET }}
@@ -195,19 +240,44 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
+          # `SUPABASE_URL` and `R2_BUCKET_NAME` are documented as plain Worker *variables*
+          # (DEPLOY.md Step 4), and a secret cannot share a name with a var: `wrangler secret put`
+          # answers "Binding name '...' already in use ... [code: 10053]" and kills the deploy after
+          # a green build. Those names are configuration, not credentials, so an existing binding is
+          # already the value the Worker reads and the step continues with a log line. A credential
+          # (service-role key, Turnstile secret, R2 keys, signing secrets, provider keys) that shares
+          # a name with a plain var is a real misconfiguration — it would expose the value in plain
+          # text — so those keep failing loudly.
+          put_secret() {
+            local name="$1" out="" rc=0 allowed=0
+            case "$name" in
+              SUPABASE_URL|R2_BUCKET_NAME|R2_ACCOUNT_ID) allowed=1 ;;
+            esac
+            out=$(printf '%s' "${!name}" | pnpm exec wrangler secret put "$name" 2>&1) || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "synced $name"
+              return 0
+            fi
+            if [ "$allowed" -eq 1 ] && printf '%s' "$out" | grep -Eq 'already in use|10053'; then
+              echo "$name is already bound on the Worker as a variable; keeping it"
+              return 0
+            fi
+            printf '%s\n' "$out" >&2
+            return "$rc"
+          }
           for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY TURNSTILE_SECRET_KEY DEVICE_AUTH_SECRET CRON_SECRET; do
             if [ -z "${!name}" ]; then
               echo "Missing required secret $name" >&2
               exit 1
             fi
-            printf '%s' "${!name}" | pnpm exec wrangler secret put "$name"
+            put_secret "$name" || exit 1
           done
           for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME GEMINI_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY; do
             if [ -z "${!name}" ]; then
               echo "Optional secret $name not set; skipping"
               continue
             fi
-            printf '%s' "${!name}" | pnpm exec wrangler secret put "$name"
+            put_secret "$name" || exit 1
           done
 
       - name: Verify deployed /api/health
@@ -221,3 +291,10 @@ jobs:
           body=$(curl -sS --retry 5 --retry-delay 10 --retry-all-errors "$APP_URL/api/health")
           echo "$body"
           echo "$body" | grep -q '"ok":true'
+          # A push that deploys nothing still answers ok; the build id is what proves the code is
+          # live, and it is the same value a copied failure manifest will report.
+          short_sha="${GITHUB_SHA:0:12}"
+          echo "$body" | grep -q "\"build\":\"$short_sha\"" || {
+            echo "::error::Deployed build does not match $short_sha (see the 'build' field above)."
+            exit 1
+          }

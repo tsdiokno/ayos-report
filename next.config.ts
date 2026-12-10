@@ -69,6 +69,10 @@ export default function nextConfig(phase: string): NextConfig {
   return {
     ...(isDevServer ? { distDir: '.next-dev' } : {}),
     reactStrictMode: true,
+    // One build identity, inlined into the client *and* the server bundle. A live `process.env`
+    // read on the Worker would answer `dev` forever, which is the exact blindness that made a
+    // deployed fix indistinguishable from the bug (see `lib/buildInfo.ts`).
+    env: { NEXT_PUBLIC_BUILD_ID: process.env.NEXT_PUBLIC_BUILD_ID || 'dev' },
     poweredByHeader: false,
     eslint: {
       ignoreDuringBuilds: false,
@@ -125,6 +129,9 @@ export default function nextConfig(phase: string): NextConfig {
       config.resolve.alias = {
         ...(config.resolve.alias || {}),
         'onnxruntime-web$': false,
+        // The redaction step imports the explicit wasm-only entry; a `$`-anchored alias on the
+        // bare specifier would not match it, and the server must not pull either one in.
+        'onnxruntime-web/wasm$': false,
         sharp$: false,
       };
     } else {

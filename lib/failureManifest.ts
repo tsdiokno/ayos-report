@@ -16,8 +16,13 @@
  *
  * Allow-list, not redaction (durable invariant): a manifest never carries the device handle or id,
  * GPS coordinates, R2 keys, `csamProbeToken` / `photoClearanceToken` / `draftDeleteToken`, the
- * photo bytes or data URL, or the moderated text. Only stage outcomes, durations and byte counts
- * leave the device — a copied report must never widen what the citizen already shared.
+ * photo bytes or data URL, or the moderated text. Only stage outcomes, durations, byte counts and
+ * engine flags leave the device — a copied report must never widen what the citizen already shared.
+ * The flags are the closed set in `FailureRuntimeFacts` (ONNX Runtime version, served wasm
+ * filename, session ladder step, SIMD/cross-origin isolation, `deviceMemory`); never a user agent,
+ * never a device model, never anything that identifies a person. The `build` attribute on
+ * `<environment>` is the public commit short-SHA (`lib/buildInfo.ts`): a version label, which is
+ * what lets a report name the code that produced it.
  *
  * There is deliberately no decoy masking: a terminal safety block never reaches this module (it
  * replaces the modal body with `TerminalBlockCard`, which has no copy line), and the non-terminal
@@ -25,6 +30,7 @@
  * into a false one.
  */
 import { APP_NAME } from './brand';
+import { BUILD_ID } from './buildInfo';
 import { FAILURE_MANIFEST_MAX_TRACE_ENTRIES, FAILURE_REFERENCE_MAX_CHARS } from './constants';
 import { detectClientPlatform } from './installPlatform';
 import type { ModerationErrorCode } from './moderation/types';
@@ -60,6 +66,28 @@ export interface FailureDiagnostics {
   artifact: FailureArtifactFacts;
 }
 
+/**
+ * Engine facts for a device-side failure: closed flags only.
+ *
+ * Deliberately declared here rather than imported from the redaction module: this file is the
+ * serializer, and it must not drag a wasm runtime into every bundle that renders a reference line.
+ * The producer's shape is structurally compatible.
+ */
+export interface FailureRuntimeFacts {
+  /** ONNX Runtime version in use. */
+  ort: string;
+  /** The wasm binary the runtime was pointed at (basename only). */
+  wasm: string;
+  /** 1-based session ladder step that produced the live session. */
+  session?: number;
+  /** `ok`, or the closed cause that stopped the ladder (`create:*` / `warmup:*`). */
+  warmup?: string;
+  simd: boolean;
+  crossOriginIsolated: boolean;
+  /** `navigator.deviceMemory` in GB, when the engine exposes it. */
+  deviceMemory?: number;
+}
+
 /** Everything a rendered reference line and a copied manifest need. */
 export interface FailureFacts {
   surface: FailureSurface;
@@ -75,6 +103,16 @@ export interface FailureFacts {
   durationMs?: number;
   artifact?: FailureArtifactFacts;
   trace?: readonly FailureTraceEntry[];
+  /**
+   * True when the photo was **uploaded anyway** after the step was skipped (the `best_effort`
+   * advisory). The manifest still carries the failure facts, but it must not claim the run was
+   * blocked: an earlier version serialized this case with the failure title plus a synthetic
+   * `step -> FAIL` row, so a degraded photo read as a stopped upload — the report contradicted
+   * its own trace and sent three separate diagnoses at a block that never happened.
+   */
+  continued?: boolean;
+  /** Engine flags for a client-side inference failure (no PII, no user agent). */
+  runtime?: FailureRuntimeFacts;
   /** Test seam; production always reads the live environment. */
   environment?: FailureEnvironment;
 }
@@ -84,12 +122,24 @@ interface FailureEnvironment {
   browser: string;
   network?: string;
   saveData?: boolean;
+  /** Public commit short-SHA of the build that produced the report (`lib/buildInfo.ts`). */
+  build?: string;
   displayMode?: string;
 }
 
 const SURFACE_TITLES: Record<FailureSurface, string> = {
   report_upload: 'Photo upload failure',
   fix_proof: 'Fix proof failure',
+};
+
+/**
+ * Titles for a *degraded* run: the step was skipped and the photo continued anyway. Separate from
+ * `SURFACE_TITLES` because "failure" is the one word this case must not use — the upload did not
+ * fail, and a report that says it did is what turns one device limitation into a phantom outage.
+ */
+const CONTINUED_TITLES: Record<FailureSurface, string> = {
+  report_upload: 'Photo upload continued with a skipped step',
+  fix_proof: 'Fix proof continued with a skipped step',
 };
 
 /**
@@ -102,7 +152,7 @@ const FAILURE_BOUNDARY_HINTS: Record<ValidationGateStage, string> = {
   stage1_compress:
     'Client WebP encode. Every ladder step missed the upload budget, so no bytes were sent; the file itself is the cause.',
   stage1_redaction:
-    'On-device face/plate blur (ORT session + detector). The policy blocked before compression, so no pixels left the device.',
+    'On-device face/plate blur (ONNX Runtime session + YuNet detector). Nothing is decided on the worker here: the trace shows whether the step halted the waterfall before compression (no pixels left the device) or the photo continued unblurred under the best-effort policy.',
   stage1_relevance:
     'On-device content gate (lib/moderation/image/clientGate): frame heuristics plus, in model mode, the ImageNet int8 head on the shared ONNX Runtime. It rejected before stage 2, so neither R2 nor the vision call was paid for; this is a relevance verdict, not a transport or safety failure.',
   stage2_security:
@@ -142,7 +192,10 @@ function normalizeDetail(detail: string | undefined): string {
 
 function readEnvironment(): FailureEnvironment {
   const { os, browser } = detectClientPlatform();
-  const environment: FailureEnvironment = { os, browser };
+  // Which code produced this report. Without it a manifest from an undeployed fix and one from the
+  // bug it fixes are indistinguishable, which is a whole debugging round trip per report.
+  const build = BUILD_ID;
+  const environment: FailureEnvironment = { os, browser, build };
   if (typeof navigator === 'undefined') return environment;
 
   const connection = (
@@ -172,6 +225,10 @@ export function createFailureFacts(params: {
   step?: PhotoPipelineStep;
   diagnostics?: FailureDiagnostics;
   occurredAt?: string;
+  continued?: boolean;
+  runtime?: FailureRuntimeFacts;
+  /** Test seam; production always reads the live environment. */
+  environment?: FailureEnvironment;
 }): FailureFacts | null {
   const detail = normalizeDetail(params.detail);
   if (!detail) return null;
@@ -179,13 +236,11 @@ export function createFailureFacts(params: {
   const { diagnostics, step } = params;
   const trace = diagnostics ? [...diagnostics.trace] : [];
   // The failing step belongs in the trace even when the pipeline never reached it (Stage 2/3 run
-  // outside it), so the pasted trace always ends on the step that failed — but never twice, because
-  // the pipeline already records the steps it fails inside.
-  if (step) {
-    const last = trace[trace.length - 1];
-    if (!last || last.step !== step || last.outcome !== 'fail') {
-      trace.push({ step, outcome: 'fail' });
-    }
+  // outside it) — but never twice, and never as `fail` when the pipeline already recorded a
+  // `skipped` row for it. That row is the fact; rewriting it as a failure is what made a
+  // best-effort advisory read as a blocked upload.
+  if (step && !trace.some((entry) => entry.step === step)) {
+    trace.push({ step, outcome: 'fail' });
   }
 
   const durationMs =
@@ -204,6 +259,9 @@ export function createFailureFacts(params: {
     durationMs,
     artifact: diagnostics?.artifact,
     trace: trace.length > 0 ? trace : undefined,
+    continued: params.continued,
+    runtime: params.runtime,
+    environment: params.environment,
   };
 }
 
@@ -245,6 +303,9 @@ export function buildFailureManifest(facts: FailureFacts | null | undefined): st
     facts.step ? `step="${facts.step}"` : null,
     facts.code ? `code="${escapeXml(facts.code)}"` : null,
     remedy ? `remedy="${remedy}"` : null,
+    // The photo was uploaded anyway: the one attribute that stops a reader treating this as a
+    // block, because the failure title alone cannot say that the run continued.
+    facts.continued ? 'continued="true"' : null,
   ].filter(Boolean);
 
   const timingAttrs = [
@@ -273,21 +334,43 @@ export function buildFailureManifest(facts: FailureFacts | null | undefined): st
     environment.network ? `network="${escapeXml(environment.network)}"` : null,
     typeof environment.saveData === 'boolean' ? `save_data="${environment.saveData}"` : null,
     environment.displayMode ? `display_mode="${escapeXml(environment.displayMode)}"` : null,
+    environment.build ? `build="${escapeXml(environment.build)}"` : null,
   ].filter(Boolean);
 
   const trace = (facts.trace ?? []).slice(0, FAILURE_MANIFEST_MAX_TRACE_ENTRIES);
 
+  const runtime = facts.runtime;
+  const runtimeAttrs = runtime
+    ? [
+        `ort="${escapeXml(runtime.ort)}"`,
+        `wasm="${escapeXml(runtime.wasm)}"`,
+        typeof runtime.session === 'number' ? `session="${runtime.session}"` : null,
+        runtime.warmup ? `warmup="${escapeXml(runtime.warmup)}"` : null,
+        `simd="${runtime.simd}"`,
+        `cross_origin_isolated="${runtime.crossOriginIsolated}"`,
+        typeof runtime.deviceMemory === 'number' ? `device_memory="${runtime.deviceMemory}"` : null,
+      ].filter(Boolean)
+    : [];
+
+  const title = facts.continued
+    ? CONTINUED_TITLES[facts.surface]
+    : SURFACE_TITLES[facts.surface];
+  const boundary = facts.continued
+    ? `${FAILURE_BOUNDARY_HINTS[facts.stage]} The photo was uploaded anyway: the trace above shows the steps that completed after this one.`
+    : FAILURE_BOUNDARY_HINTS[facts.stage];
+
   const lines = [
-    `### ${APP_NAME} · ${SURFACE_TITLES[facts.surface]}`,
+    `### ${APP_NAME} · ${title}`,
     '<error_manifest>',
     `  <identity ${identityAttrs.join(' ')} />`,
     `  <timing ${timingAttrs.join(' ')} />`,
     ...(artifactAttrs.length > 0 ? [`  <artifact ${artifactAttrs.join(' ')} />`] : []),
     `  <environment ${environmentAttrs.join(' ')} />`,
+    ...(runtimeAttrs.length > 0 ? [`  <runtime ${runtimeAttrs.join(' ')} />`] : []),
     ...(trace.length > 0
       ? ['  <state_trace>', ...trace.map(formatTraceLine), '  </state_trace>']
       : []),
-    `  <suspected_boundary>${escapeXml(FAILURE_BOUNDARY_HINTS[facts.stage])}</suspected_boundary>`,
+    `  <suspected_boundary>${escapeXml(boundary)}</suspected_boundary>`,
     `  <detail>${escapeXml(detail)}</detail>`,
     '</error_manifest>',
   ];

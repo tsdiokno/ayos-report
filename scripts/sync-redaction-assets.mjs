@@ -41,13 +41,26 @@ const ortRoot = join(publicModels, 'ort');
 /** Runtime files ORT's wasm execution provider loads. Default (non-JSEP) build on purpose. */
 const ORT_FILES = ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs'];
 
-/** Pinned upstream artifacts. `media.githubusercontent.com` because the repo stores Git LFS. */
+/**
+ * Pinned upstream artifacts. `media.githubusercontent.com` because the repo stores Git LFS.
+ *
+ * Pinned to the **commit** that last changed the model, not to `main`: a moving ref plus a sha256
+ * check would still fail the build on an upstream edit, but a fixed ref makes the build
+ * reproducible and the failure attributable.
+ *
+ * fp32, never the `_int8bq` export. The block-quantized file loads and builds a session, then
+ * refuses every `run()` on ORT's wasm EP: its 64 `DequantizeLinear` nodes carry `block_size`, and
+ * the CPU/wasm kernel only implements per-tensor QDQ
+ * (`block_size must be 0 for per-tensor quantization`). Blocked int8 has no kernel here, so the
+ * smaller file was the reason the blur never ran at all. The fp32 export is 227 KB — negligible
+ * next to the ~14 MB runtime — and keeps the identical static `1x3x640x640` contract.
+ */
 const YUNET = {
-  commit: 'main',
-  file: 'face_detection_yunet_2023mar_int8bq.onnx',
-  size: 122489,
-  sha256: '49f000ec501fef24739071fc7e68267d32209045b6822c0c72dce1da25726f10',
-  output: 'yunet-faces-int8.onnx',
+  commit: 'f12e12798e8314f7c074a6656816c048dcc95b7a',
+  file: 'face_detection_yunet_2023mar.onnx',
+  size: 232589,
+  sha256: '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4',
+  output: 'yunet-faces-fp32.onnx',
 };
 const YUNET_BASE = `https://media.githubusercontent.com/media/opencv/opencv_zoo/${YUNET.commit}/models/face_detection_yunet`;
 const YUNET_LICENSE = `https://raw.githubusercontent.com/opencv/opencv_zoo/${YUNET.commit}/models/face_detection_yunet/LICENSE`;

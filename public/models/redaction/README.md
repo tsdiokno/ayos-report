@@ -9,7 +9,7 @@ script; they are fetched once per origin by the browser and cached immutably
 
 | Path | Committed? | Produced by |
 |---|---|---|
-| `yunet-faces-int8.onnx` | yes | `pnpm models:sync --weights` (network, once) |
+| `yunet-faces-fp32.onnx` | yes | `pnpm models:sync --weights` (network, once) |
 | `LICENSE` (YuNet, MIT) | yes | same command, so the notice travels with the weights |
 | `ort/<REDACTION_ORT_VERSION>/ort-wasm-simd-threaded.{wasm,mjs}` | **no** (gitignored) | `pnpm models:sync`, which copies them out of `node_modules/onnxruntime-web/dist` on every `dev`/`build`/`preview`/`deploy`/`upload` |
 
@@ -45,14 +45,28 @@ automatic pass is the only redaction path.
 - **License: MIT** — the model directory states *"All files in this directory are licensed
   under MIT License."* Redistribution inside a web app is permitted; copy that directory's
   `LICENSE` next to the weights before shipping so the notice travels with the artifact.
-- Preferred export: `face_detection_yunet_2023mar_int8bq.onnx` (block-quantized int8, same
-  accuracy as fp32 on the hard subset). Saved here as `yunet-faces-int8.onnx` — **122,489 B**,
-  sha256 `49f000ec501fef24739071fc7e68267d32209045b6822c0c72dce1da25726f10`, asserted by
-  `pnpm models:sync --weights`. Verified input/output contract: **input `input`
-  `1x3x640x640` float32 (STATIC)**, RGB, 0-255, no normalization; outputs `cls_<stride>`,
-  `obj_<stride>`, `bbox_<stride>`, `kps_<stride>` for strides 8/16/32 with exactly
+- Shipped export: `face_detection_yunet_2023mar.onnx`, **fp32**. Saved here as
+  `yunet-faces-fp32.onnx` — **232,589 B**, sha256
+  `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`, pinned to the upstream
+  commit `f12e1279` and asserted by `pnpm models:sync --weights`. Opset **11**, 106 nodes
+  (`Conv`/`Relu`/`MaxPool`/`Resize`/`Transpose`/`Reshape`/`Sigmoid` only). Verified input/output
+  contract: **input `input` `1x3x640x640` float32 (STATIC)**, RGB, 0-255, no normalization; outputs
+  `cls_<stride>`, `obj_<stride>`, `bbox_<stride>`, `kps_<stride>` for strides 8/16/32 with exactly
   `N = (640/stride)^2` row-major priors (6400 / 1600 / 400) and
   `score = sqrt(sigmoid(cls) * sigmoid(obj))` — see `lib/photoRedaction/yunet.ts`.
+- **Rejected: `face_detection_yunet_2023mar_int8bq.onnx`.** The smaller block-quantized int8 export
+  is not usable on ONNX Runtime's wasm execution provider. Its graph carries 64 `DequantizeLinear`
+  nodes with a `block_size` attribute; the runtime builds a session and then refuses **every**
+  `run()` with
+  `failed to call OrtRun() … quantize_linear.cc:81 PrepareForQDQ: block_size must be 0 for per-tensor quantization.`
+  No session ladder step (`all`, `basic`, `disabled`) changes that, and there is no device on which
+  it works — the blur silently reported `models_unavailable` on every client. Blocked int8 has no
+  CPU/wasm kernel here; the 110 KB it saved was paid for by shipping no redaction at all. Any future
+  quantized candidate must be probed with a synthetic `run()` before it is pinned (see the
+  warm-up in `lib/photoRedaction/models.ts`).
+- `yunet-faces-int8.onnx` (the retired block-quantized file, 122 KB) is kept for one release cycle
+  so a tab already open across the deploy does not 404 its preload — `startRedactionPreload()` maps
+  a missing weight to the silent `disabled` status. Delete it once the fp32 build is live.
 - **Because the input is static, the detect frame must be that exact square.** The face pass
   therefore letterboxes with `planRedactionFrame(..., { mode: 'square' })` at
   `REDACTION_DETECT_MAX_PX` (640): a `fit` letterbox (640x480 for a 4:3 photo) is a shape error in

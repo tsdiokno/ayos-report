@@ -109,6 +109,9 @@ function buildRedactionRecord(
     // The error class travels with the record so the best-effort advisory — the case where the
     // photo continues — can still offer a copiable report.
     detail: outcome && !outcome.applied ? outcome.detail : undefined,
+    // Whether this run already rebuilt the detector and re-ran the pass: the advisory uses it to
+    // stop offering a retry that `decideRedactionGate` has already ruled out.
+    recovered: outcome && !outcome.applied ? Boolean(outcome.recovered) : undefined,
   };
 }
 
