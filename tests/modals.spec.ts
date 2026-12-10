@@ -156,7 +156,42 @@ test.describe('icon + title modals', () => {
       'block text-[11px] font-bold text-stone-700 mb-1'
     );
 
+    // The five selects are one control at five sites: Region, City / Municipality and
+    // Barangay in the location section, then Issue Category and Concerned Agency. Four of
+    // them are byte-identical and the Barangay one adds only the disabled tone, so each
+    // class string is pinned literally — a shade-only drift in `h-11`/`rounded-xl` would
+    // hide under `maxDiffPixels: 60`, and the class attribute is the real contract.
+    const selects = drawer.getByRole('combobox');
+    await expect(selects).toHaveCount(5);
+    const selectClass =
+      'w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors';
+    await expect(selects.nth(0)).toHaveClass(selectClass); // Region
+    await expect(selects.nth(1)).toHaveClass(selectClass); // City / Municipality
+    await expect(selects.nth(2)).toHaveClass(
+      `${selectClass} disabled:opacity-40 disabled:bg-stone-100`
+    ); // Barangay
+    await expect(selects.nth(3)).toHaveClass(selectClass); // Issue Category
+    await expect(selects.nth(4)).toHaveClass(selectClass); // Concerned Agency
+
+    // The disabled tone is only half the Barangay gate: the attribute has to reach the
+    // control too, and no screenshot can see the difference.
+    await expect(selects.nth(2)).toBeDisabled();
+    // Every control is a controlled `<select>` on the 'all' sentinel in the default sheet.
+    for (const index of [0, 1, 2, 3, 4]) {
+      await expect(selects.nth(index)).toHaveValue('all');
+    }
+
     await expect(dialog(page)).toHaveScreenshot('filter-drawer-modal.png');
+
+    // Nothing above changes filter state, so the screenshot is the settled default sheet.
+    // The handler wiring is only observable after it: picking a region refills the city
+    // select and leaves Barangay gated, which is what the extraction must not break.
+    await selects.nth(0).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(selects.nth(0)).not.toHaveValue('all');
+    await expect(selects.nth(1).locator('option').first()).toHaveText(/^Cities in /);
+    await expect(selects.nth(2)).toBeDisabled();
+    await expect(selects.nth(2).locator('option').first()).toHaveText('Select a city first');
   });
 });
 
