@@ -548,3 +548,128 @@ test.describe('surface cards (map)', () => {
   });
 });
 
+/**
+ * Tone status card coverage (`PROPOSALS-2.md` §3.1, `TRIAGE.md` Tier B #2).
+ *
+ * `FixLikelihoodBanner` is the only tone card a test can reach without a verified photo: it
+ * appears as soon as the note field is non-empty (`showLikelihoodCard` in
+ * `hooks/useMarkFixedForm.ts`) and `assessFixSubjectMatch` grades it from the note alone. The
+ * other approved sites — the fix-pin card in `MarkFixedModal`, `LocationSummaryCard`, the
+ * description card and `DuplicateMatchBanner` — all sit behind `isPhotoVerified`, so they need a
+ * committed GPS photo fixture before they can be baselined. The `high` rung needs one too: a note
+ * alone maxes out at 20 + 24 + 14 = 58 %, short of the 70 % that switches the ladder.
+ *
+ * No mobile baseline: neither adopted string has a `sm:` branch (`p-3`, `text-xs`, `space-y-1.5`),
+ * so 390 × 844 renders the same card.
+ *
+ * Scores come from the note and the first card of the seeded feed (`7K4M9P`, newest under the
+ * default `recent` sort), so a reseed changes these numbers by design.
+ */
+const LIKELIHOOD_NOTE_PLACEHOLDER = 'e.g., Repaved with fresh asphalt this morning';
+
+async function openMarkFixed(page: Page): Promise<void> {
+  await openExplore(page);
+  await page.getByRole('button', { name: 'Is this issue fixed?' }).first().click();
+  await expect(dialog(page).getByRole('heading', { name: 'Is this issue fixed?' })).toBeVisible();
+}
+
+/**
+ * Types the note and resolves the card from its badge — the one element whose copy names the
+ * tone. The card root is two parents up, so nothing here selects by the classes the tests are
+ * about to pin.
+ */
+async function fillLikelihoodNote(
+  page: Page,
+  note: string,
+  badgeText: string
+): Promise<Locator> {
+  await dialog(page).getByPlaceholder(LIKELIHOOD_NOTE_PLACEHOLDER).fill(note);
+  const badge = dialog(page).getByText(badgeText, { exact: true });
+  await expect(badge).toHaveCount(1);
+  const card = badge.locator('..').locator('..');
+
+  // The card grades the note above it and is a direct child of `SubmissionGate`'s column: a
+  // wrapper that moved it out (or in front of the field) would keep every class and still be wrong.
+  await expectClassSet(card.locator('..'), 'space-y-3');
+  await expect
+    .poll(() =>
+      card.evaluate((element) => {
+        const field = element.parentElement?.querySelector('input[type="text"]');
+        return field
+          ? Boolean(field.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
+          : false;
+      })
+    )
+    .toBe(true);
+
+  return card;
+}
+
+test.describe('tone status cards', () => {
+  test('mark-fixed/likelihood-low', async ({ page }) => {
+    await openMarkFixed(page);
+    // A note that matches neither the report's subject nor its issue type and carries no repair
+    // word: the base 20 % stands, which is the `low` rung of the ladder.
+    const card = await fillLikelihoodNote(page, 'hmm', '20% · Low Match');
+
+    await expectClassSet(
+      card,
+      'p-3 rounded-xl border text-xs space-y-1.5 transition-colors bg-danger-50 border-danger-200 text-danger-800'
+    );
+    // One row only: with no reasons the card is a single line, so the optional row stays optional.
+    await expect(card.locator(':scope > div')).toHaveCount(1);
+
+    const headerRow = card.locator(':scope > div').first();
+    await expectClassSet(headerRow, 'flex items-center justify-between gap-2');
+    const titleRow = headerRow.locator(':scope > div').first();
+    await expectClassSet(titleRow, 'flex items-center gap-1.5 font-bold min-w-0');
+    // Lucide prefixes its own `lucide lucide-map-pin` names, so only the tail is pinned.
+    await expect(titleRow.locator('svg')).toHaveClass(/w-3\.5 h-3\.5 shrink-0 text-danger$/);
+    const title = titleRow.locator('span').first();
+    await expectClassSet(title, 'truncate');
+    await expect(title).toHaveText('Location not verified via photo');
+
+    const badge = headerRow.locator(':scope > span');
+    await expectClassSet(
+      badge,
+      'px-2 py-0.5 rounded-md text-[11px] font-black shrink-0 tabular-nums bg-danger text-white'
+    );
+    await expect(badge).toHaveText('20% · Low Match');
+
+    await expect(card).toHaveScreenshot('mark-fixed-likelihood-low.png');
+  });
+
+  test('mark-fixed/likelihood-moderate', async ({ page }) => {
+    await openMarkFixed(page);
+    // Three subject tokens ("broken", "potholes", "commonwealth") plus a repair word lift the
+    // score to 58 %: the `moderate` rung, and the highest a note alone can reach.
+    const card = await fillLikelihoodNote(
+      page,
+      'The broken potholes along Commonwealth were repaired.',
+      '58% · Moderate Match'
+    );
+
+    await expectClassSet(
+      card,
+      'p-3 rounded-xl border text-xs space-y-1.5 transition-colors bg-yellow-50 border-yellow-200 text-yellow-900'
+    );
+    // Two rows now: the header and the reasons line the note earned.
+    const rows = card.locator(':scope > div');
+    await expect(rows).toHaveCount(2);
+    await expectClassSet(rows.nth(1), 'text-[11px] opacity-90');
+    await expect(rows.nth(1)).toHaveText('Mentions "broken, potholes"');
+
+    const headerRow = rows.first();
+    await expect(headerRow.locator('svg')).toHaveClass(/w-3\.5 h-3\.5 shrink-0 text-yellow-700$/);
+    const badge = headerRow.locator(':scope > span');
+    await expectClassSet(
+      badge,
+      'px-2 py-0.5 rounded-md text-[11px] font-black shrink-0 tabular-nums bg-yellow-400 text-white'
+    );
+    await expect(badge).toHaveText('58% · Moderate Match');
+
+    await expect(card).toHaveScreenshot('mark-fixed-likelihood-moderate.png');
+  });
+});
+
+
