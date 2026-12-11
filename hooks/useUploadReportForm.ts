@@ -263,6 +263,13 @@ export function useUploadReportForm({
   const [locationSource, setLocationSource] = useState<ReportLocationSource | null>(
     IS_DUMMY_MODE_ENABLED ? 'exif' : null
   );
+  /**
+   * Whether that pin is the location the citizen stands behind. Only two things commit it: an
+   * acquisition that arrived with the photo (EXIF GPS, or the device fix), and the drawer's
+   * explicit `Confirm`. A hand-moved or search-picked pin is a draft until then, which is what keeps
+   * the picker on screen while the citizen adjusts it.
+   */
+  const [isLocationCommitted, setIsLocationCommitted] = useState(IS_DUMMY_MODE_ENABLED);
   const [locationAccuracyMeters, setLocationAccuracyMeters] = useState<number | null>(null);
   const [isEditingLocation, setIsEditingLocation] = useState(false);
   /** Non-null only when the drawer opened on an already-valid location: the one Cancel case. */
@@ -609,6 +616,7 @@ export function useUploadReportForm({
     setMapCoordinates(resetCoords);
     setPhotoOriginalCoords(resetCoords);
     setLocationSource(IS_DUMMY_MODE_ENABLED ? 'exif' : null);
+    setIsLocationCommitted(IS_DUMMY_MODE_ENABLED);
     setLocationAccuracyMeters(null);
     setIsEditingLocation(false);
     setLocationSnapshot(null);
@@ -1005,6 +1013,10 @@ export function useUploadReportForm({
           : null
         : null
     );
+    // The programmatic commit: a location that arrived with the photo needs no confirmation, so the
+    // card opens on it. An unresolved or out-of-PH acquisition commits nothing and stays in the
+    // drawer, where the citizen places the pin themselves.
+    setIsLocationCommitted(acquired);
     setLocationAccuracyMeters(acquired ? meta.accuracyMeters ?? null : null);
     setSelectedRegionId(meta.regionId);
     setSelectedCityName(meta.city);
@@ -1090,6 +1102,8 @@ export function useUploadReportForm({
     const pinInPh = isWithinPhilippines(loc.lat, loc.lng) && loc.isInPhilippines !== false;
     setIsMapPinInPh(pinInPh);
     if (isUserAction) {
+      // A live pin — hand-moved or search-picked — is a draft, so it writes provenance but never
+      // `isLocationCommitted`: the drawer stays open until the citizen confirms it.
       cancelLocationResolve();
       setAcquiredAddress(null);
       setHasUserPinnedInPh(pinInPh);
@@ -1597,8 +1611,12 @@ export function useUploadReportForm({
     setIsEditingLocation(true);
   };
 
-  /** Collapses the drawer. The form already holds the settled pin, so nothing else moves. */
+  /**
+   * Collapses the drawer and commits the pin on screen. The form already holds the settled pin, so
+   * nothing else moves; this is simply the only explicit way back to the card.
+   */
   const confirmLocationEdit = () => {
+    setIsLocationCommitted(true);
     setIsEditingLocation(false);
     setLocationSnapshot(null);
   };
@@ -1660,7 +1678,7 @@ export function useUploadReportForm({
   const location: ReportLocationView = {
     mode: resolveLocationDisclosure({
       isPhotoVerified,
-      source: locationSource,
+      isCommitted: isLocationCommitted,
       isEditRequested: isEditingLocation,
     }),
     source: locationSource,

@@ -25,9 +25,12 @@ interface ReportLocationSectionProps {
  * a hit supplies a target only, and the picker re-settles the address through PSGC + one reverse
  * geocode, so street and barangay always come from the same authoritative pipeline.
  *
- * `Confirm` is the only way back to the card. In `manual_pin` mode there is no `Cancel` (there is
- * nothing to return to) and `Confirm` stays disabled until a Philippine pin exists, which is the
- * same pair of facts the submit gate reads.
+ * `Confirm` is the only way back to the card, and the only way a pin becomes a committed location.
+ * A search hit moves the pin and nothing else: the map, the street search and the address readout
+ * stay on screen so the citizen can keep adjusting, which is why `lib/reportLocationDisclosure.ts`
+ * decides on commitment rather than on the pin's provenance. In `manual_pin` mode there is no
+ * `Cancel` (there is nothing to return to) and `Confirm` stays disabled until a Philippine pin
+ * exists, which is the same pair of facts the submit gate reads.
  */
 export const ReportLocationSection: React.FC<ReportLocationSectionProps> = ({ location }) => {
   const isDrawer = location.mode === 'drawer';

@@ -18,9 +18,13 @@
  * and `hasUserPinnedInPh` in `lib/uploadFormHelpers.ts`, so collapsing the drawer can never
  * bypass a gate.
  *
- * A `manual_pin` / `search_pin` source reaches the card state only through an explicit `Confirm`,
- * which is why `source !== null` is a safe card condition: it means "the citizen has a location
- * they stand behind", never "we guessed one".
+ * Where the pin came from and whether the citizen stands behind it are two different facts, so the
+ * decision reads `isCommitted`, never the provenance source. A hand-moved or search-picked pin
+ * writes a source (`manual_pin` / `search_pin`) while the drawer is still open, and inferring the
+ * card from it dismissed the picker the moment a suggestion was chosen — before the address it
+ * jumped to had even settled. Commitment is either programmatic (an EXIF GPS block or a device fix
+ * acquired for the photo) or the drawer's explicit `Confirm`; nothing else collapses it, and a live
+ * pin therefore renders as a draft the citizen can keep adjusting.
  */
 import type { AddressSearchSuggestion } from './geo/addressSearch/addressSearchContract';
 import type { GeocodedAddress } from './photoMetadata';
@@ -42,12 +46,13 @@ export interface ReportLocationSearchTarget {
 
 export function resolveLocationDisclosure(input: {
   isPhotoVerified: boolean;
-  source: ReportLocationSource | null;
+  /** True once the location was committed: acquired automatically, or confirmed by the citizen. */
+  isCommitted: boolean;
   isEditRequested: boolean;
 }): LocationDisclosureMode {
   if (!input.isPhotoVerified) return 'hidden';
   if (input.isEditRequested) return 'drawer';
-  return input.source ? 'card' : 'drawer';
+  return input.isCommitted ? 'card' : 'drawer';
 }
 
 /** Provenance chip on the card; the only home for these four labels. */
