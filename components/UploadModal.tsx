@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { RefreshCw, Check, ArrowLeftRight } from 'lucide-react';
+import { RefreshCw, Check } from 'lucide-react';
 import { IssueCategory, AgencyId, UrbanReport } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
@@ -20,7 +20,6 @@ import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
-import { StatusPill } from './StatusPill';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -86,8 +85,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     Boolean(form.submitError) &&
     (form.photoOverlay?.kind === 'error' ||
       form.fieldErrors.description === form.submitError);
-  const showAgencyAdjustmentControls =
-    hasStagedPhoto && !form.isManualOverride && Boolean(form.agencyAdjustment);
 
   return (
     <ModalShell
@@ -312,41 +309,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           {hasStagedPhoto && (
           <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                  Responsible Agency
-                </span>
-                {showAgencyAdjustmentControls && form.agencyAdjustment && (
-                  <StatusPill
-                    tone="warning"
-                    size="xs"
-                    radius="md"
-                    weight="bold"
-                    icon={<ArrowLeftRight className="w-3 h-3 shrink-0" />}
-                    className="inline-flex items-center gap-1"
-                  >
-                    <span>{form.agencyAdjustment.badgeLabel}</span>
-                  </StatusPill>
-                )}
-              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                Responsible Agency
+              </span>
 
               <div className="flex items-center gap-3 shrink-0">
-                {showAgencyAdjustmentControls && form.agencyAdjustment && (
-                  <Button
-                    variant="link"
-                    size="inline"
-                    onClick={form.handleUseMapAgency}
-                    className="text-[11px] text-stone-500 underline font-medium whitespace-nowrap"
-                  >
-                    Use{' '}
-                    {
-                      resolveRegionalAgencyInfo(
-                        AGENCIES[form.mapBaseAgency],
-                        agencyLocationContext
-                      ).code
-                    }
-                  </Button>
-                )}
                 {hasStagedPhoto && (
                   <Button
                     variant="link"

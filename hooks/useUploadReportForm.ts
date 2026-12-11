@@ -2,7 +2,6 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
-  AgencyContradictionAdjustment,
   AgencyId,
   IssueCategory,
   ReverseGeocodeRoadClass,
@@ -296,14 +295,7 @@ export function useUploadReportForm({
   const [isSevere, setIsSevere] = useState(false);
 
   const [assignedAgency, setAssignedAgency] = useState<AgencyId>(initialAgencyDeduction.agencyId);
-  const [mapBaseAgency, setMapBaseAgency] = useState<AgencyId>(initialAgencyDeduction.agencyId);
   const [agencyRationale, setAgencyRationale] = useState<string>(initialAgencyDeduction.rationale);
-  const [jurisdictionZone, setJurisdictionZone] = useState<string>(
-    initialAgencyDeduction.jurisdictionZone
-  );
-  const [agencyAdjustment, setAgencyAdjustment] = useState<
-    AgencyContradictionAdjustment | undefined
-  >(undefined);
   const [roadClass, setRoadClass] = useState<ReverseGeocodeRoadClass>('unknown');
   const [roadType, setRoadType] = useState<string | undefined>(undefined);
   const [visualEnvironment, setVisualEnvironment] = useState<VisualRoadEnvironment>(
@@ -519,7 +511,6 @@ export function useUploadReportForm({
         '',
         mapCtx
       );
-      setMapBaseAgency(baseDeduction.agencyId);
 
       const reconciled = reconcileJurisdictionWithPhoto({
         category: cat,
@@ -533,8 +524,6 @@ export function useUploadReportForm({
 
       setAssignedAgency(reconciled.agencyId);
       setAgencyRationale(reconciled.rationale);
-      setJurisdictionZone(reconciled.jurisdictionZone);
-      setAgencyAdjustment(reconciled.adjustment);
     },
     []
   );
@@ -591,10 +580,7 @@ export function useUploadReportForm({
     setCategory(resetCat);
     setAiSuggestedCategory(resetTriage?.category || null);
     setAssignedAgency(resetAgency.agencyId);
-    setMapBaseAgency(resetAgency.agencyId);
     setAgencyRationale(resetAgency.rationale);
-    setJurisdictionZone(resetAgency.jurisdictionZone);
-    setAgencyAdjustment(undefined);
     setRoadClass('unknown');
     setRoadType(undefined);
     setVisualEnvironment(resetTriage?.visualEnvironment || 'unknown');
@@ -1163,29 +1149,6 @@ export function useUploadReportForm({
     }
   };
 
-  const handleUseMapAgency = () => {
-    const baseDeduction = deduceAccountableAgency(
-      category,
-      `${street} ${selectedCityName} ${selectedProvince || ''}`,
-      '',
-      {
-        lat: mapCoordinates.lat,
-        lng: mapCoordinates.lng,
-        street,
-        city: selectedCityName,
-        province: selectedProvince,
-        regionId: selectedRegionId,
-        roadClass,
-        roadType,
-      }
-    );
-    setIsManualOverride(true);
-    setAssignedAgency(baseDeduction.agencyId);
-    setAgencyRationale(baseDeduction.rationale);
-    setJurisdictionZone(baseDeduction.jurisdictionZone);
-    setAgencyAdjustment(undefined);
-  };
-
   const handlePresetSelect = async (presetUrl: string, sizeKb: number) => {
     primaryPipeline.invalidatePendingPhoto();
     aiAbortControllerRef.current?.abort();
@@ -1204,7 +1167,6 @@ export function useUploadReportForm({
     setIsEditingDescription(false);
     setIsEditingCategory(false);
     setIsManualOverride(false);
-    setAgencyAdjustment(undefined);
     setRoadClass('unknown');
     setRoadType(undefined);
     setDismissedSimilar(false);
@@ -1351,7 +1313,6 @@ export function useUploadReportForm({
       setIsEditingDescription(false);
       setIsEditingCategory(false);
       setIsManualOverride(false);
-      setAgencyAdjustment(undefined);
       setRoadClass('unknown');
       setRoadType(undefined);
       setVisualEnvironment('unknown');
@@ -2038,10 +1999,7 @@ export function useUploadReportForm({
     setIsSevere,
     assignedAgency,
     setAssignedAgency,
-    mapBaseAgency,
     agencyRationale,
-    jurisdictionZone,
-    agencyAdjustment,
     isManualOverride,
     similarReports,
     hasSimilarMatches: similarReports.length > 0,
@@ -2053,7 +2011,6 @@ export function useUploadReportForm({
     handleToggleCategoryEdit,
     handleResetCategoryToAi,
     handleToggleManualAgency,
-    handleUseMapAgency,
     handleMapLocationChange,
     /** The two-state disclosure view read by `components/upload/ReportLocationSection.tsx`. */
     location,
