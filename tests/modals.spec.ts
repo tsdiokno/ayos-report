@@ -76,6 +76,31 @@ async function expectFooterRow(page: Page, expectedClass: string): Promise<void>
   await expect(modalFooter(page)).toHaveCSS('flex-shrink', '0');
 }
 
+/**
+ * The action row inside a sheet's body: the pair of `Button`s under the copy, which
+ * `ModalActions` owns (`PROPOSALS.md` §4). Anchored on `Cancel` — the one half every
+ * adopting sheet renders with a fixed label — and verified from there.
+ *
+ * The class set is pinned literally because `maxDiffPixels: 60` would hide a shade- or
+ * spacing-only drift, and the computed `gap` / `padding-top` are read back so the tokens
+ * are proven live, not strings Tailwind dropped.
+ */
+const actionRow = (page: Page): Locator =>
+  dialog(page).getByRole('button', { name: 'Cancel', exact: true }).locator('..');
+
+async function expectActionRow(page: Page): Promise<Locator> {
+  const row = actionRow(page);
+  await expectClassSet(row, 'flex items-center gap-2.5 pt-1');
+  // Both halves stay direct children of the row: a wrapper that moved them out (or in
+  // front of the copy) would keep the row's class set and still break the pair.
+  await expect(row.locator(':scope > button')).toHaveCount(2);
+  await expect(row).toHaveCSS('display', 'flex');
+  await expect(row).toHaveCSS('align-items', 'center');
+  await expect(row).toHaveCSS('column-gap', '10px'); // gap-2.5
+  await expect(row).toHaveCSS('padding-top', '4px'); // pt-1
+  return row;
+}
+
 /** Waits for the Explore shell, which is the last thing the dev server compiles. */
 async function openExplore(page: Page): Promise<void> {
   // `GeoFenceModal` opens over every sheet as soon as `/api/geo` resolves this machine
@@ -311,6 +336,13 @@ test.describe('cancel / confirm footer modals', () => {
     await openExplore(page);
     await selectNearMeView(page);
     await expect(dialog(page)).toHaveScreenshot('near-me-consent-modal.png');
+
+    const row = await expectActionRow(page);
+    // Confirming closes the sheet before geolocation is touched, so the browser's
+    // permission prompt never races the assertion, and the view stays on `near_me`.
+    await row.getByRole('button', { name: 'Sure, I understand' }).click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByLabel('Feed view')).toHaveValue('near_me');
   });
 
   test('SaveFilterPresetModal', async ({ page }) => {
@@ -319,6 +351,22 @@ test.describe('cancel / confirm footer modals', () => {
     await page.getByRole('button', { name: 'Save current filters as a view' }).click();
     await expect(dialog(page).getByRole('heading', { name: 'Save this view?' })).toBeVisible();
     await expect(dialog(page)).toHaveScreenshot('save-filter-preset-modal.png');
+
+    const row = await expectActionRow(page);
+    // `Save view` submits the form the name field belongs to: a row that dropped
+    // `type="submit"` — or detached the button from the `<form>` — would look identical
+    // and never save, which is exactly what the screenshot cannot see.
+    const save = row.getByRole('button', { name: 'Save view' });
+    await expect(save).toHaveAttribute('type', 'submit');
+    await expect
+      .poll(() =>
+        save.evaluate(
+          (element) =>
+            element instanceof HTMLButtonElement &&
+            element.form?.querySelector('#save-filter-preset-name') !== null
+        )
+      )
+      .toBe(true);
   });
 
   test('DeleteFilterPresetModal', async ({ page }) => {
@@ -333,6 +381,17 @@ test.describe('cancel / confirm footer modals', () => {
       dialog(page).getByRole('button', { name: 'Delete view', exact: true })
     ).toBeVisible({ timeout: 15_000 });
     await expect(dialog(page)).toHaveScreenshot('delete-filter-preset-modal.png');
+
+    const row = await expectActionRow(page);
+    // The pair is equal-width because each half carries `flex-1`: the row owns the
+    // spacing, never the child widths (`MarkFixedModal`'s pair is deliberately
+    // asymmetric), so the `flex-grow` readback happens here, on the symmetric pair.
+    for (const name of ['Cancel', 'Delete view']) {
+      await expect(row.getByRole('button', { name, exact: true })).toHaveCSS('flex-grow', '1');
+    }
+    // The countdown button is the row's confirm half; `Cancel` still closes the sheet.
+    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
   });
 
   test('MarkFixedModal', async ({ page }) => {
@@ -346,6 +405,16 @@ test.describe('cancel / confirm footer modals', () => {
     await expect(dialog(page)).toHaveScreenshot('mark-fixed-modal.png', {
       mask: [dialog(page).locator('p', { hasText: 'Verified as' }).locator('span')],
     });
+
+    const row = await expectActionRow(page);
+    // The submit half stays a real form submit inside `SubmissionGate`'s column — the
+    // label varies with the read-only status, the `type` never does — and `Cancel`
+    // resets and closes the sheet.
+    await expect(
+      row.getByRole('button', { name: /Submit as Fixed|Submissions Paused/ })
+    ).toHaveAttribute('type', 'submit');
+    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
   });
 
   test('RemoveBookmarkModal', async ({ page }) => {
@@ -354,6 +423,20 @@ test.describe('cancel / confirm footer modals', () => {
     await page.getByRole('button', { name: 'Remove report from Saved' }).first().click();
     await expect(dialog(page).getByRole('heading', { name: 'Remove from Saved?' })).toBeVisible();
     await expect(dialog(page)).toHaveScreenshot('remove-bookmark-modal.png');
+
+    const row = await expectActionRow(page);
+    // Same symmetric pair as the delete sheet: both halves carry `flex-1`.
+    for (const name of ['Cancel', 'Remove']) {
+      await expect(row.getByRole('button', { name, exact: true })).toHaveCSS('flex-grow', '1');
+    }
+    // Confirming from the row still reaches the store: the card's control flips back to
+    // its unsaved state once the sheet closes.
+    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Save report' }).first()).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
   });
 
   /**
@@ -367,6 +450,27 @@ test.describe('cancel / confirm footer modals', () => {
   test.fixme('LocationPermissionModal', async ({ page }) => {
     // TODO: drive the phone-camera capture described above, then assert the sheet.
     await expect(dialog(page)).toHaveScreenshot('location-permission-modal.png');
+  });
+});
+
+/**
+ * The action row on a phone.
+ *
+ * None of the adopting rows carries a `sm:` branch, but the sheet around it does: below
+ * `sm` the panel is a bottom sheet and `Button`'s `md` size drops from `text-sm` to
+ * `text-xs`, so the row's width and its two halves' text metrics only render at this
+ * viewport. 390 × 844 is the phone the surface-card suite already uses — and the only
+ * modal viewport the suite had no baseline for.
+ */
+test.describe('cancel / confirm footer modals (mobile)', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('near-me-consent-modal@mobile', async ({ page }) => {
+    await openExplore(page);
+    await selectNearMeView(page);
+    await expect(dialog(page)).toBeVisible();
+    await expectActionRow(page);
+    await expect(dialog(page)).toHaveScreenshot('near-me-consent-modal-mobile.png');
   });
 });
 
