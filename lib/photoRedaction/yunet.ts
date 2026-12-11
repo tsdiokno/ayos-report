@@ -27,6 +27,17 @@ export interface YuNetDecodeOptions {
    * an artefact of the padding, not something in the photo.
    */
   dropPadded?: boolean;
+  /**
+   * Plausible width/height window for a face box.
+   *
+   * YuNet's box is `exp(dw) * stride` by `exp(dh) * stride`, so the two axes are independent and a
+   * long thin or very tall prior can score above a redaction-grade threshold. Since redaction runs
+   * a lower score floor than tracking (a missed face leaks, a spurious blur costs one floored
+   * patch), this is the zero-cost geometric guard that keeps the floor safe. Omitted = no filter,
+   * which is the pre-filter behaviour for any caller that does not want it.
+   */
+  minAspect?: number;
+  maxAspect?: number;
 }
 
 const HEAD_NAMES = ['bbox', 'kps', 'obj', 'cls'] as const;
@@ -55,6 +66,14 @@ export function decodeYuNetOutputs(
   options: YuNetDecodeOptions
 ): RedactionBox[] {
   const threshold = Number.isFinite(options.scoreThreshold) ? options.scoreThreshold : 0.5;
+  const minAspect =
+    typeof options.minAspect === 'number' && Number.isFinite(options.minAspect) && options.minAspect > 0
+      ? options.minAspect
+      : 0;
+  const maxAspect =
+    typeof options.maxAspect === 'number' && Number.isFinite(options.maxAspect)
+      ? options.maxAspect
+      : Number.POSITIVE_INFINITY;
   const byStride = new Map<number, { cls?: Float32Array; obj?: Float32Array; bbox?: Float32Array }>();
 
   for (const tensor of tensors) {
@@ -94,6 +113,9 @@ export function decodeYuNetOutputs(
       const width = Math.exp(bbox[offset + 2]) * stride;
       const height = Math.exp(bbox[offset + 3]) * stride;
       if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) continue;
+      // Geometric guard, before the (more expensive) clamp below.
+      const aspect = width / height;
+      if (aspect < minAspect || aspect > maxAspect) continue;
 
       const x = centerX - width / 2;
       const y = centerY - height / 2;

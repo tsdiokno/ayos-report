@@ -4,7 +4,9 @@ import {
   mapDetectBoxToSource,
   nonMaxSuppress,
   padAndClampBox,
+  planDetectFrames,
   planRedactionFrame,
+  translateBox,
 } from '@/lib/photoRedaction/geometry';
 import { decodeYuNetOutputs, sigmoid, type YuNetTensor } from '@/lib/photoRedaction/yunet';
 import { decodePlateOutputs, type PlateTensor } from '@/lib/photoRedaction/plates';
@@ -155,6 +157,18 @@ describe('YuNet output decoding', () => {
     // stride 16, prior 0 => row 0, col 0, centred at (8, 8) with a 16 px box.
     const coarse = boxes.find((candidate) => candidate.w === 16);
     expect(coarse?.x).toBeCloseTo(0, 5);
+  });
+
+  /**
+   * Redaction runs a lower score floor than tracking, so the geometric guard is what keeps a
+   * texture artefact from being blurred: YuNet's box axes are independent (`exp(dw)` by `exp(dh)`).
+   */
+  it('drops a wildly non-square box when a redaction aspect window is set', () => {
+    const wide = buildStride(8, { 9: { cls: 4, obj: 4, bbox: [0.5, 0.5, Math.log(4), 0] } });
+    expect(decodeYuNetOutputs(wide, frame, { scoreThreshold: 0.6 })).toHaveLength(1);
+    expect(
+      decodeYuNetOutputs(wide, frame, { scoreThreshold: 0.6, minAspect: 0.5, maxAspect: 2 })
+    ).toHaveLength(0);
   });
 });
 
@@ -326,6 +340,108 @@ describe('square detect frame (static-input detectors)', () => {
     expect(landscapeBox.y).toBeCloseTo(200, 3);
     expect(landscapeBox.w).toBeCloseTo(200, 3);
     expect(landscapeBox.h).toBeCloseTo(200, 3);
+  });
+});
+
+/**
+ * The coarse-to-fine frame plan. This is what makes the detector see the photo's own pixels: its
+ * frame is static 640 while the uploaded canvas is 1200, so a single whole-photo pass resamples a
+ * 20 px face to 10.7 px. Pinned here because a plan that misses a region — or that maps a crop with
+ * the whole-photo plan instead of its own — silently leaves a face unblurred.
+ */
+describe('coarse-to-fine frame plan', () => {
+  const source = { width: 1200, height: 900 };
+  const plan = (overrides: Partial<Parameters<typeof planDetectFrames>[1]> = {}) =>
+    planDetectFrames(source, {
+      maxPx: 640,
+      mode: 'square' as const,
+      gridMax: 2,
+      overlapRatio: 0.15,
+      ...overrides,
+    });
+
+  it('runs the whole photo first, then native crops over every corner of it', () => {
+    const frames = plan();
+    expect(frames).toHaveLength(5);
+
+    const [whole, ...crops] = frames;
+    expect(whole.crop).toEqual({ x: 0, y: 0, w: 1200, h: 900 });
+    expect(whole.plan.scale).toBeCloseTo(640 / 1200, 6);
+
+    for (const crop of crops) {
+      // Finer than the whole-photo pass, and never invented pixels.
+      expect(crop.plan.scale).toBeGreaterThan(whole.plan.scale * 1.5);
+      expect(crop.plan.scale).toBeLessThanOrEqual(1);
+    }
+
+    const { w: cropWidth, h: cropHeight } = crops[0].crop;
+    const xs = [...new Set(crops.map((crop) => crop.crop.x))].sort((a, b) => a - b);
+    const ys = [...new Set(crops.map((crop) => crop.crop.y))].sort((a, b) => a - b);
+    expect(xs[0]).toBe(0);
+    expect(ys[0]).toBe(0);
+    expect(xs[xs.length - 1] + cropWidth).toBeGreaterThanOrEqual(source.width);
+    expect(ys[ys.length - 1] + cropHeight).toBeGreaterThanOrEqual(source.height);
+    // ...with no gap at a seam: the overlap is what makes that true.
+    for (let index = 1; index < xs.length; index += 1) {
+      expect(xs[index]).toBeLessThan(xs[index - 1] + cropWidth);
+    }
+    for (let index = 1; index < ys.length; index += 1) {
+      expect(ys[index]).toBeLessThan(ys[index - 1] + cropHeight);
+    }
+  });
+
+  it('maps a crop detection back into whole-photo pixels', () => {
+    const frames = plan();
+    const crop = frames[frames.length - 1];
+    const mapped = translateBox(
+      mapDetectBoxToSource(
+        box({
+          x: crop.plan.offsetX,
+          y: crop.plan.offsetY,
+          w: crop.plan.scale * 10,
+          h: crop.plan.scale * 10,
+        }),
+        crop.plan
+      ),
+      crop.crop
+    );
+    expect(mapped.x).toBeCloseTo(crop.crop.x, 5);
+    expect(mapped.y).toBeCloseTo(crop.crop.y, 5);
+    expect(mapped.w).toBeCloseTo(10, 5);
+  });
+
+  it('collapses to the whole-photo pass when the photo already fits the frame', () => {
+    for (const small of [
+      { width: 500, height: 400 },
+      { width: 640, height: 480 },
+    ]) {
+      const frames = planDetectFrames(small, {
+        maxPx: 640,
+        mode: 'square',
+        gridMax: 2,
+        overlapRatio: 0.15,
+      });
+      expect(frames).toHaveLength(1);
+      expect(frames[0].crop).toEqual({
+        x: 0,
+        y: 0,
+        w: small.width,
+        h: small.height,
+      });
+    }
+  });
+
+  it('honours gridMax = 1, which is the pre-plan behaviour', () => {
+    expect(plan({ gridMax: 1 })).toHaveLength(1);
+  });
+
+  it('never upscales, including a portrait canvas', () => {
+    const frames = planDetectFrames(
+      { width: 900, height: 1200 },
+      { maxPx: 640, mode: 'square', gridMax: 2, overlapRatio: 0.15 }
+    );
+    expect(frames).toHaveLength(5);
+    for (const frame of frames) expect(frame.plan.scale).toBeLessThanOrEqual(1);
   });
 });
 

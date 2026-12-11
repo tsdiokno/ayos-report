@@ -73,8 +73,21 @@ automatic pass is the only redaction path.
   ONNX Runtime, and a frame of the wrong size would also misalign the decoder's prior grid. A
   dynamic-shape export would have to be re-probed and paired with `mode: 'fit'` before it replaces
   this artifact — do not swap the file without re-checking the input dims.
-- The model card documents a usable face range of roughly 10-300 px in-frame, which is why the face
-  pass runs at 640 and why an upload needs no larger frame.
+- The model card documents a usable face range of roughly 10-300 px in-frame, and that range is why
+  the pass runs at 640 **and** over native crops rather than at one bigger frame. A single 1024/1280
+  letterbox would push a close-up face past the 300 px ceiling, and a single 640 pass resamples the
+  1200 px upload to ~0.53x, which is where the small faces were being lost.
+- **The frame plan is coarse-to-fine, and the artifact stays the pinned one.** Detection used to see
+  the whole photo letterboxed into 640, i.e. at `640 / IMAGE_UPLOAD_MAX_PX` ≈ 0.53x — a 20 px face
+  arrived as 10.7 px. `planDetectFrames` (`lib/photoRedaction/geometry.ts`) now feeds the SAME
+  already-decoded working canvas twice: once whole (close-ups, still inside the model's in-frame
+  range) and then as up to 2x2 overlapping native crops (~0.93x, ~1.7x the linear detail), merged by
+  one per-kind NMS. No new weights, no second decode, no new session.
+  **Deliberately not the upstream `face_detection_yunet_2026may.onnx`**: that file is a dynamic-H/W
+  re-export built for OpenCV 5.x's ONNX Runtime engine, and trading an artifact this deployment has
+  verified end to end (session ladder, synthetic warm-up, signed attestation) for an unverified one
+  is the one trade a privacy guarantee must not make. The ledger line reports `passes=k/n`, so a
+  plan cut short by the budget is never mistaken for a complete scan.
 
 ## Gate 2 — plate detector (wired, not enabled)
 

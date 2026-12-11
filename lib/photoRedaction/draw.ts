@@ -61,7 +61,13 @@ export async function loadDrawableSource(source: Blob | HTMLCanvasElement): Prom
 
 /** Wraps an already-loaded `<img>` (the manual-redaction editor) without decoding it again. */
 
-/** Draws the source into a black letterboxed detect frame of the planned size. */
+/**
+ * Draws one detect pass into a black letterboxed frame of the planned size.
+ *
+ * `crop` selects the region of the source to rasterise: omitted for the whole-photo pass, set for
+ * a coarse-to-fine crop. The crop is taken from the SAME already-decoded drawable, so a pass never
+ * costs a decode and the source pixels are the photo's own at up to 1:1.
+ */
 export function buildLetterboxCanvas(
   image: CanvasImageSource,
   plan: {
@@ -71,7 +77,8 @@ export function buildLetterboxCanvas(
     contentHeight: number;
     offsetX: number;
     offsetY: number;
-  }
+  },
+  crop?: { x: number; y: number; w: number; h: number }
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = plan.frameWidth;
@@ -80,7 +87,21 @@ export function buildLetterboxCanvas(
   if (!ctx) throw new Error('Canvas context not available');
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, plan.offsetX, plan.offsetY, plan.contentWidth, plan.contentHeight);
+  if (crop) {
+    ctx.drawImage(
+      image,
+      crop.x,
+      crop.y,
+      crop.w,
+      crop.h,
+      plan.offsetX,
+      plan.offsetY,
+      plan.contentWidth,
+      plan.contentHeight
+    );
+  } else {
+    ctx.drawImage(image, plan.offsetX, plan.offsetY, plan.contentWidth, plan.contentHeight);
+  }
   return canvas;
 }
 

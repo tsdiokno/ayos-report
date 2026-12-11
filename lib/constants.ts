@@ -187,17 +187,55 @@ export const REDACTION_DETECT_ATTEMPTS = 2;
 // `REDACTION_FACE_MODEL_URL`. Detection resolution only — the stored photo keeps its own
 // IMAGE_UPLOAD_* budget and is the only thing that is uploaded.
 export const REDACTION_DETECT_MAX_PX = 640;
+// **Coarse-to-fine frame plan.** The detector's frame is 640, but the photo is decoded to
+// `IMAGE_UPLOAD_MAX_PX` (1200) and *that* canvas is what gets blurred, uploaded and analysed.
+// Feeding the whole canvas into one 640 square throws away ~47% of the linear detail (a 20 px
+// face arrives as 10.7 px, below what the model reliably fires on), which is why obvious faces
+// went undetected. The plan adds overlapping crops of that SAME already-decoded canvas, so a
+// face reaches the detector at ~1:1 — one detector, one decode, one session, no new artifact.
+//
+// Deliberately not a larger or dynamic-input export: the pinned 2023mar fp32 weights are the
+// ones this deployment has verified end to end (session ladder, synthetic warm-up, signed
+// attestation). A new artifact would trade a measured recall problem for an unmeasured runtime
+// one, on the device least able to absorb it.
+//
+// The whole-photo pass is always attempted first and never skipped: it owns the guarantee for
+// large/close faces (YuNet's usable range tops out around 300 px in-frame, so a native-scale
+// crop alone would start missing them), while the crops own the small ones.
+export const REDACTION_TILE_ENABLED = true;
+// Largest crop grid per axis. `2` => at most 2x2 native crops, i.e. 5 passes including the
+// whole-photo one. A 1200 px canvas needs exactly 2.
+export const REDACTION_TILE_GRID_MAX = 2;
+// 15% per axis, so a face on a seam between two crops is whole in at least one of them.
+export const REDACTION_TILE_OVERLAP_RATIO = 0.15;
+// A crop is only started while this much of the step's deadline remains, so a slow phone loses
+// the last crop (and says so in the ledger line) instead of losing the whole pass.
+export const REDACTION_TILE_MIN_BUDGET_MS = 400;
 // A Philippine plate is much smaller than a face on a street photo, so the plate pass needs a
 // finer frame than the face pass. Static-input detectors receive this as a square letterbox.
 export const REDACTION_PLATE_DETECT_MAX_PX = 1024;
 // Redaction canvas ceiling before compression re-sizes it; keeps peak RGBA memory bounded.
 // An over-budget detect pass draws at IMAGE_UPLOAD_MAX_PX instead of paying this ceiling.
 export const REDACTION_DRAW_MAX_PX = 1600;
-export const REDACTION_FACE_SCORE_THRESHOLD = 0.6;
+// Asymmetric on purpose. Redaction is not tracking: a false negative leaks a citizen's face,
+// while a false positive costs one blur patch whose size is already floored at
+// `REDACTION_FACE_MIN_PX`. YuNet scores `sqrt(sigmoid(cls) * sigmoid(obj))`, a compressed score
+// where a partial, profile or distant face routinely lands 0.35-0.55 — so the old 0.6 floor
+// discarded real faces before they ever reached the gate.
+export const REDACTION_FACE_SCORE_THRESHOLD = 0.45;
+// Lower still inside a native crop: a crop covers a fraction of the photo, so the same score is
+// a smaller absolute false-positive area, and a crop is where the small faces live.
+export const REDACTION_FACE_TILE_SCORE_THRESHOLD = 0.35;
 export const REDACTION_PLATE_SCORE_THRESHOLD = 0.4;
-export const REDACTION_FACE_NMS_IOU = 0.35;
+// Higher than the tracking default: adjacent faces in a crowd must not suppress each other.
+export const REDACTION_FACE_NMS_IOU = 0.45;
 export const REDACTION_PLATE_NMS_IOU = 0.45;
-export const REDACTION_MAX_BOXES = 32;
+// The frame plan produces candidates from every pass, so the cap is per kind after the merge.
+export const REDACTION_MAX_BOXES = 64;
+// YuNet's box is `exp(dw)*stride` by `exp(dh)*stride`: a wildly non-square one is a texture
+// artefact, and the lower score floors above would otherwise let it through.
+export const REDACTION_FACE_MIN_ASPECT = 0.5;
+export const REDACTION_FACE_MAX_ASPECT = 2;
 // Padding is expressed against the detected box, not in pixels, so one value works at every
 // resolution: a chin, hairline, or plate edge is covered without swallowing the photo.
 export const REDACTION_FACE_PAD_RATIO = 0.3;
