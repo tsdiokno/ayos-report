@@ -79,10 +79,10 @@ export const PhotoPreviewOverlay: React.FC<PhotoPreviewOverlayProps> = ({ overla
           </p>
         )}
         <Button
-          variant="surface"
+          variant="overlayOutline"
           size="sm"
           onClick={onAction}
-          className="mt-1 min-h-[40px] px-3.5 text-stone-950 shrink-0"
+          className="mt-1 min-h-[40px] px-3.5 shrink-0"
         >
           {overlay.action.label}
         </Button>

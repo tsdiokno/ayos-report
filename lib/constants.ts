@@ -433,6 +433,15 @@ export const FAILURE_REFERENCE_MAX_CHARS = 72;
 // (and the clipboard write stays small) even if a future stage starts recording more steps.
 export const FAILURE_MANIFEST_MAX_TRACE_ENTRIES = 12;
 
+// Bounded, silent check for a newer deployment (`components/BuildUpdateNotice.tsx`). A document
+// that outlived a deploy holds the previous build's chunk names; comparing `BUILD_ID` with
+// `/api/health` is what turns "this one view is broken" into a one-tap reload. Throttled per
+// session because the answer cannot change faster than a deploy, and raced against a timeout
+// because the whole point is to run on a phone that just woke up on a weak network.
+export const BUILD_CHECK_TIMEOUT_MS = 4_000;
+export const BUILD_CHECK_MIN_INTERVAL_MS = 60_000;
+
+
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-4-hydrogen';

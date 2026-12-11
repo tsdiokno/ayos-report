@@ -3,6 +3,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css'; // Global styles
+import { BuildUpdateNotice } from '@/components/BuildUpdateNotice';
 import { GeoFenceModal } from '@/components/GeoFenceModal';
 import { RedactionWarmup } from '@/components/RedactionWarmup';
 
@@ -54,6 +55,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
   return (
     <html lang="en" className={inter.variable}>
       <body className={`${inter.className} bg-stone-100 text-stone-950 min-h-screen antialiased`} suppressHydrationWarning>
+        <BuildUpdateNotice />
         {children}
         <GeoFenceModal />
         <RedactionWarmup />

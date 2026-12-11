@@ -9,6 +9,8 @@ import { FilterBar } from '@/components/FilterBar';
 import { ExploreEmptyState } from '@/components/ExploreEmptyState';
 import { InstallAppBanner } from '@/components/InstallAppBanner';
 import { AlertBanner } from '@/components/ModalPrimitives';
+import { AsyncView } from '@/components/AsyncView';
+import { ViewErrorBoundary } from '@/components/ViewErrorBoundary';
 
 const NearMeConsentModal = dynamic(
   () => import('@/components/NearMeConsentModal').then((m) => m.NearMeConsentModal),
@@ -19,10 +21,13 @@ const UploadModal = dynamic(
   () => import('@/components/UploadModal').then((m) => m.UploadModal),
   { ssr: false }
 );
-const ActivityHub = dynamic(
-  () => import('@/components/ActivityHub').then((m) => m.ActivityHub),
-  { ssr: false }
-);
+// The two views the tab switch swaps between, loaded lazily but retryably: `AsyncView` owns the
+// lazy so a retry is a real re-import, and `ViewErrorBoundary` keeps a failed view from taking the
+// rest of the app down (see components/AsyncView.tsx).
+const ActivityHubLoader = () =>
+  import('@/components/ActivityHub').then((m) => ({ default: m.ActivityHub }));
+const ExploreMapViewLoader = () =>
+  import('@/components/ExploreMapView').then((m) => ({ default: m.ExploreMapView }));
 const DropPinFilterModal = dynamic(
   () => import('@/components/DropPinFilterModal').then((m) => m.DropPinFilterModal),
   { ssr: false }
@@ -41,10 +46,6 @@ const FromDevelopersModal = dynamic(
 );
 const AgencyInquiryModal = dynamic(
   () => import('@/components/AgencyInquiryModal').then((m) => m.AgencyInquiryModal),
-  { ssr: false }
-);
-const ExploreMapView = dynamic(
-  () => import('@/components/ExploreMapView').then((m) => m.ExploreMapView),
   { ssr: false }
 );
 const InstallAppModal = dynamic(
@@ -92,6 +93,10 @@ export default function HomePage() {
   const [isFaqOpen, setIsFaqOpen] = useState(false);
   const [isFromDevelopersOpen, setIsFromDevelopersOpen] = useState(false);
   const [isAgencyInquiryOpen, setIsAgencyInquiryOpen] = useState(false);
+  // Bumped by a `ViewErrorBoundary` retry: the new key rebuilds the lazy view, which re-runs the
+  // import that failed (React.lazy would otherwise rethrow the cached rejection forever).
+  const [viewAttempt, setViewAttempt] = useState(0);
+  const handleRetryView = () => setViewAttempt((attempt) => attempt + 1);
 
   const systemStatus = useSystemStatus();
   const explore = useExploreFilters(reports);
@@ -241,62 +246,82 @@ export default function HomePage() {
               onDeletePreset={filterPresets.removePreset}
             />
 
-            {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (
-              viewMode === 'map' ? (
-                <ExploreMapView
-                  items={explore.filteredItems}
-                  geoFilter={explore.geoFilter}
-                  onSelectAgency={(agencyId) => {
-                    explore.setSelectedAgency(agencyId);
-                    setViewMode('list');
-                  }}
-                />
+            <ViewErrorBoundary
+              key={`explore-${viewAttempt}`}
+              label="explore"
+              attempt={viewAttempt}
+              onRetry={handleRetryView}
+            >
+              {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (
+                viewMode === 'map' ? (
+                  <AsyncView
+                    load={ExploreMapViewLoader}
+                    componentProps={{
+                      items: explore.filteredItems,
+                      geoFilter: explore.geoFilter,
+                      onSelectAgency: (agencyId: string) => {
+                        explore.setSelectedAgency(agencyId);
+                        setViewMode('list');
+                      },
+                    }}
+                  />
+                ) : (
+                  <div className="space-y-2.5 sm:space-y-4">
+                    {explore.filteredItems.map(({ report, distanceKm }, index) => (
+                      <ReportCard
+                        key={report.id}
+                        report={report}
+                        rankIndex={index}
+                        onUpvote={handleUpvote}
+                        onVoteFixed={handleVoteFixed}
+                        onToggleSave={handleToggleSave}
+                        distanceKm={distanceKm}
+                        onSelectAgency={(agencyId) => explore.setSelectedAgency(agencyId)}
+                      />
+                    ))}
+                  </div>
+                )
               ) : (
-                <div className="space-y-2.5 sm:space-y-4">
-                  {explore.filteredItems.map(({ report, distanceKm }, index) => (
-                    <ReportCard
-                      key={report.id}
-                      report={report}
-                      rankIndex={index}
-                      onUpvote={handleUpvote}
-                      onVoteFixed={handleVoteFixed}
-                      onToggleSave={handleToggleSave}
-                      distanceKm={distanceKm}
-                      onSelectAgency={(agencyId) => explore.setSelectedAgency(agencyId)}
-                    />
-                  ))}
-                </div>
-              )
-            ) : (
-              <ExploreEmptyState
-                isNearMeAwaitingLocation={explore.isNearMeAwaitingLocation}
-                nearMeStatus={explore.nearMeStatus}
-                activePreset={explore.activePreset}
-                savedCount={explore.savedCount}
-                geoFilter={explore.geoFilter}
-                totalReportsCount={reports.length}
-                onTriggerNativeGeolocation={explore.triggerNativeGeolocation}
-                onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
-                onSelectPreset={explore.handleSelectPreset}
-                onClearAllFilters={explore.handleClearAllFilters}
-                onOpenUploadModal={() => setIsUploadOpen(true)}
-              />
-            )}
+                <ExploreEmptyState
+                  isNearMeAwaitingLocation={explore.isNearMeAwaitingLocation}
+                  nearMeStatus={explore.nearMeStatus}
+                  activePreset={explore.activePreset}
+                  savedCount={explore.savedCount}
+                  geoFilter={explore.geoFilter}
+                  totalReportsCount={reports.length}
+                  onTriggerNativeGeolocation={explore.triggerNativeGeolocation}
+                  onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
+                  onSelectPreset={explore.handleSelectPreset}
+                  onClearAllFilters={explore.handleClearAllFilters}
+                  onOpenUploadModal={() => setIsUploadOpen(true)}
+                />
+              )}
+            </ViewErrorBoundary>
           </div>
         ) : (
-          <ActivityHub
-            reports={reports}
-            authoredReportIds={authoredReportIds}
-            activityEvents={activityEvents}
-            onExploreAll={() => {
-              setCurrentTab('explore');
-              explore.handleSelectPreset('all');
-            }}
-            onOpenReportModal={() => setIsUploadOpen(true)}
-            onUpvote={handleUpvote}
-            onToggleSave={handleToggleSave}
-            onVoteFixed={handleVoteFixed}
-          />
+          <ViewErrorBoundary
+            key={`activity-${viewAttempt}`}
+            label="activity"
+            attempt={viewAttempt}
+            onRetry={handleRetryView}
+          >
+            <AsyncView
+              load={ActivityHubLoader}
+              componentProps={{
+                reports,
+                authoredReportIds,
+                activityEvents,
+                onExploreAll: () => {
+                  setCurrentTab('explore');
+                  explore.handleSelectPreset('all');
+                },
+                onOpenReportModal: () => setIsUploadOpen(true),
+                onUpvote: handleUpvote,
+                onToggleSave: handleToggleSave,
+                onVoteFixed: handleVoteFixed,
+              }}
+            />
+          </ViewErrorBoundary>
         )}
       </main>
 

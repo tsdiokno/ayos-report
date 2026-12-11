@@ -11,6 +11,7 @@ export type ButtonVariant =
   | 'danger'
   | 'accent'
   | 'overlay'
+  | 'overlayOutline'
   | 'link';
 
 export type ButtonSize =
@@ -93,6 +94,8 @@ function resolveSurfaceClasses(
     danger: 'neu-danger text-white',
     accent: 'neu-accent text-white',
     overlay: 'neu-overlay backdrop-blur-xs',
+    /** Transparent over a dark surface (photo scrim): the lightest token, border only. */
+    overlayOutline: 'bg-transparent border border-stone-50/80 text-stone-50 backdrop-blur-xs',
   };
 
   if (active) {
