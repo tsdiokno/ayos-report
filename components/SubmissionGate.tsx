@@ -63,13 +63,14 @@ export const SubmissionGate: React.FC<SubmissionGateProps> = ({ gate, children }
         <>
           <p className="text-[11px] text-stone-500">
             Verified as <span className="font-bold text-stone-700">{gate.handle}</span>
-            <button
-              type="button"
+            <Button
+              variant="link"
+              size="inline"
               onClick={gate.reverify}
-              className="ml-2 underline font-semibold text-stone-600 "
+              className="ml-2 underline font-semibold"
             >
               Re-verify
-            </button>
+            </Button>
           </p>
           {children}
         </>

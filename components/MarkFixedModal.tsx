@@ -11,7 +11,7 @@ import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
-import { AlertBanner, ModalHeader, ModalBody, TerminalBlockCard } from './ModalPrimitives';
+import { AlertBanner, ModalHeader, ModalActions, ModalBody, TerminalBlockCard } from './ModalPrimitives';
 import { FailureReferenceLine } from './FailureReferenceLine';
 import {
   useMarkFixedForm,
@@ -284,7 +284,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
               </div>
             )}
 
-            <div className="pt-1 flex items-center gap-2.5">
+            <ModalActions>
               <Button
                 variant="default"
                 size="md"
@@ -317,7 +317,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                     : 'Submit as Fixed'}
                 </span>
               </Button>
-            </div>
+            </ModalActions>
             </SubmissionGate>
           </form>
         )}

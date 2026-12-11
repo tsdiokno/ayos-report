@@ -3,7 +3,7 @@
 import React from 'react';
 import { Navigation } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalActions } from './ModalPrimitives';
 import { APP_NAME } from '@/lib/brand';
 import { Button } from './Button';
 
@@ -45,7 +45,7 @@ export const NearMeConsentModal: React.FC<NearMeConsentModalProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 pt-1">
+          <ModalActions>
             <Button
               variant="default"
               size="md"
@@ -62,7 +62,7 @@ export const NearMeConsentModal: React.FC<NearMeConsentModalProps> = ({
             >
               Sure, I understand
             </Button>
-          </div>
+          </ModalActions>
         </div>
     </ModalShell>
   );

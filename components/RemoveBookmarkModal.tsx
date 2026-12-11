@@ -3,7 +3,7 @@
 import React from 'react';
 import { Bookmark } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalActions } from './ModalPrimitives';
 import { Button } from './Button';
 
 interface RemoveBookmarkModalProps {
@@ -46,7 +46,7 @@ export const RemoveBookmarkModal: React.FC<RemoveBookmarkModalProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 pt-1">
+          <ModalActions>
             <Button
               variant="default"
               size="md"
@@ -63,7 +63,7 @@ export const RemoveBookmarkModal: React.FC<RemoveBookmarkModalProps> = ({
             >
               Remove
             </Button>
-          </div>
+          </ModalActions>
         </div>
     </ModalShell>
   );

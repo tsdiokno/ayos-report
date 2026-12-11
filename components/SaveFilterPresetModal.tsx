@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Bookmark } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalActions } from './ModalPrimitives';
 import { Button } from './Button';
 import { FILTER_PRESET_LABEL_MAX_LENGTH } from '@/lib/filterPresets';
 
@@ -77,7 +77,7 @@ export const SaveFilterPresetModal: React.FC<SaveFilterPresetModalProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2.5 pt-1">
+        <ModalActions>
           <Button variant="default" size="md" onClick={onCancel} className="flex-1 filter-control-text text-stone-800 whitespace-nowrap">
             Cancel
           </Button>
@@ -90,7 +90,7 @@ export const SaveFilterPresetModal: React.FC<SaveFilterPresetModalProps> = ({
           >
             Save view
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </ModalShell>
   );

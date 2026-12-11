@@ -86,6 +86,7 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
     >
         {/* Modal Header */}
         <ModalHeader onClose={onClose} closeAriaLabel="Close details">
+          {/* eslint-disable-next-line no-restricted-syntax -- header uses tracking-tight, which ModalTitle cannot express */}
           <h2 id="details-modal-title" className="text-base font-bold text-stone-950 tracking-tight">
             Report Details
           </h2>

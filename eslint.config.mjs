@@ -22,7 +22,7 @@ export default defineConfig([
     ignores: ["components/Button.tsx"],
     rules: {
       "no-restricted-syntax": [
-        "warn",
+        "error",
         {
           selector: "JSXElement[openingElement.name.name='button']",
           message: "Use <Button> from components/Button",

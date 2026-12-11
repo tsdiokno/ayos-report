@@ -16,11 +16,14 @@ shell owns the panel; the four primitives own the rows, so no modal rewrites the
 | `ModalTitle` | `ModalPrimitives.tsx` | `icon?`, `iconClassName?` (default `text-yellow-600`), `children` | The icon + `h2` a self-naming sheet renders inside `ModalHeader`. It registers its own id with `ModalShell`, so never pass `ariaLabelledBy` alongside it. |
 | `ModalBody` | `ModalPrimitives.tsx` | `padding?: 'default' \| 'compact'`, `space?: 'none' \| 'xs' \| 'sm' \| 'md' \| 'lg'`, `tint?: 'none' \| 'muted'` (+ `HTMLAttributes`, no `className`) | The scrolling row between header and footer. It owns `overflow-y-auto` + `flex-1`; the props reproduce each sheet's padding (`p-4`/`p-3`), vertical rhythm and fill tint. |
 | `ModalFooter` | `ModalPrimitives.tsx` | `padding?: 'default' \| 'compact'`, `align?: 'between' \| 'end'`, `gap?: 'default' \| 'tight'` (+ `HTMLAttributes`, no `className`) | The bordered action row at the bottom of a sheet. It owns `shrink-0`, `bg-stone-50`, `border-t`; the props reproduce the status+action vs actions-only variants. |
+| `ModalActions` | `ModalPrimitives.tsx` | `children` (no `className`, no width or alignment props) | The Cancel/Confirm pair *inside* a sheet's body, under the copy it acts on. It owns `flex items-center gap-2.5 pt-1` and nothing else: each `Button` keeps its own `flex-1`, tone, `type` and `disabled`, so `MarkFixedModal`'s asymmetric pair stays asymmetric. Use `ModalFooter` instead when the actions belong in a bordered band at the bottom of the panel. |
 
-A sheet may only adopt `ModalBody` / `ModalFooter` once it has a screenshot baseline in
-`tests/`, because the rows are the part of a modal a screenshot measures. Sites still
-hand-rolling them (no baseline yet): `ReportDetailsModal`, `AgencyContactModal`,
-`upload/UploadSuccessView`.
+A sheet may only adopt a shared row once it has a screenshot baseline in `tests/`, because
+the rows are the part of a modal a screenshot measures. The five `ModalActions` sites are
+watched by their sheets' baselines (plus `near-me-consent-modal-mobile` for the phone
+branch); `upload/LocationPermissionModal` shares the class string but has none, so it stays
+hand-rolled until its `test.fixme` can be driven. Sites still hand-rolling body/footer rows
+(no baseline yet): `ReportDetailsModal`, `AgencyContactModal`, `upload/UploadSuccessView`.
 
 ## Cards
 

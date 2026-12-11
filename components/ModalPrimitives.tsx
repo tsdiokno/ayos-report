@@ -233,6 +233,27 @@ export const ModalFooter: React.FC<ModalFooterProps> = ({
   );
 };
 
+interface ModalActionsProps {
+  children: React.ReactNode;
+}
+
+/**
+ * The pair of actions inside a sheet's *body*, under the copy it acts on.
+ *
+ * `ModalFooter` is the bordered band at the bottom of the panel; a short confirm sheet
+ * instead renders its Cancel/Confirm pair in the flow of the question, so the buttons
+ * follow the copy rather than sitting in a separate row. `pt-1` is owned here because it
+ * is that separation at every adopting site, and a `className` slot is how these rows
+ * drifted in the first place.
+ *
+ * Child widths stay with the children: four sheets give both halves `flex-1` for an
+ * equal pair, `MarkFixedModal` deliberately does not (Cancel hugs its label, Submit
+ * grows), so the row never touches the buttons it wraps.
+ */
+export const ModalActions: React.FC<ModalActionsProps> = ({ children }) => {
+  return <div className="flex items-center gap-2.5 pt-1">{children}</div>;
+};
+
 interface AlertBannerProps {
   /** User-facing cause copy. Technical diagnostics never render here: see
    * `components/FailureReferenceLine.tsx` for the one copyable reference row. */

@@ -102,6 +102,10 @@ export const AddressSearchBar: React.FC<AddressSearchBarProps> = ({
             aria-hidden="true"
           />
         ) : query ? (
+          // The clear affordance is a padding-sized `p-1.5` box around the 16 px icon with a flat
+          // `active:bg-stone-200` pressed fill; no Button variant carries the stone-500 tone or that
+          // fill, its icon sizes are fixed `p-0` boxes, and `link` skips the shape classes.
+          // eslint-disable-next-line no-restricted-syntax -- clear affordance: text-stone-500 + active:bg-stone-200 + padding-sized box exist in no Button variant
           <button
             type="button"
             onClick={onClear}
@@ -127,6 +131,7 @@ export const AddressSearchBar: React.FC<AddressSearchBarProps> = ({
               role="option"
               aria-selected={index === activeIndex}
             >
+              {/* eslint-disable-next-line no-restricted-syntax -- role="option" row must stay a plain full-width button */}
               <button
                 type="button"
                 onClick={() => {

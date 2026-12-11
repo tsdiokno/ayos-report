@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader } from './ModalPrimitives';
+import { ModalHeader, ModalActions } from './ModalPrimitives';
 import { Button } from './Button';
 import { DELETE_FILTER_PRESET_COOLDOWN_SECONDS } from '@/lib/constants';
 
@@ -60,7 +60,7 @@ export const DeleteFilterPresetModal: React.FC<DeleteFilterPresetModalProps> = (
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 pt-1">
+        <ModalActions>
           <Button
             variant="default"
             size="md"
@@ -79,7 +79,7 @@ export const DeleteFilterPresetModal: React.FC<DeleteFilterPresetModalProps> = (
           >
             {isConfirmEnabled ? 'Delete view' : `Delete view (${secondsLeft})`}
           </Button>
-        </div>
+        </ModalActions>
       </div>
     </ModalShell>
   );
