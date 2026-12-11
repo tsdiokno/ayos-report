@@ -776,4 +776,248 @@ test.describe('tone status cards', () => {
   });
 });
 
+/**
+ * Status pill coverage (`PROPOSALS-2.md` §6.3, `TRIAGE.md` Tier B #3).
+ *
+ * The read-only tonal label was never in frame: `FixedStatusPill` renders in feed cards and in
+ * the details sheet's heading, and the three `LocationMapPicker` pins only appear on the bare
+ * picker (no sheet ever captured them). Each test pins the pill's whole class set and its
+ * `span`-only shape, because a ~40 × 20 px element is too small for `maxDiffPixels: 60` to be
+ * the real contract.
+ *
+ * The per-site differences the extraction must keep are visible here: the two `Fixed` tones
+ * (`bg-stone-100` in the feed, `bg-stone-50` on the details surface), the two font sizes a
+ * captured site uses (`text-xs` and `text-[11px]`), and the two radii in use
+ * (`rounded-full` for `Fixed`, `rounded-md` for the badges).
+ *
+ * The `warning` ("Move map into PH") pin is not reachable from the drop-pin surface — it needs
+ * `requiresExplicitPin`, which only the photo-verified fix/upload forms pass — and the
+ * `UploadModal` agency badge needs a staged, redacted, vision-analysed photo. Neither has a
+ * baseline here; both keep their exact class strings in the source.
+ */
+
+/**
+ * The pill shell every `Fixed` site shares. The fill token is appended per site so the
+ * `muted` / `surface` decision stays visible in the test instead of hiding inside a helper.
+ */
+const FIXED_PILL_BASE =
+  'inline-flex items-center align-middle relative -top-px px-2 py-0.5 mr-2 rounded-full border border-stone-200 text-positive-600 font-bold text-xs leading-none';
+
+/**
+ * A read-only label has no role, no tab stop and no handler: a pill that gained any of them
+ * would be a control a screenshot could not tell apart from the label it replaced.
+ */
+async function expectInertLabel(pill: Locator): Promise<void> {
+  await expect
+    .poll(() =>
+      pill.evaluate((element) =>
+        [element.tagName, element.getAttribute('role'), element.getAttribute('tabindex')]
+          // `join` would turn a missing attribute into an empty string, which reads like one.
+          .map((value) => value ?? 'none')
+          .join('|')
+      )
+    )
+    .toBe('SPAN|none|none');
+}
+
+/**
+ * The seeded feed has exactly one fixed report (`2J5Q9Y`: 4 fix votes + 2 photo proofs = 14
+ * points, clearing `computeResolutionStatus`'s strong-photo quorum). It sorts last under the
+ * default `recent` order, so the card is located by the heading the pill prefixes, never by
+ * position. `getByText('Fixed')` alone is not enough: every card's "Is this issue fixed?"
+ * button renders the same word inside its own label.
+ */
+async function openFixedReportCard(page: Page): Promise<Locator> {
+  await openExplore(page);
+  // The pill and the readout are adjacent spans, so the heading's *text content* is
+  // "FixedAmang …"; the accessible name inserts the space that makes this readable.
+  const heading = page.getByRole('heading', { level: 2, name: /^Fixed\s/ });
+  await expect(heading).toHaveCount(1);
+  const card = heading.locator('xpath=ancestor::article');
+  await expect(card).toHaveCount(1);
+  return card;
+}
+
+/**
+ * Answers the existing reverse-geocode proxy with a canned address. The pin pills turn on
+ * `isInPhilippines`, which only the geocoder supplies — and panning the map across a national
+ * border is not a gesture this suite can make deterministically.
+ */
+async function mockReverseGeocode(page: Page, address: Record<string, unknown>): Promise<void> {
+  await page.route('**/api/geo/reverse**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, address }),
+    })
+  );
+}
+
+const OUTSIDE_PH_ADDRESS = {
+  street: 'Market Street',
+  barangay: '',
+  city: '',
+  province: '',
+  regionId: '',
+  countryCode: 'us',
+  countryName: 'United States',
+  isInPhilippines: false,
+  formattedAddress: 'Market Street, San Francisco, United States',
+  roadClass: 'unknown',
+  source: 'osm_nominatim',
+  adminSource: 'unknown',
+};
+
+const IN_PH_ADDRESS = {
+  street: 'Rizal Avenue',
+  barangay: 'Poblacion',
+  city: 'Makati City',
+  province: 'Metro Manila',
+  regionId: '1300000000',
+  region: 'National Capital Region',
+  countryCode: 'ph',
+  countryName: 'Philippines',
+  isInPhilippines: true,
+  formattedAddress: 'Rizal Avenue, Brgy. Poblacion, Makati City',
+  roadClass: 'primary',
+  source: 'osm_nominatim',
+  adminSource: 'unknown',
+};
+
+/** The bare picker sheet: the only surface whose `LocationMapPicker` has no `requiresExplicitPin`. */
+async function openDropPinSheet(page: Page): Promise<Locator> {
+  await openExplore(page);
+  await openNearMePinPrompt(page);
+  await page.getByRole('button', { name: 'Drop a pin' }).click();
+  await expect(page.getByRole('dialog', { name: 'Drop a Pin' })).toBeVisible();
+  return dialog(page);
+}
+
+
+async function assertFeedFixedPill(page: Page, screenshot: string): Promise<void> {
+  const card = await openFixedReportCard(page);
+  // The pill is the heading's first `span`; the location readout is the second.
+  const pill = card.locator('h2 > span').first();
+  await expect(pill).toHaveText('Fixed');
+  await expectClassSet(pill, `${FIXED_PILL_BASE} bg-stone-100`);
+  await expectInertLabel(pill);
+  // It decorates the card's own affordance: inside the heading and behind the "View details"
+  // button, so it must never become a second control of its own.
+  await expect(pill.locator('xpath=ancestor::h2')).toHaveCount(1);
+  await expect(pill.locator('xpath=ancestor::button')).toHaveCount(1);
+
+  await expect(pill).toHaveScreenshot(screenshot);
+
+  // The pill is not a nested control: clicking it still opens the report it labels.
+  await pill.click();
+  await expect(dialog(page)).toBeVisible();
+}
+
+async function assertReportDetailsPill(page: Page, screenshot: string): Promise<void> {
+  const card = await openFixedReportCard(page);
+  await card.getByRole('button', { name: /^View details for/ }).first().click();
+
+  // The details sheet's heading carries the same pill ahead of its location readout.
+  const pill = dialog(page).locator('h3 > span').first();
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveText('Fixed');
+  await expectClassSet(pill, `${FIXED_PILL_BASE} bg-stone-50`);
+  await expectInertLabel(pill);
+
+  // The heading owns the row: the pill is its first child and the location readout follows it.
+  await expect(pill.locator('xpath=ancestor::h3')).toHaveCount(1);
+  await expect
+    .poll(() => pill.evaluate((element) => element.parentElement?.firstElementChild === element))
+    .toBe(true);
+  await expect(pill.locator('xpath=following-sibling::span[1]')).toHaveCount(1);
+
+  await expect(pill).toHaveScreenshot(screenshot);
+}
+
+async function assertPinDangerPill(page: Page, screenshot: string): Promise<void> {
+  await mockReverseGeocode(page, OUTSIDE_PH_ADDRESS);
+  await openDropPinSheet(page);
+
+  const pill = dialog(page).getByText('Outside Philippines', { exact: true });
+  await expect(pill).toBeVisible();
+  await expectClassSet(
+    pill,
+    'text-[11px] font-black text-white bg-danger px-2 py-0.5 rounded-md flex items-center gap-1'
+  );
+  await expectInertLabel(pill);
+  // The warning glyph is a decoration before the label, not a nested control.
+  await expect(pill.locator(':scope > svg')).toHaveCount(1);
+  await expect(pill.locator(':scope > svg')).toHaveClass(/w-3 h-3/);
+  // It sits in the picker's header row, next to the "Location Pin" label.
+  await expect(pill.locator('xpath=parent::div')).toHaveClass('flex items-center gap-2');
+
+  await expect(pill).toHaveScreenshot(screenshot);
+}
+
+async function assertPinPositivePill(page: Page, screenshot: string): Promise<void> {
+  await mockReverseGeocode(page, IN_PH_ADDRESS);
+  await openDropPinSheet(page);
+
+  // "Pinned in PH" confirms a pin the picker attributes to the citizen, so it only appears
+  // after a move: nudge the map with the keyboard (a drag would have to cross the tile canvas).
+  await dialog(page).locator('.leaflet-container').focus();
+  await page.keyboard.press('ArrowRight');
+
+  const pill = dialog(page).getByText('Pinned in PH', { exact: true });
+  await expect(pill).toBeVisible();
+  await expectClassSet(
+    pill,
+    'text-[11px] font-black text-white bg-positive px-2 py-0.5 rounded-md flex items-center gap-1 animate-in fade-in duration-150'
+  );
+  await expectInertLabel(pill);
+  await expect(pill.locator(':scope > svg')).toHaveCount(1);
+  await expect(pill.locator(':scope > svg')).toHaveClass(/w-3 h-3 stroke-\[3\]/);
+  await expect(pill.locator('xpath=parent::div')).toHaveClass('flex items-center gap-2');
+
+  // The confirmation owns a 2.2 s timer (`LocationMapPicker`'s `justSaved`): capture it now.
+  await expect(pill).toHaveScreenshot(screenshot);
+}
+
+test.describe('status pills', () => {
+  test('feed/fixed-pill', async ({ page }) => {
+    await assertFeedFixedPill(page, 'feed-fixed-pill.png');
+  });
+
+  test('report-details/pills', async ({ page }) => {
+    await assertReportDetailsPill(page, 'report-details-pills.png');
+  });
+
+  test('drop-pin/pin-pills-danger', async ({ page }) => {
+    await assertPinDangerPill(page, 'drop-pin-pin-pills-danger.png');
+  });
+
+  test('drop-pin/pin-pills-positive', async ({ page }) => {
+    await assertPinPositivePill(page, 'drop-pin-pin-pills-positive.png');
+  });
+});
+
+/**
+ * The same four states at 390 × 844: the pills carry no `sm:` branch, but the sheets and cards
+ * they sit in do (bottom sheet geometry, the row's wrapping), so the surrounding layout only
+ * renders at this viewport.
+ */
+test.describe('status pills (mobile)', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('feed/fixed-pill@mobile', async ({ page }) => {
+    await assertFeedFixedPill(page, 'feed-fixed-pill-mobile.png');
+  });
+
+  test('report-details/pills@mobile', async ({ page }) => {
+    await assertReportDetailsPill(page, 'report-details-pills-mobile.png');
+  });
+
+  test('drop-pin/pin-pills-danger@mobile', async ({ page }) => {
+    await assertPinDangerPill(page, 'drop-pin-pin-pills-danger-mobile.png');
+  });
+
+  test('drop-pin/pin-pills-positive@mobile', async ({ page }) => {
+    await assertPinPositivePill(page, 'drop-pin-pin-pills-positive-mobile.png');
+  });
+});
 
