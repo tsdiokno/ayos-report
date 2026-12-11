@@ -3,6 +3,7 @@
 import React from 'react';
 import { MapPin } from 'lucide-react';
 import { FixLikelihoodAssessment } from '@/lib/fixVerification';
+import { ToneStatusCard } from '../ToneStatusCard';
 
 interface FixLikelihoodBannerProps {
   isInferringGeo: boolean;
@@ -33,8 +34,9 @@ export const FixLikelihoodBanner: React.FC<FixLikelihoodBannerProps> = ({
         };
 
   return (
-    <div
-      className={`p-3 rounded-xl border text-xs space-y-1.5 transition-colors ${likelihoodTone.container}`}
+    <ToneStatusCard
+      toneClassName={likelihoodTone.container}
+      className="transition-colors"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-bold min-w-0">
@@ -55,6 +57,6 @@ export const FixLikelihoodBanner: React.FC<FixLikelihoodBannerProps> = ({
       {!isInferringGeo && assessment.reasons.length > 0 && (
         <div className="text-[11px] opacity-90">{assessment.reasons.join(' · ')}</div>
       )}
-    </div>
+    </ToneStatusCard>
   );
 };

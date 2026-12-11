@@ -21,6 +21,7 @@ import {
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { SubmissionGate } from './SubmissionGate';
 import { Button } from './Button';
+import { ToneStatusCard } from './ToneStatusCard';
 
 interface MarkFixedModalProps {
   isOpen: boolean;
@@ -199,17 +200,17 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
 
               {form.requiresExplicitFixPin && (
                 <div className="space-y-2.5 pt-1">
-                  <div
-                    className={`p-3 rounded-xl border text-xs space-y-1 ${
+                  <ToneStatusCard
+                    toneClassName={
                       form.hasUserPinnedFixInPh && form.isFixPinInPh
                         ? 'bg-positive-50 border-positive-300 text-positive-900'
                         : form.flaggedFixMetaStatus === 'outside_ph'
                         ? 'bg-danger-50 border-danger-200 text-danger-900'
                         : 'bg-yellow-50 border-yellow-300 text-yellow-950'
-                    }`}
-                  >
-                    <div className="font-bold">
-                      {form.flaggedFixMetaStatus === 'outside_ph'
+                    }
+                    space="tight"
+                    title={
+                      form.flaggedFixMetaStatus === 'outside_ph'
                         ? `Photo metadata is outside the Philippines${
                             form.flaggedFixCoords
                               ? ` (${formatCoordPair(
@@ -218,14 +219,15 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                                 )})`
                               : ''
                           }`
-                        : 'No location metadata found in this photo'}
-                    </div>
+                        : 'No location metadata found in this photo'
+                    }
+                  >
                     <p className="text-[11px] opacity-90 leading-snug">
                       {form.hasUserPinnedFixInPh && form.isFixPinInPh
                         ? 'Location confirmed inside the Philippines.'
                         : 'If this is a legitimate photo of the fix, pin its Philippine location on the map below.'}
                     </p>
-                  </div>
+                  </ToneStatusCard>
 
                   <LocationMapPicker
                     initialCoordinates={form.reportAnchorCoords}
