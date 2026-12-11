@@ -38,7 +38,7 @@ export const PhotoPreviewFrame: React.FC<PhotoPreviewFrameProps> = ({
   return (
     <div
       aria-busy={isBusy}
-      className={`relative w-full aspect-[16/9] rounded-xl overflow-hidden bg-stone-50 flex items-center justify-center border ${
+      className={`relative w-full aspect-square rounded-xl overflow-hidden bg-stone-50 flex items-center justify-center border ${
         hasError && !isBusy ? 'border-danger' : 'border-stone-200'
       }`}
     >
