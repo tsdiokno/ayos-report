@@ -12,6 +12,10 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
  * Preconditions of the baselines: the dev server (`pnpm dev`) with demo seed data
  * and Turnstile unconfigured, i.e. a stock `.env.local`. A configured Turnstile
  * site key adds the verification step to `MarkFixedModal`'s gate.
+ *
+ * The `surface cards` describes at the end of this file guard the shared card shell
+ * (`TRIAGE.md` Tier B #1) at the sites that had no baseline at all, including one
+ * phone viewport for the `rounded-none … border-y` branch.
  */
 
 const dialog = (page: Page): Locator => page.getByRole('dialog');
@@ -363,6 +367,184 @@ test.describe('cancel / confirm footer modals', () => {
   test.fixme('LocationPermissionModal', async ({ page }) => {
     // TODO: drive the phone-camera capture described above, then assert the sheet.
     await expect(dialog(page)).toHaveScreenshot('location-permission-modal.png');
+  });
+});
+
+
+/**
+ * Surface-card coverage (`TRIAGE.md` Tier B #1).
+ *
+ * The nine `SurfaceCard` sites share one shell string that no baseline captured: the
+ * mobile half (`rounded-none`, `border-y` below `sm`) had no viewport at all, and no test
+ * rendered the feed, the activity log, the map panel or an empty state. Each test pins the
+ * exact class set *and* screenshots the settled element, because `maxDiffPixels: 60` hides
+ * a shade change while the class attribute is the real contract.
+ *
+ * Preconditions: the same dev server with demo seed data as the modal suite. Card copy and
+ * order come from the seeded database, so a re-seed changes these baselines by design.
+ */
+const SURFACE_CARD_BASE =
+  'w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs border-y sm:border border-stone-200';
+
+/**
+ * `ReportCard` renders its photo at `aspect-[4/3]` until the image's `onLoad` measures it
+ * and switches to `aspect-[3/4]` for a portrait capture. The photo is `loading="lazy"`, so
+ * a screenshot taken before that commit captures the placeholder shape and never the card
+ * a citizen sees. Wait for the decode *and* for the frame to match the decoded orientation.
+ */
+async function expectFeedPhotoSettled(card: Locator): Promise<void> {
+  const image = card.locator('img').first();
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() =>
+      image.evaluate((element) =>
+        element instanceof HTMLImageElement && element.complete && element.naturalWidth > 0
+          ? 'decoded'
+          : 'pending'
+      )
+    )
+    .toBe('decoded');
+  await expect
+    .poll(() =>
+      image.evaluate((element) => {
+        if (!(element instanceof HTMLImageElement)) return false;
+        const aspect =
+          element.naturalWidth >= element.naturalHeight ? 'aspect-[4/3]' : 'aspect-[3/4]';
+        return element.parentElement?.classList.contains(aspect) ?? false;
+      })
+    )
+    .toBe(true);
+}
+
+test.describe('surface cards', () => {
+  test('feed/report-card', async ({ page }) => {
+    await openExplore(page);
+    const card = page.locator('main article').first();
+    await expect(card).toBeVisible();
+    await expectFeedPhotoSettled(card);
+    await expectClassSet(card, `${SURFACE_CARD_BASE} transition-all flex flex-col justify-between`);
+    await expect(card).toHaveScreenshot('feed-report-card.png');
+
+    // The shell is the card's root, so its own affordances must still live inside it: a
+    // wrapper that ate the props would leave the card looking identical but inert.
+    await card.getByRole('button', { name: 'Save report' }).click();
+    await expect(card.getByRole('button', { name: 'Remove report from Saved' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  test('empty-state/card', async ({ page }) => {
+    await openExplore(page);
+    // A search with no hits is the only no-results state reachable without changing the
+    // seeded database, and it keeps the "no reports yet" branch out of the comparison.
+    await page.getByPlaceholder(/Search ID/).fill('zzzz-no-such-report');
+    // Level 3 is part of the card's anatomy: the title is the `h3` the card owns.
+    const heading = page.getByRole('heading', {
+      level: 3,
+      name: 'No reports match these filters',
+    });
+    await expect(heading).toBeVisible();
+    const card = heading.locator('..').locator('..');
+    // This is the one shell site that does **not** carry `overflow-hidden` today: a
+    // one-token deviation from the other eight, pinned literally here so the extraction
+    // cannot quietly add it (adding it is a separate, pixel-neutral fix).
+    await expectClassSet(
+      card,
+      'w-full bg-stone-50 rounded-none sm:rounded-xl p-10 text-center space-y-2.5 shadow-2xs border-y sm:border border-stone-200'
+    );
+    // The action is a child of the card, not a sibling: the extraction must keep it there.
+    const clear = card.getByRole('button', { name: 'Clear Filters' });
+    await expect(clear).toBeVisible();
+    await expect(card).toHaveScreenshot('empty-state-card.png');
+
+    // Clearing all filters resets the query, so the feed comes back through this button.
+    await clear.click();
+    await expect(heading).toBeHidden();
+    await expect(page.locator('main article').first()).toBeVisible();
+  });
+});
+
+test.describe('surface cards (mobile)', () => {
+  // 390 × 844 is the phone the `rounded-none … border-y` half of the card exists for:
+  // above `sm` the same element gains `rounded-xl` and a full border, so only this
+  // viewport renders the branch the feed and the activity log actually ship to phones.
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('feed/list-shell@mobile', async ({ page }) => {
+    await openExplore(page);
+    const shell = page.getByRole('region', { name: 'Explore Reports Omnibar' });
+    await expectClassSet(shell, `${SURFACE_CARD_BASE} transition-all p-3.5 sm:p-4 space-y-3`);
+
+    // The edge-to-edge treatment no desktop screenshot can see: side borders and the
+    // radius are gone, the top border stays.
+    await expect(shell).toHaveCSS('border-top-width', '1px');
+    await expect(shell).toHaveCSS('border-left-width', '0px');
+    await expect(shell).toHaveCSS('border-top-left-radius', '0px');
+
+    // The footer's view toggle lives inside the shell, so its pressed state is reachable
+    // from here without opening a sheet.
+    const viewToggle = shell.getByRole('group', { name: 'Explore view mode' });
+    await expect(viewToggle.getByRole('button', { name: 'List' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(shell).toHaveScreenshot('feed-list-shell-mobile.png');
+  });
+
+  test('activity-hub/log-card@mobile', async ({ page }) => {
+    await openExplore(page);
+    // A bookmark is the only activity a fresh browser context can create without a
+    // submission gate or geolocation, and it is ungated by design.
+    await page.getByRole('button', { name: 'Save report' }).first().click();
+    await page
+      .getByRole('navigation', { name: 'Primary Navigation Dock' })
+      .getByRole('button', { name: 'Activity' })
+      .click();
+    await expect(page.getByRole('heading', { name: 'Your Activity' })).toBeVisible();
+
+    const entry = page.getByRole('button', { name: /You saved a bookmark on/ });
+    await expect(entry).toHaveCount(1);
+    const logCard = entry.locator('..');
+    await expectClassSet(logCard, `${SURFACE_CARD_BASE} divide-y divide-stone-200/80`);
+    // The handle line above the list is a random `word-nnnnnn` per browser context, so it
+    // can wrap to a different line count and leave the list on a fractional Y offset — the
+    // clipped height then rounds to 83 or 84 px between runs. Align the row to the viewport
+    // top (the header is not sticky) so the clip starts on a whole pixel; the card's own box
+    // is what the baseline records, and the handle is never in frame.
+    await logCard.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+    // The timestamp is relative age plus the local clock ("just now (07:12 pm, Dec 11,
+    // 2026)"), so it can never be part of a baseline. Everything else is seeded.
+    await expect(logCard).toHaveScreenshot('activity-hub-log-card-mobile.png', {
+      mask: [entry.locator('p.tabular-nums')],
+    });
+
+    // The row is still the button that opens the report it names.
+    await entry.click();
+    await expect(dialog(page)).toBeVisible();
+  });
+});
+
+test.describe('surface cards (map)', () => {
+  test('explore-map/panel', async ({ page }) => {
+    await openExplore(page);
+    await page
+      .getByRole('group', { name: 'Explore view mode' })
+      .getByRole('button', { name: 'Map' })
+      .click();
+    const mapContainer = page.locator('.leaflet-container');
+    await expect(mapContainer).toBeVisible();
+    const panel = mapContainer.locator('..');
+    await expectClassSet(panel, `relative ${SURFACE_CARD_BASE}`);
+
+    // The map is the panel's direct child: the cooperative-gesture wrapper resolves the
+    // panel by that relationship, so an extra wrapper would silently disable the hint.
+    await expect(panel.locator(':scope > .leaflet-container')).toHaveCount(1);
+    await expect(mapContainer).toHaveCount(1);
+    // The tile canvas is network content; the panel's frame and sizing are ours.
+    await expect(panel).toHaveScreenshot('explore-map-panel.png', {
+      mask: [mapContainer],
+    });
   });
 });
 
