@@ -254,6 +254,7 @@ export function useUploadReportForm({
     roadClass: ReverseGeocodeRoadClass;
     roadType?: string;
     hasUserPinnedInPh: boolean;
+    isCommitted: boolean;
   }
 
   /**
@@ -1605,10 +1606,14 @@ export function useUploadReportForm({
             roadClass,
             roadType,
             hasUserPinnedInPh,
+            isCommitted: isLocationCommitted,
           }
         : null
     );
     setIsEditingLocation(true);
+    // Opening the drawer un-commits: whatever the citizen moves from here is a draft until they
+    // confirm again (or cancel back to the snapshot), so an edit can never post itself.
+    setIsLocationCommitted(false);
   };
 
   /**
@@ -1619,6 +1624,8 @@ export function useUploadReportForm({
     setIsLocationCommitted(true);
     setIsEditingLocation(false);
     setLocationSnapshot(null);
+    // A "confirm the pin" rejection is answered by this click, so its banner must not outlive it.
+    if (isMapPinInPh && (submitError || validationFailure)) clearValidationErrors();
   };
 
   /** Restores the snapshot taken at open; only offered when one exists (never in manual_pin). */
@@ -1641,6 +1648,7 @@ export function useUploadReportForm({
     setRoadClass(snapshot.roadClass);
     setRoadType(snapshot.roadType);
     setHasUserPinnedInPh(snapshot.hasUserPinnedInPh);
+    setIsLocationCommitted(snapshot.isCommitted);
     applyDeterministicAgency(category, {
       lat: snapshot.coordinates.lat,
       lng: snapshot.coordinates.lng,
@@ -1901,6 +1909,7 @@ export function useUploadReportForm({
       mapCoordinates,
       requiresExplicitPhPin,
       hasUserPinnedInPh,
+      isLocationCommitted,
       metadataStatus: detectedLocationMeta?.metadataStatus,
       description,
       isTurnstileMissingInProd,

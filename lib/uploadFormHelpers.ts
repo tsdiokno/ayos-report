@@ -321,6 +321,12 @@ export function validateUploadPreSubmit(params: {
   mapCoordinates: { lat: number; lng: number };
   requiresExplicitPhPin: boolean;
   hasUserPinnedInPh: boolean;
+  /**
+   * Whether the pin on screen is the one the citizen stands behind (`lib/reportLocationDisclosure.ts`):
+   * an acquisition that arrived with the photo, or the drawer's explicit `Confirm`. A pin that was
+   * only moved or search-picked is a draft, so it cannot be posted unconfirmed.
+   */
+  isLocationCommitted: boolean;
   metadataStatus?: PhotoLocationMetadata['metadataStatus'];
   description: string;
   isTurnstileMissingInProd: boolean;
@@ -342,6 +348,7 @@ export function validateUploadPreSubmit(params: {
     mapCoordinates,
     requiresExplicitPhPin,
     hasUserPinnedInPh,
+    isLocationCommitted,
     metadataStatus,
     description,
     isTurnstileMissingInProd,
@@ -375,6 +382,15 @@ export function validateUploadPreSubmit(params: {
         metadataStatus === 'outside_ph'
           ? 'Photo metadata is outside the Philippines. Tap or drag the map pin inside the Philippines to confirm.'
           : 'Photo has no GPS metadata. Tap or drag the map pin inside the Philippines to verify its location.',
+    };
+  }
+  if (!isLocationCommitted) {
+    return {
+      ok: false,
+      stage: 'pre_submit_location',
+      stageLabel: VALIDATION_STAGE_LABELS.pre_submit_location,
+      message:
+        'Confirm the location pin before posting. Tap "Confirm Location" to accept where the pin sits, or adjust it first.',
     };
   }
 
