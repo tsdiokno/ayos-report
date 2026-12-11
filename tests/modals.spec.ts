@@ -16,6 +16,11 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
  * The `surface cards` describes at the end of this file guard the shared card shell
  * (`TRIAGE.md` Tier B #1) at the sites that had no baseline at all, including one
  * phone viewport for the `rounded-none … border-y` branch.
+ *
+ * Two passes live in this file. The always-on one is the contract that keeps a refactor reusing
+ * the shared components — the class-set pins, the computed-style readbacks, the structure and
+ * handler assertions — and it holds on any machine. The pixel pass is opt-in
+ * (`VISUAL_BASELINES=1`, see `expectScreenshot`) because text rasterisation is host-dependent.
  */
 
 const dialog = (page: Page): Locator => page.getByRole('dialog');
@@ -101,6 +106,39 @@ async function expectActionRow(page: Page): Promise<Locator> {
   return row;
 }
 
+/**
+ * The pixel guard, which is opt-in.
+ *
+ * Everything else in this file is what keeps a refactor honest: the class-set pins fail the
+ * moment a site retypes the shared component's string instead of reusing it, the computed-style
+ * readbacks prove the tokens are live, and the structure/behaviour assertions fail when a row
+ * moves or a control stops working. All of that is machine-independent.
+ *
+ * A screenshot cannot make that claim. Glyph rasterisation is the host's: the Inter bytes are
+ * fetched at compile time (`next/font/google`, no cached blob) and the platform owns
+ * anti-aliasing, so the same commit on another machine paints the same layout at a different
+ * sub-pixel phase — hundreds of text pixels over `maxDiffPixels`, with no code change at all.
+ * Comparing by default turns a refactor guard into a machine-dependent red build, which teaches
+ * everyone to ignore it.
+ *
+ * So the baseline pass is opt-in: `VISUAL_BASELINES=1 pnpm test:visual` (PowerShell:
+ * `$env:VISUAL_BASELINES='1'; pnpm test:visual`) compares against `modals.spec.ts-snapshots/`.
+ * A normal run still resolves every surface below — a sheet that failed to open is a broken
+ * flow and is reported by name — and skips only the comparison. Record baselines on the machine
+ * you intend to compare on, and read a diff as a smell, never as the contract.
+ */
+const VISUAL_BASELINES = process.env.VISUAL_BASELINES === '1';
+
+async function expectScreenshot(
+  target: Locator,
+  name: string,
+  options?: { mask?: Locator[] }
+): Promise<void> {
+  await expect(target).toBeVisible();
+  if (!VISUAL_BASELINES) return;
+  await expect(target).toHaveScreenshot(name, options);
+}
+
 /** Waits for the Explore shell, which is the last thing the dev server compiles. */
 async function openExplore(page: Page): Promise<void> {
   // `GeoFenceModal` opens over every sheet as soon as `/api/geo` resolves this machine
@@ -168,7 +206,7 @@ test.describe('icon + title modals', () => {
       page.getByRole('dialog', { name: 'Representing a Government Agency?' })
     ).toBeVisible();
     await expectScrollBody(page, 'overflow-y-auto p-3 sm:p-5 flex-1');
-    await expect(dialog(page)).toHaveScreenshot('agency-inquiry-modal.png');
+    await expectScreenshot(dialog(page), 'agency-inquiry-modal.png');
   });
 
   test('AgencyLeaderboardModal', async ({ page }) => {
@@ -178,7 +216,7 @@ test.describe('icon + title modals', () => {
       page.getByRole('dialog', { name: 'Agency Accountability & Hotlines' })
     ).toBeVisible();
     await expectScrollBody(page, 'overflow-y-auto p-3 sm:p-5 flex-1');
-    await expect(dialog(page)).toHaveScreenshot('agency-leaderboard-modal.png');
+    await expectScreenshot(dialog(page), 'agency-leaderboard-modal.png');
   });
 
   test('FaqModal', async ({ page }) => {
@@ -188,7 +226,7 @@ test.describe('icon + title modals', () => {
       page.getByRole('dialog', { name: 'Frequently Asked Questions' })
     ).toBeVisible();
     await expectScrollBody(page, 'overflow-y-auto p-3 sm:p-5 flex-1 space-y-2.5 sm:space-y-3');
-    await expect(dialog(page)).toHaveScreenshot('faq-modal.png');
+    await expectScreenshot(dialog(page), 'faq-modal.png');
   });
 
   test('FromDevelopersModal', async ({ page }) => {
@@ -198,7 +236,7 @@ test.describe('icon + title modals', () => {
       page.getByRole('dialog', { name: 'From The Developer/s' })
     ).toBeVisible();
     await expectScrollBody(page, 'overflow-y-auto p-3 sm:p-5 flex-1');
-    await expect(dialog(page)).toHaveScreenshot('from-developers-modal.png');
+    await expectScreenshot(dialog(page), 'from-developers-modal.png');
   });
 
   test('InstallAppModal', async ({ page }) => {
@@ -210,22 +248,39 @@ test.describe('icon + title modals', () => {
       page,
       'px-4 sm:px-5 py-3 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 shrink-0'
     );
-    await expect(dialog(page)).toHaveScreenshot('install-app-modal.png');
+    await expectScreenshot(dialog(page), 'install-app-modal.png');
     // The footer's own action still closes the sheet now that the rows are shared.
     await dialog(page).getByRole('button', { name: 'Done' }).click();
     await expect(dialog(page)).toBeHidden();
   });
 
   test('DropPinFilterModal', async ({ page }) => {
+    // The readout is not this suite's data: `/api/geo/reverse` answers with a live Nominatim
+    // lookup, and the card renders a row per fact it gets back — a landmark line, a
+    // `· <road class>` chip beside the label, and an amber "barangay not confirmed" advisory.
+    // A re-tagged OSM street or a dropped `landmark` therefore changes the panel's height by a
+    // line (792 px ↔ 774 px) with no code change at all. The canned answer below is the shape
+    // the baseline encodes, so the sheet stays a chrome/copy surface instead of a geocoder.
+    await mockReverseGeocode(page, PIN_READOUT_ADDRESS);
     await openExplore(page);
     await openNearMePinPrompt(page);
     await page.getByRole('button', { name: 'Drop a pin' }).click();
     await expect(page.getByRole('dialog', { name: 'Drop a Pin' })).toBeVisible();
     // The pin's reverse geocode lands a fraction of a second after the sheet opens: the
-    // readout is one line while it says "Detecting address..." and two once the street
-    // resolves, so the panel is 18 px shorter mid-lookup. Wait for the resolved copy —
-    // the baseline encodes the settled card, not the race.
+    // readout is one line while it says "Detecting address..." and four once the lookup
+    // settles, so the panel is 18 px shorter mid-lookup. Wait for the settled card — the
+    // baseline encodes it, not the race — and pin every row it can render, so a resolved or
+    // missing line is asserted instead of merely screenshotted.
     await expect(dialog(page).getByText('Detecting address...')).toBeHidden();
+    await expect(
+      dialog(page).getByText('P. Paterno Street, Brgy. Barangay 307, City of Manila')
+    ).toBeVisible();
+    await expect(dialog(page).getByText('Near JG Plaza')).toBeVisible();
+    // `roadClass: 'unknown'` renders no chip, and PSGC resolving the barangay means no advisory.
+    await expect(dialog(page).getByText('Local street / alley')).toHaveCount(0);
+    await expect(
+      dialog(page).getByText(/Barangay not confirmed from official boundaries/)
+    ).toHaveCount(0);
     await expectScrollBody(page, 'overflow-y-auto p-4 sm:p-5 flex-1 space-y-3 bg-stone-100/60');
     await expectFooterRow(
       page,
@@ -233,7 +288,7 @@ test.describe('icon + title modals', () => {
     );
     // The tile canvas is the only part of this sheet that is not ours: mask it so
     // the baseline covers the modal chrome, copy and footer instead of network tiles.
-    await expect(dialog(page)).toHaveScreenshot('drop-pin-filter-modal.png', {
+    await expectScreenshot(dialog(page), 'drop-pin-filter-modal.png', {
       mask: [dialog(page).locator('.leaflet-container')],
     });
     // `Cancel` lives in that footer row; it must still close the sheet.
@@ -312,7 +367,7 @@ test.describe('icon + title modals', () => {
       'px-5 py-3.5 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 shrink-0'
     );
 
-    await expect(dialog(page)).toHaveScreenshot('filter-drawer-modal.png');
+    await expectScreenshot(dialog(page), 'filter-drawer-modal.png');
 
     // Nothing above changes filter state, so the screenshot is the settled default sheet.
     // The handler wiring is only observable after it: picking a region refills the city
@@ -335,7 +390,7 @@ test.describe('cancel / confirm footer modals', () => {
   test('NearMeConsentModal', async ({ page }) => {
     await openExplore(page);
     await selectNearMeView(page);
-    await expect(dialog(page)).toHaveScreenshot('near-me-consent-modal.png');
+    await expectScreenshot(dialog(page), 'near-me-consent-modal.png');
 
     const row = await expectActionRow(page);
     // Confirming closes the sheet before geolocation is touched, so the browser's
@@ -350,7 +405,7 @@ test.describe('cancel / confirm footer modals', () => {
     await createSavedView(page);
     await page.getByRole('button', { name: 'Save current filters as a view' }).click();
     await expect(dialog(page).getByRole('heading', { name: 'Save this view?' })).toBeVisible();
-    await expect(dialog(page)).toHaveScreenshot('save-filter-preset-modal.png');
+    await expectScreenshot(dialog(page), 'save-filter-preset-modal.png');
 
     const row = await expectActionRow(page);
     // `Save view` submits the form the name field belongs to: a row that dropped
@@ -380,7 +435,7 @@ test.describe('cancel / confirm footer modals', () => {
     await expect(
       dialog(page).getByRole('button', { name: 'Delete view', exact: true })
     ).toBeVisible({ timeout: 15_000 });
-    await expect(dialog(page)).toHaveScreenshot('delete-filter-preset-modal.png');
+    await expectScreenshot(dialog(page), 'delete-filter-preset-modal.png');
 
     const row = await expectActionRow(page);
     // The pair is equal-width because each half carries `flex-1`: the row owns the
@@ -402,7 +457,7 @@ test.describe('cancel / confirm footer modals', () => {
     // The gate names this device's derived handle, which is random per browser
     // context by design (it is a bearer code) — mask the handle span only, so the
     // rest of the row (the Re-verify affordance) is still covered by the baseline.
-    await expect(dialog(page)).toHaveScreenshot('mark-fixed-modal.png', {
+    await expectScreenshot(dialog(page), 'mark-fixed-modal.png', {
       mask: [dialog(page).locator('p', { hasText: 'Verified as' }).locator('span')],
     });
 
@@ -422,7 +477,7 @@ test.describe('cancel / confirm footer modals', () => {
     await page.getByRole('button', { name: 'Save report' }).first().click();
     await page.getByRole('button', { name: 'Remove report from Saved' }).first().click();
     await expect(dialog(page).getByRole('heading', { name: 'Remove from Saved?' })).toBeVisible();
-    await expect(dialog(page)).toHaveScreenshot('remove-bookmark-modal.png');
+    await expectScreenshot(dialog(page), 'remove-bookmark-modal.png');
 
     const row = await expectActionRow(page);
     // Same symmetric pair as the delete sheet: both halves carry `flex-1`.
@@ -449,7 +504,7 @@ test.describe('cancel / confirm footer modals', () => {
    */
   test.fixme('LocationPermissionModal', async ({ page }) => {
     // TODO: drive the phone-camera capture described above, then assert the sheet.
-    await expect(dialog(page)).toHaveScreenshot('location-permission-modal.png');
+    await expectScreenshot(dialog(page), 'location-permission-modal.png');
   });
 });
 
@@ -470,7 +525,7 @@ test.describe('cancel / confirm footer modals (mobile)', () => {
     await selectNearMeView(page);
     await expect(dialog(page)).toBeVisible();
     await expectActionRow(page);
-    await expect(dialog(page)).toHaveScreenshot('near-me-consent-modal-mobile.png');
+    await expectScreenshot(dialog(page), 'near-me-consent-modal-mobile.png');
   });
 });
 
@@ -527,7 +582,7 @@ test.describe('surface cards', () => {
     await expect(card).toBeVisible();
     await expectFeedPhotoSettled(card);
     await expectClassSet(card, `${SURFACE_CARD_BASE} transition-all flex flex-col justify-between`);
-    await expect(card).toHaveScreenshot('feed-report-card.png');
+    await expectScreenshot(card, 'feed-report-card.png');
 
     // The shell is the card's root, so its own affordances must still live inside it: a
     // wrapper that ate the props would leave the card looking identical but inert.
@@ -560,7 +615,7 @@ test.describe('surface cards', () => {
     // The action is a child of the card, not a sibling: the extraction must keep it there.
     const clear = card.getByRole('button', { name: 'Clear Filters' });
     await expect(clear).toBeVisible();
-    await expect(card).toHaveScreenshot('empty-state-card.png');
+    await expectScreenshot(card, 'empty-state-card.png');
 
     // Clearing all filters resets the query, so the feed comes back through this button.
     await clear.click();
@@ -593,7 +648,7 @@ test.describe('surface cards (mobile)', () => {
       'aria-pressed',
       'true'
     );
-    await expect(shell).toHaveScreenshot('feed-list-shell-mobile.png');
+    await expectScreenshot(shell, 'feed-list-shell-mobile.png');
   });
 
   test('activity-hub/log-card@mobile', async ({ page }) => {
@@ -619,7 +674,7 @@ test.describe('surface cards (mobile)', () => {
     await logCard.evaluate((element) => element.scrollIntoView({ block: 'start' }));
     // The timestamp is relative age plus the local clock ("just now (07:12 pm, Dec 11,
     // 2026)"), so it can never be part of a baseline. Everything else is seeded.
-    await expect(logCard).toHaveScreenshot('activity-hub-log-card-mobile.png', {
+    await expectScreenshot(logCard, 'activity-hub-log-card-mobile.png', {
       mask: [entry.locator('p.tabular-nums')],
     });
 
@@ -646,7 +701,7 @@ test.describe('surface cards (map)', () => {
     await expect(panel.locator(':scope > .leaflet-container')).toHaveCount(1);
     await expect(mapContainer).toHaveCount(1);
     // The tile canvas is network content; the panel's frame and sizing are ours.
-    await expect(panel).toHaveScreenshot('explore-map-panel.png', {
+    await expectScreenshot(panel, 'explore-map-panel.png', {
       mask: [mapContainer],
     });
   });
@@ -740,7 +795,7 @@ test.describe('tone status cards', () => {
     );
     await expect(badge).toHaveText('20% · Low Match');
 
-    await expect(card).toHaveScreenshot('mark-fixed-likelihood-low.png');
+    await expectScreenshot(card, 'mark-fixed-likelihood-low.png');
   });
 
   test('mark-fixed/likelihood-moderate', async ({ page }) => {
@@ -772,7 +827,7 @@ test.describe('tone status cards', () => {
     );
     await expect(badge).toHaveText('58% · Moderate Match');
 
-    await expect(card).toHaveScreenshot('mark-fixed-likelihood-moderate.png');
+    await expectScreenshot(card, 'mark-fixed-likelihood-moderate.png');
   });
 });
 
@@ -795,6 +850,28 @@ test.describe('tone status cards', () => {
  * `UploadModal` agency badge needs a staged, redacted, vision-analysed photo. Neither has a
  * baseline here; both keep their exact class strings in the source.
  */
+
+/**
+ * The pinned readout the `drop-pin-filter-modal` baseline encodes: a Manila street name and a
+ * landmark from Nominatim, the PSGC barangay/city at those coordinates, and an `unknown` road
+ * class so the `· <road class>` chip stays out. Nothing here is asserted away — the test pins all
+ * of it — it only replaces the live lookup, which answers with a different shape per request.
+ */
+const PIN_READOUT_ADDRESS = {
+  street: 'P. Paterno Street',
+  barangay: '',
+  city: '',
+  province: '',
+  regionId: '',
+  landmark: 'JG Plaza',
+  countryCode: 'ph',
+  countryName: 'Philippines',
+  isInPhilippines: true,
+  formattedAddress: 'P. Paterno Street, Brgy. Barangay 307, City of Manila',
+  roadClass: 'unknown',
+  source: 'osm_nominatim',
+  adminSource: 'unknown',
+};
 
 /**
  * The pill shell every `Fixed` site shares. The fill token is appended per site so the
@@ -906,7 +983,7 @@ async function assertFeedFixedPill(page: Page, screenshot: string): Promise<void
   await expect(pill.locator('xpath=ancestor::h2')).toHaveCount(1);
   await expect(pill.locator('xpath=ancestor::button')).toHaveCount(1);
 
-  await expect(pill).toHaveScreenshot(screenshot);
+  await expectScreenshot(pill, screenshot);
 
   // The pill is not a nested control: clicking it still opens the report it labels.
   await pill.click();
@@ -931,7 +1008,7 @@ async function assertReportDetailsPill(page: Page, screenshot: string): Promise<
     .toBe(true);
   await expect(pill.locator('xpath=following-sibling::span[1]')).toHaveCount(1);
 
-  await expect(pill).toHaveScreenshot(screenshot);
+  await expectScreenshot(pill, screenshot);
 }
 
 async function assertPinDangerPill(page: Page, screenshot: string): Promise<void> {
@@ -951,7 +1028,7 @@ async function assertPinDangerPill(page: Page, screenshot: string): Promise<void
   // It sits in the picker's header row, next to the "Location Pin" label.
   await expect(pill.locator('xpath=parent::div')).toHaveClass('flex items-center gap-2');
 
-  await expect(pill).toHaveScreenshot(screenshot);
+  await expectScreenshot(pill, screenshot);
 }
 
 async function assertPinPositivePill(page: Page, screenshot: string): Promise<void> {
@@ -975,7 +1052,7 @@ async function assertPinPositivePill(page: Page, screenshot: string): Promise<vo
   await expect(pill.locator('xpath=parent::div')).toHaveClass('flex items-center gap-2');
 
   // The confirmation owns a 2.2 s timer (`LocationMapPicker`'s `justSaved`): capture it now.
-  await expect(pill).toHaveScreenshot(screenshot);
+  await expectScreenshot(pill, screenshot);
 }
 
 test.describe('status pills', () => {
