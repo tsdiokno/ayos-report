@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/agencies';
-import { formatFullLocationReadout, formatReportDate } from '@/lib/reportTitle';
+import { formatFullLocationReadout } from '@/lib/reportTitle';
+import { formatReportAgeLabel } from '@/lib/reportAge';
 import type { VoteFixedPayload, VoteFixedResult } from '@/hooks/useMarkFixedForm';
 import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
@@ -174,7 +175,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const sawThisTooLabel = `I saw this too (${compactCount})`;
   const sawThisTooAriaLabel = `I saw this too (${count.toLocaleString()} ${count === 1 ? 'vote' : 'votes'})`;
 
-  const formattedDate = formatReportDate(report.createdAt);
+  const ageLabel = formatReportAgeLabel(report);
   const fullLocationReadout = formatFullLocationReadout(report.location);
   const categoryLabel = CATEGORY_LABELS[report.category]?.label || 'Civic Issue';
   const fixProofs = report.fixProofs || [];
@@ -268,10 +269,10 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               </h2>
             </Button>
 
-            {/* Subtitle: Posted date · Issue category */}
+            {/* Subtitle: Report age (unresolved / fixed) · Issue category */}
             <div className="flex items-center gap-1.5 flex-wrap min-w-0 text-xs text-stone-500 mt-1.5">
               <span className="font-medium" suppressHydrationWarning>
-                Posted {formattedDate}
+                {ageLabel}
               </span>
               <span aria-hidden="true" className="text-stone-300">·</span>
               <span className="font-semibold text-stone-700">

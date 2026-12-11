@@ -582,7 +582,12 @@ test.describe('surface cards', () => {
     await expect(card).toBeVisible();
     await expectFeedPhotoSettled(card);
     await expectClassSet(card, `${SURFACE_CARD_BASE} transition-all flex flex-col justify-between`);
-    await expectScreenshot(card, 'feed-report-card.png');
+    // The subtitle is the report's age ("Likely unresolved for 3mo 1w 5d"), measured from
+    // the seeded `createdAt` to the runner's clock, so it can never be part of a baseline.
+    // Everything else is seeded; mask the age span only, leaving the category line covered.
+    await expectScreenshot(card, 'feed-report-card.png', {
+      mask: [card.getByText(/^Likely (unresolved for|fixed after)/)],
+    });
 
     // The shell is the card's root, so its own affordances must still live inside it: a
     // wrapper that ate the props would leave the card looking identical but inert.
