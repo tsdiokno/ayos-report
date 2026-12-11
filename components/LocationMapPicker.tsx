@@ -18,6 +18,7 @@ import { formatLandmarkProximity } from '@/lib/reportTitle';
 import type * as LeafletType from 'leaflet';
 import { Button } from './Button';
 import { MapGestureHint } from './map/MapGestureHint';
+import { StatusPill } from './StatusPill';
 
 const REVERSE_GEOCODE_DEBOUNCE_MS = 450;
 const INITIAL_GEOCODE_DEBOUNCE_MS = 120;
@@ -429,19 +430,36 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
         <div className="flex items-center gap-2">
           {!isPinInPh ? (
-            <span className="text-[11px] font-black text-white bg-danger px-2 py-0.5 rounded-md flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3" />
+            <StatusPill
+              tone="danger"
+              size="sm"
+              radius="md"
+              weight="black"
+              icon={<AlertTriangle className="w-3 h-3" />}
+              className="flex items-center gap-1"
+            >
               Outside Philippines
-            </span>
+            </StatusPill>
           ) : requiresExplicitPin && !hasUserPinned ? (
-            <span className="text-[11px] font-bold text-yellow-900 bg-yellow-100 border border-yellow-300 px-2 py-0.5 rounded-md">
+            <StatusPill
+              tone="warning"
+              size="sm"
+              radius="md"
+              weight="bold"
+            >
               Move map into PH
-            </span>
+            </StatusPill>
           ) : justSaved ? (
-            <span className="text-[11px] font-black text-white bg-positive px-2 py-0.5 rounded-md flex items-center gap-1 animate-in fade-in duration-150">
-              <Check className="w-3 h-3 stroke-[3]" />
+            <StatusPill
+              tone="positive"
+              size="sm"
+              radius="md"
+              weight="black"
+              icon={<Check className="w-3 h-3 stroke-[3]" />}
+              className="flex items-center gap-1 animate-in fade-in duration-150"
+            >
               Pinned in PH
-            </span>
+            </StatusPill>
           ) : null}
 
           {isMovedByHand && (

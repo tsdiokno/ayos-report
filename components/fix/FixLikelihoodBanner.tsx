@@ -4,6 +4,7 @@ import React from 'react';
 import { MapPin } from 'lucide-react';
 import { FixLikelihoodAssessment } from '@/lib/fixVerification';
 import { ToneStatusCard } from '../ToneStatusCard';
+import { StatusPill } from '../StatusPill';
 
 interface FixLikelihoodBannerProps {
   isInferringGeo: boolean;
@@ -18,18 +19,18 @@ export const FixLikelihoodBanner: React.FC<FixLikelihoodBannerProps> = ({
     assessment.level === 'high'
       ? {
           container: 'bg-positive-50 border-positive-200 text-positive-800',
-          badge: 'bg-positive text-white',
+          pillTone: 'positive' as const,
           icon: 'text-positive',
         }
       : assessment.level === 'moderate'
       ? {
           container: 'bg-yellow-50 border-yellow-200 text-yellow-900',
-          badge: 'bg-yellow-400 text-white',
+          pillTone: 'attention' as const,
           icon: 'text-yellow-700',
         }
       : {
           container: 'bg-danger-50 border-danger-200 text-danger-800',
-          badge: 'bg-danger text-white',
+          pillTone: 'danger' as const,
           icon: 'text-danger',
         };
 
@@ -46,11 +47,15 @@ export const FixLikelihoodBanner: React.FC<FixLikelihoodBannerProps> = ({
           </span>
         </div>
         {!isInferringGeo && (
-          <span
-            className={`px-2 py-0.5 rounded-md text-[11px] font-black shrink-0 tabular-nums ${likelihoodTone.badge}`}
+          <StatusPill
+            tone={likelihoodTone.pillTone}
+            size="sm"
+            radius="md"
+            weight="black"
+            className="shrink-0 tabular-nums"
           >
             {assessment.likelihoodPercent}% · {assessment.label}
-          </span>
+          </StatusPill>
         )}
       </div>
 

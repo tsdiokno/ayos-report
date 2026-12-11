@@ -20,6 +20,7 @@ import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
+import { StatusPill } from './StatusPill';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -316,10 +317,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   Responsible Agency
                 </span>
                 {showAgencyAdjustmentControls && form.agencyAdjustment && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-yellow-100 text-yellow-900 border border-yellow-300">
-                    <ArrowLeftRight className="w-3 h-3 shrink-0" />
+                  <StatusPill
+                    tone="warning"
+                    size="xs"
+                    radius="md"
+                    weight="bold"
+                    icon={<ArrowLeftRight className="w-3 h-3 shrink-0" />}
+                    className="inline-flex items-center gap-1"
+                  >
                     <span>{form.agencyAdjustment.badgeLabel}</span>
-                  </span>
+                  </StatusPill>
                 )}
               </div>
 

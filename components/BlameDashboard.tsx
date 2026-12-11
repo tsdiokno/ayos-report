@@ -7,6 +7,7 @@ import { Phone, ArrowRight, ShieldCheck, CheckCircle2, ArrowUp, Eye } from 'luci
 import { AgencyContactModal } from './AgencyContactModal';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
+import { StatusPill } from './StatusPill';
 
 interface BlameDashboardProps {
   aggregates: BlameAggregate[];
@@ -112,9 +113,14 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
                   {/* Rank */}
                   <td className="py-3.5 px-4 tabular-nums">
                     {idx === 0 ? (
-                      <span className="font-black bg-danger text-white px-2 py-0.5 rounded-md text-[11px]">
+                      <StatusPill
+                        tone="danger"
+                        size="sm"
+                        radius="md"
+                        weight="black"
+                      >
                         #1
-                      </span>
+                      </StatusPill>
                     ) : (
                       <span className="font-bold text-stone-500 text-xs">
                         #{idx + 1}

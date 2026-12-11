@@ -38,3 +38,20 @@ Baselines: `feed-report-card`, `feed-list-shell-mobile`, `activity-hub-log-card-
 `explore-map-panel`, `empty-state-card`, plus `agency-leaderboard-modal` for the dashboard
 cards. Two sites still hand-write the shell and must not be copied: `EmptyStateCard` (its
 string omits `overflow-hidden`) and `PermalinkReportView` (omits `w-full`).
+
+## Labels
+
+One read-only tonal label. It owns `px-2 py-0.5`; every other axis is a prop, because the sites
+genuinely differ (the same reason `ToneStatusCard` keeps `toneClassName` verbatim).
+
+| component | file | props | use it for |
+|---|---|---|---|
+| `StatusPill` | `StatusPill.tsx` | `tone?: 'muted' \| 'surface' \| 'positive' \| 'warning' \| 'attention' \| 'danger'` (default `muted`), `size?: 'xs' \| 'sm' \| 'md'` (default `md`), `radius?: 'md' \| 'full'` (default `full`), `weight?: 'bold' \| 'black'` (default `bold`), `icon?: ReactNode` (rendered verbatim before the label), `className` (site tail, merged last), `children` | A read-only status label — the `Fixed` chip, the likelihood badge, the map pin states, the `#1` rank badge. The three sizes (`text-[10px]`/`text-[11px]`/`text-xs`) and two radii are deliberately **not** normalised, and display/layout utilities (`flex` vs `inline-flex`, `shrink-0`, `animate-in`) stay with the call site. Presentational: no `role`, no handler — the pressable sibling is `filter/FilterChip.tsx`. |
+| `FixedStatusPill` | `FixedStatusPill.tsx` | `tone?: 'muted' \| 'surface'` | The one `Fixed` label, rendered by the feed card, details sheet, permalink page and map panel. A `StatusPill` carrying that label's alignment tail, so those four call sites stay unchanged. |
+
+Baselines: `feed-fixed-pill`, `report-details-pills`, `drop-pin-pin-pills-danger`,
+`drop-pin-pin-pills-positive` (each at 1280 and 390), plus `mark-fixed-likelihood-*` and
+`agency-leaderboard-modal` from before. Two adopted sites cannot be photographed today: the
+`warning` pin needs `requiresExplicitPin` and the upload agency chip needs a staged,
+vision-analysed photo — both only exist on photo-verified forms.
+
