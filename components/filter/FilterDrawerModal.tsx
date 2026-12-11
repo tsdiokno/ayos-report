@@ -17,7 +17,7 @@ import {
   StatusFilter,
 } from '@/lib/types';
 import { ModalShell } from '../ModalShell';
-import { ModalHeader, ModalTitle } from '../ModalPrimitives';
+import { ModalHeader, ModalBody, ModalFooter, ModalTitle } from '../ModalPrimitives';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
 import { Button } from '../Button';
 import { FieldLabel } from '../FieldLabel';
@@ -98,7 +98,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
         </ModalHeader>
 
         {/* Scrollable Filter Sections */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-5 bg-stone-100/60">
+        <ModalBody space="lg" tint="muted">
           {/* Status */}
           <div className="space-y-1.5">
             <FieldLabel tone="group">Status</FieldLabel>
@@ -296,10 +296,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               </SelectField>
             </div>
           </div>
-        </div>
+        </ModalBody>
 
         {/* Drawer Footer */}
-        <div className="px-5 py-3.5 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-3 shrink-0">
+        <ModalFooter>
           <div className="flex items-center gap-3">
             <span className="filter-control-text text-stone-600 font-medium">
               <strong className="font-bold text-stone-950 tabular-nums">{totalFilteredCount}</strong>{' '}
@@ -325,7 +325,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
           >
             Show Results
           </Button>
-        </div>
+        </ModalFooter>
     </ModalShell>
   );
 };

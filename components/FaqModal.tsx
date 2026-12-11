@@ -3,7 +3,7 @@
 import React from 'react';
 import { HelpCircle } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader, ModalTitle } from './ModalPrimitives';
+import { ModalHeader, ModalBody, ModalTitle } from './ModalPrimitives';
 import { APP_NAME } from '@/lib/brand';
 
 interface FaqItem {
@@ -66,7 +66,7 @@ export const FaqModal: React.FC<FaqModalProps> = ({ isOpen, onClose }) => {
         <ModalTitle icon={HelpCircle}>Frequently Asked Questions</ModalTitle>
       </ModalHeader>
 
-      <div className="overflow-y-auto p-3 sm:p-5 flex-1 space-y-2.5 sm:space-y-3">
+      <ModalBody padding="compact" space="xs">
         {FAQ_ITEMS.map((item) => (
           <section
             key={item.question}
@@ -80,7 +80,7 @@ export const FaqModal: React.FC<FaqModalProps> = ({ isOpen, onClose }) => {
             </p>
           </section>
         ))}
-      </div>
+      </ModalBody>
     </ModalShell>
   );
 };

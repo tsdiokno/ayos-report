@@ -8,7 +8,7 @@ import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import { GeocodedAddress } from '@/lib/photoMetadata';
 import { NormalizedGeoFilter } from '@/lib/types';
 import { ModalShell } from './ModalShell';
-import { ModalHeader, ModalTitle } from './ModalPrimitives';
+import { ModalHeader, ModalBody, ModalFooter, ModalTitle } from './ModalPrimitives';
 import { Button } from './Button';
 
 interface DropPinFilterModalProps {
@@ -68,7 +68,7 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
           <ModalTitle icon={MapPin}>Drop a Pin</ModalTitle>
         </ModalHeader>
 
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3 bg-stone-100/60">
+        <ModalBody space="sm" tint="muted">
           <p className="text-xs text-stone-600 leading-relaxed">
             Move the map so the pin sits on the neighborhood you want to browse.
           </p>
@@ -77,9 +77,9 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
             initialCoordinates={safeStart}
             onLocationChange={handleLocationChange}
           />
-        </div>
+        </ModalBody>
 
-        <div className="px-5 py-3.5 bg-stone-50 border-t border-stone-200 flex items-center justify-end gap-2.5 shrink-0">
+        <ModalFooter align="end" gap="tight">
           <Button
             variant="default"
             size="md"
@@ -105,7 +105,7 @@ export const DropPinFilterModal: React.FC<DropPinFilterModalProps> = ({
           >
             Show reports
           </Button>
-        </div>
+        </ModalFooter>
     </ModalShell>
   );
 };

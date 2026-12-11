@@ -11,7 +11,7 @@ import { MarkFixedSuccessView } from './fix/MarkFixedSuccessView';
 import { PhotoPreviewFrame } from './upload/PhotoPreviewFrame';
 import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
-import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
+import { AlertBanner, ModalHeader, ModalBody, TerminalBlockCard } from './ModalPrimitives';
 import { FailureReferenceLine } from './FailureReferenceLine';
 import {
   useMarkFixedForm,
@@ -82,7 +82,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
       </ModalHeader>
 
       {/* Body */}
-      <div className="p-4 sm:p-5 space-y-4 flex-1 overflow-y-auto">
+      <ModalBody space="md">
         {form.terminalBlockMessage ? (
           <TerminalBlockCard
             message={form.terminalBlockMessage}
@@ -319,7 +319,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
             </SubmissionGate>
           </form>
         )}
-      </div>
+      </ModalBody>
 
       <LocationPermissionModal
         isOpen={form.isLocationPermissionOpen}

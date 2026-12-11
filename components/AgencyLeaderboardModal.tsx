@@ -5,7 +5,7 @@ import { BarChart3 } from 'lucide-react';
 import { BlameAggregate } from '@/lib/types';
 import { BlameDashboard } from './BlameDashboard';
 import { ModalShell } from './ModalShell';
-import { ModalHeader, ModalTitle } from './ModalPrimitives';
+import { ModalHeader, ModalBody, ModalTitle } from './ModalPrimitives';
 
 interface AgencyLeaderboardModalProps {
   isOpen: boolean;
@@ -31,7 +31,7 @@ export const AgencyLeaderboardModal: React.FC<AgencyLeaderboardModalProps> = ({
           <ModalTitle icon={BarChart3}>Agency Accountability & Hotlines</ModalTitle>
         </ModalHeader>
 
-        <div className="overflow-y-auto p-3 sm:p-5 flex-1">
+        <ModalBody padding="compact">
           <BlameDashboard
             aggregates={aggregates}
             onFilterByAgency={(agencyId) => {
@@ -39,7 +39,7 @@ export const AgencyLeaderboardModal: React.FC<AgencyLeaderboardModalProps> = ({
               onClose();
             }}
           />
-        </div>
+        </ModalBody>
     </ModalShell>
   );
 };

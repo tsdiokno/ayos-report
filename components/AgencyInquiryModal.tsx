@@ -3,7 +3,7 @@
 import React from 'react';
 import { Building2 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader, ModalTitle } from './ModalPrimitives';
+import { ModalHeader, ModalBody, ModalTitle } from './ModalPrimitives';
 import { APP_NAME } from '@/lib/brand';
 
 interface AgencyInquiryModalProps {
@@ -31,7 +31,7 @@ export const AgencyInquiryModal: React.FC<AgencyInquiryModalProps> = ({
         </ModalTitle>
       </ModalHeader>
 
-      <div className="overflow-y-auto p-3 sm:p-5 flex-1">
+      <ModalBody padding="compact">
         <div className="bg-stone-50 border border-stone-200 rounded-xl p-4 sm:p-5 space-y-3.5 shadow-2xs text-xs sm:text-[13px] text-stone-700 leading-relaxed">
           <p>
             Welcome! We&rsquo;re glad you&rsquo;ve taken notice of {APP_NAME}.
@@ -67,7 +67,7 @@ export const AgencyInquiryModal: React.FC<AgencyInquiryModalProps> = ({
             </strong>
           </p>
         </div>
-      </div>
+      </ModalBody>
     </ModalShell>
   );
 };

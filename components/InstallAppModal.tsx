@@ -12,7 +12,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { ModalHeader, ModalTitle } from './ModalPrimitives';
+import { ModalHeader, ModalBody, ModalFooter, ModalTitle } from './ModalPrimitives';
 import { Button } from './Button';
 import { getPlatformInstallCopy, type DetectedPlatform } from '@/lib/installPlatform';
 import { getInstallGuide, type InstallStepIcon } from '@/lib/installInstructions';
@@ -89,7 +89,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
         </ModalTitle>
       </ModalHeader>
 
-      <div className="overflow-y-auto p-4 sm:p-5 flex-1 space-y-3">
+      <ModalBody space="sm">
         {canTriggerNativePrompt && (
           <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
             <div className="space-y-0.5 min-w-0">
@@ -138,10 +138,10 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
             </li>
           ))}
         </ol>
-      </div>
+      </ModalBody>
 
       {/* Footer */}
-      <div className="border-t border-stone-200 bg-stone-50 px-4 sm:px-5 py-3 flex items-center justify-between gap-3 shrink-0">
+      <ModalFooter padding="compact">
         <Button
           variant="ghost"
           size="sm"
@@ -153,7 +153,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
         <Button variant="default" size="sm" onClick={onClose} className="px-5">
           Done
         </Button>
-      </div>
+      </ModalFooter>
     </ModalShell>
   );
 };

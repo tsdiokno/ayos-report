@@ -192,6 +192,11 @@ test.describe('icon + title modals', () => {
     await openNearMePinPrompt(page);
     await page.getByRole('button', { name: 'Drop a pin' }).click();
     await expect(page.getByRole('dialog', { name: 'Drop a Pin' })).toBeVisible();
+    // The pin's reverse geocode lands a fraction of a second after the sheet opens: the
+    // readout is one line while it says "Detecting address..." and two once the street
+    // resolves, so the panel is 18 px shorter mid-lookup. Wait for the resolved copy —
+    // the baseline encodes the settled card, not the race.
+    await expect(dialog(page).getByText('Detecting address...')).toBeHidden();
     await expectScrollBody(page, 'overflow-y-auto p-4 sm:p-5 flex-1 space-y-3 bg-stone-100/60');
     await expectFooterRow(
       page,

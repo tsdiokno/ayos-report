@@ -100,6 +100,139 @@ export const ModalTitle: React.FC<ModalTitleProps> = ({
   );
 };
 
+const MODAL_BODY_PADDING_CLASS = {
+  /** `p-4 sm:p-5` — the map, filter drawer, install guide and fix form. */
+  default: 'p-4 sm:p-5',
+  /** `p-3 sm:p-5` — the icon + title sheets (inquiry, leaderboard, FAQ, developers). */
+  compact: 'p-3 sm:p-5',
+} as const;
+
+const MODAL_BODY_SPACE_CLASS = {
+  none: '',
+  /** The FAQ list's responsive pair. */
+  xs: 'space-y-2.5 sm:space-y-3',
+  sm: 'space-y-3',
+  md: 'space-y-4',
+  lg: 'space-y-5',
+} as const;
+
+const MODAL_BODY_TINT_CLASS = {
+  none: '',
+  muted: 'bg-stone-100/60',
+} as const;
+
+type ModalBodyPadding = keyof typeof MODAL_BODY_PADDING_CLASS;
+type ModalBodySpace = keyof typeof MODAL_BODY_SPACE_CLASS;
+type ModalBodyTint = keyof typeof MODAL_BODY_TINT_CLASS;
+
+interface ModalBodyProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'className'> {
+  padding?: ModalBodyPadding;
+  space?: ModalBodySpace;
+  tint?: ModalBodyTint;
+  children: React.ReactNode;
+}
+
+/**
+ * The scrolling row every sheet rewrites between its header and its footer.
+ *
+ * `ModalShell` owns the panel but not this row: `overflow-y-auto` is what keeps a long
+ * sheet inside the panel instead of stretching it past `max-h-[9*dvh]`, and `flex-1` is
+ * what makes the row take the height the header and footer leave. Both are invisible in
+ * a screenshot while the content happens to fit, so they are owned here rather than
+ * restated at every call site.
+ *
+ * Padding, rhythm and tint are props because the sheets genuinely differ: the icon +
+ * title sheets pad `p-3` on a phone, the map and drawer fill the body with two tinted
+ * tones, and each one spaces its children differently. Each axis keeps its own literal
+ * class string — nothing is unified, so no call site can drift a few pixels.
+ *
+ * There is deliberately no `className`: a second class slot is how these rows drifted in
+ * the first place. `ReportDetailsModal` (a `ref` on the scroller) and the `bg-stone-100/70`
+ * bodies of `AgencyContactModal` / `UploadSuccessView` are not call sites yet — they get
+ * their own baseline first, and the darker tint plus `ref` arrive with them.
+ */
+export const ModalBody: React.FC<ModalBodyProps> = ({
+  padding = 'default',
+  space = 'none',
+  tint = 'none',
+  children,
+  ...rest
+}) => {
+  const className = [
+    'overflow-y-auto',
+    MODAL_BODY_PADDING_CLASS[padding],
+    'flex-1',
+    MODAL_BODY_SPACE_CLASS[space],
+    MODAL_BODY_TINT_CLASS[tint],
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div {...rest} className={className}>
+      {children}
+    </div>
+  );
+};
+
+const MODAL_FOOTER_PADDING_CLASS = {
+  /** `px-5 py-3.5` — the map and filter drawer rows. */
+  default: 'px-5 py-3.5',
+  /** `px-4 sm:px-5 py-3` — the install guide's tighter row. */
+  compact: 'px-4 sm:px-5 py-3',
+} as const;
+
+const MODAL_FOOTER_ALIGN_CLASS = {
+  /** A status line on the left, the primary action on the right. */
+  between: 'justify-between',
+  /** Actions only, packed to the right. */
+  end: 'justify-end',
+} as const;
+
+const MODAL_FOOTER_GAP_CLASS = {
+  default: 'gap-3',
+  tight: 'gap-2.5',
+} as const;
+
+type ModalFooterPadding = keyof typeof MODAL_FOOTER_PADDING_CLASS;
+type ModalFooterAlign = keyof typeof MODAL_FOOTER_ALIGN_CLASS;
+type ModalFooterGap = keyof typeof MODAL_FOOTER_GAP_CLASS;
+
+interface ModalFooterProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'className'> {
+  padding?: ModalFooterPadding;
+  align?: ModalFooterAlign;
+  gap?: ModalFooterGap;
+  children: React.ReactNode;
+}
+
+/**
+ * The bordered action row at the bottom of a sheet.
+ *
+ * `shrink-0` is the load-bearing part: without it a growing body squeezes the footer
+ * instead of scrolling, and the panel's `pb-[env(safe-area-inset-bottom)]` lands on the
+ * actions. Alignment, gap and padding are props so `justify-end` (map picker) and
+ * `justify-between` (status + action) stay distinct, and the install guide keeps its
+ * `px-4 sm:px-5` mobile inset. No `className`, for the same reason as `ModalBody`.
+ *
+ * `ReportDetailsModal` (`gap-2`, `py-3`) and `AgencyContactModal` (`gap-2`) are not call
+ * sites yet — neither has a baseline; their gap values arrive with their tests.
+ */
+export const ModalFooter: React.FC<ModalFooterProps> = ({
+  padding = 'default',
+  align = 'between',
+  gap = 'default',
+  children,
+  ...rest
+}) => {
+  const className = `${MODAL_FOOTER_PADDING_CLASS[padding]} bg-stone-50 border-t border-stone-200 flex items-center ${MODAL_FOOTER_ALIGN_CLASS[align]} ${MODAL_FOOTER_GAP_CLASS[gap]} shrink-0`;
+
+  return (
+    <div {...rest} className={className}>
+      {children}
+    </div>
+  );
+};
+
 interface AlertBannerProps {
   /** User-facing cause copy. Technical diagnostics never render here: see
    * `components/FailureReferenceLine.tsx` for the one copyable reference row. */
