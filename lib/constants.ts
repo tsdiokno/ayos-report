@@ -441,6 +441,17 @@ export const FAILURE_MANIFEST_MAX_TRACE_ENTRIES = 12;
 export const BUILD_CHECK_TIMEOUT_MS = 4_000;
 export const BUILD_CHECK_MIN_INTERVAL_MS = 60_000;
 
+// In-document splash (`components/AppSplash.tsx`). The overlay is server-rendered, so it is on
+// screen before any JS runs — which is also why it covers the pre-hydration empty feed (the server
+// snapshot of the report store is empty on purpose). These bounds decide how long it may stay.
+// `MIN` keeps a warm reload from flashing a logo for two frames; `MAX` is the ceiling once JS is
+// alive, because a stalled chunk must never hold the citizen; `FAILSAFE` is a CSS-only timer, so a
+// document whose JS never executes still hides the overlay on its own.
+export const APP_SPLASH_MIN_VISIBLE_MS = 500;
+export const APP_SPLASH_MAX_VISIBLE_MS = 2_500;
+export const APP_SPLASH_FADE_MS = 220;
+export const APP_SPLASH_FAILSAFE_MS = 6_000;
+
 
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.

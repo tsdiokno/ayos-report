@@ -318,3 +318,117 @@
   }
 }
 
+/*
+ * Boot splash (`components/AppSplash.tsx`).
+ *
+ * Unlayered on purpose, like `.filter-control-text`: the overlay's paint is the whole point, so
+ * nothing may win a cascade against it, and the component passes it no utility classes to lose to.
+ *
+ * Two independent exits by design. `[data-state='done']` is the fast path — JS noticed that React
+ * hydrated and painted, and fades the overlay out. The `app-splash-failsafe` animation is the slow
+ * path that needs no JS at all, because a splash that can only be dismissed by script is a splash
+ * that can strand the citizen when the bundle never executes. Both end in `visibility: hidden`:
+ * the overlay leaves hit-testing and painting before React unmounts it, so it can never sit over a
+ * sheet opened underneath it.
+ *
+ * The delay is inline (`animationDelay`, from `APP_SPLASH_FAILSAFE_MS`), so the bound has one home
+ * in `lib/constants.ts`. `fill-mode: forwards` is what makes the hidden end state stick.
+ */
+.app-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  /* The app's own body fill, so the hand-off to the first app frame is invisible. */
+  background-color: var(--color-stone-100);
+  /* Never intercept a tap: the real, server-rendered app is already underneath. */
+  pointer-events: none;
+  opacity: 1;
+  visibility: visible;
+  /* The duration is inline (`transitionDuration`, from `APP_SPLASH_FADE_MS`). */
+  transition-property: opacity, visibility;
+  transition-timing-function: ease;
+  /* `step-end` so the failsafe holds the element's current paint until it fires, then disappears:
+     it must never flash the overlay back to full opacity when JS already faded it out. */
+  animation: app-splash-failsafe 1ms step-end forwards;
+}
+
+.app-splash[data-state='done'] {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.app-splash__mark {
+  display: block;
+  width: 112px;
+  height: 112px;
+  /* The mark's own silhouette is a rounded square (`public/icon.svg`, rx 112 of 512 ≈ 22 %); matching
+     it here keeps the drop shadow hugging the icon instead of drawing a square halo around it. */
+  border-radius: 22%;
+  box-shadow: 0 6px 18px rgba(124, 117, 104, 0.28);
+}
+
+/* Indeterminate on purpose: the boot sequence has no byte count, so a percentage would be a lie. */
+.app-splash__bar {
+  position: relative;
+  display: block;
+  width: 96px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: var(--color-stone-200);
+}
+
+.app-splash__bar::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 40%;
+  border-radius: inherit;
+  background-color: var(--color-accent);
+  animation: app-splash-bar 1100ms ease-in-out infinite;
+}
+
+@keyframes app-splash-bar {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes app-splash-failsafe {
+  from {
+    opacity: 1;
+    visibility: visible;
+  }
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/*
+ * Reduced motion: the same two exits, without the motion. The bar becomes a static accent mark
+ * instead of a traveling segment (a static full-width fill would read as "done", which it is not),
+ * and the fade collapses to a single frame so the overlay still disappears on schedule.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .app-splash {
+    /* Inline (see above), so this has to outrank it. */
+    transition-duration: 1ms !important;
+  }
+
+  .app-splash__bar::after {
+    left: 50%;
+    transform: translateX(-50%);
+    animation: none;
+  }
+}
+

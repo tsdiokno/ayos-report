@@ -8,3 +8,15 @@ export const APP_NAME =
   'AyosReport';
 
 export const APP_TAGLINE = 'Philippine Urban Watchdog & Agency Scoreboard';
+
+/**
+ * The surface the app boots on: the PWA manifest's `background_color`, the generated iOS launch
+ * images under `public/splash/`, and the in-document splash (`components/AppSplash.tsx`).
+ *
+ * It must equal the app's own `bg-stone-100` body fill (`#E5E1D8`, `app/globals.css`), because the
+ * OS launch image, the splash and the first app frame are then one uninterrupted cream. A shade
+ * apart is visible as a flash at exactly the moment the citizen is deciding whether the app
+ * opened. `scripts/build-splash-images.mjs` reads this constant out of this file, so it stays the
+ * one home.
+ */
+export const APP_SURFACE_HEX = '#E5E1D8';

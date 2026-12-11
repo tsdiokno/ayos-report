@@ -19,6 +19,7 @@
     "clean": "next clean",
     "offload:dummy": "node scripts/offload-dummy-data.mjs",
     "psgc:build": "node --max-old-space-size=8192 scripts/build-psgc-admin.mjs",
+    "splash:build": "node scripts/build-splash-images.mjs",
     "models:sync": "node scripts/sync-redaction-assets.mjs",
     "dupes": "jscpd app components hooks lib workers scripts --min-lines 10 --min-tokens 70 --ignore \"**/__tests__/**,**/*.test.*,**/*.d.ts\" --reporters console",
     "deadcode": "knip --no-progress",

@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { APP_NAME } from '@/lib/brand';
+import { APP_NAME, APP_SURFACE_HEX } from '@/lib/brand';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -11,7 +11,9 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: '/',
     scope: '/',
     display: 'standalone',
-    background_color: '#E5E1D8',
+    // Same cream as the app body and the iOS launch images, so Android's generated splash hands
+    // off to the first app frame without a colour jump (`lib/brand.ts#APP_SURFACE_HEX`).
+    background_color: APP_SURFACE_HEX,
     theme_color: '#F0EDE5',
     icons: [
       {
