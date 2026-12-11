@@ -21,3 +21,17 @@ A sheet may only adopt `ModalBody` / `ModalFooter` once it has a screenshot base
 `tests/`, because the rows are the part of a modal a screenshot measures. Sites still
 hand-rolling them (no baseline yet): `ReportDetailsModal`, `AgencyContactModal`,
 `upload/UploadSuccessView`.
+
+## Cards
+
+One shell for every feed, map and dashboard card: edge-to-edge on a phone (`rounded-none` +
+`border-y`) and a rounded, fully bordered card from `sm` up.
+
+| component | file | props | use it for |
+|---|---|---|---|
+| `SurfaceCard` | `SurfaceCard.tsx` | `as?: 'div' \| 'section' \| 'article'`, `padding?: 'none' \| 'sm' \| 'md' \| 'lg'`, `className`, forwarded `ref` (+ `HTMLAttributes`; no `divided`/`hover` props) | The card root. `as` carries the semantics (a report card is an `article`, the omnibar is a `section`) and `className` carries the site's own tail, merged last so a caller override still wins. |
+
+Baselines: `feed-report-card`, `feed-list-shell-mobile`, `activity-hub-log-card-mobile`,
+`explore-map-panel`, `empty-state-card`, plus `agency-leaderboard-modal` for the dashboard
+cards. Two sites still hand-write the shell and must not be copied: `EmptyStateCard` (its
+string omits `overflow-hidden`) and `PermalinkReportView` (omits `w-full`).

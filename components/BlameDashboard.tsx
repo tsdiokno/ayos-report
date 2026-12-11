@@ -6,6 +6,7 @@ import { CATEGORY_LABELS } from '@/lib/agencies';
 import { Phone, ArrowRight, ShieldCheck, CheckCircle2, ArrowUp, Eye } from 'lucide-react';
 import { AgencyContactModal } from './AgencyContactModal';
 import { Button } from './Button';
+import { SurfaceCard } from './SurfaceCard';
 
 interface BlameDashboardProps {
   aggregates: BlameAggregate[];
@@ -26,7 +27,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
   return (
     <div className="space-y-6">
       {/* Intro & Metrics Header */}
-      <div className="w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs border-y sm:border border-stone-200 p-4 sm:p-6">
+      <SurfaceCard padding="lg">
         <div className="max-w-2xl">
           <h1 className="text-xl sm:text-2xl font-black text-stone-950 tracking-tight">
             Agency Summary
@@ -76,10 +77,10 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
             </div>
           </div>
         </div>
-      </div>
+      </SurfaceCard>
 
       {/* Main Aggregated Table */}
-      <div className="w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs border-y sm:border border-stone-200">
+      <SurfaceCard>
         <div className="p-4 sm:p-5 border-b border-stone-200/70 flex items-center justify-between">
           <div>
             <h2 className="text-sm sm:text-base font-bold text-stone-950">
@@ -176,7 +177,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
             </tbody>
           </table>
         </div>
-      </div>
+      </SurfaceCard>
 
       {/* Grid of Agency Profiles & Hotlines */}
       <div>
@@ -186,10 +187,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {aggregates.map((agg) => (
-            <div
-              key={agg.agencyId}
-              className="w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs p-4 sm:p-5 flex flex-col justify-between border-y sm:border border-stone-200 transition-all"
-            >
+            <SurfaceCard padding="md" key={agg.agencyId} className="flex flex-col justify-between transition-all">
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -244,7 +242,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
                 </div>
               </div>
 
-            </div>
+            </SurfaceCard>
           ))}
         </div>
       </div>

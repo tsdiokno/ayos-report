@@ -20,6 +20,7 @@ import { DEFAULT_PH_COORDS } from '@/lib/constants';
 import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
 import { MapGestureHint } from './map/MapGestureHint';
+import { SurfaceCard } from './SurfaceCard';
 
 const ReportDetailsModal = dynamic(
   () => import('./ReportDetailsModal').then((m) => m.ReportDetailsModal),
@@ -197,10 +198,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   }, [mapInstance, items, geoFilter]);
 
   return (
-    <div
-      ref={wrapperRef}
-      className="relative w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden border-y sm:border border-stone-200 shadow-2xs"
-    >
+    <SurfaceCard ref={wrapperRef} className="relative">
       <div ref={mapContainerRef} className="w-full h-[64vh] min-h-[420px] max-h-[680px] z-0" />
 
       <MapGestureHint message={gestureHint.message} className="inset-x-2 top-2" />
@@ -274,6 +272,6 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
           onSelectAgency={onSelectAgency}
         />
       )}
-    </div>
+    </SurfaceCard>
   );
 };

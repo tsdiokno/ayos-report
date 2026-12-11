@@ -23,6 +23,7 @@ import {
 import { ReportCard } from './ReportCard';
 import { EmptyStateCard } from './EmptyStateCard';
 import { Button } from './Button';
+import { SurfaceCard } from './SurfaceCard';
 
 const ReportDetailsModal = dynamic(
   () => import('./ReportDetailsModal').then((m) => m.ReportDetailsModal),
@@ -222,7 +223,7 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
           />
         )
       ) : filteredEvents.length > 0 ? (
-        <div className="w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs border-y sm:border border-stone-200 divide-y divide-stone-200/80">
+        <SurfaceCard className="divide-y divide-stone-200/80">
           {filteredEvents.map((entry) => (
             <Button
               key={entry.id}
@@ -253,7 +254,7 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
               <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
             </Button>
           ))}
-        </div>
+        </SurfaceCard>
       ) : (
         <EmptyStateCard
           icon={<ClipboardList className="w-9 h-9 text-stone-400 mx-auto" />}

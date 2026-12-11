@@ -19,6 +19,7 @@ import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
 import { purgeCachedMediaIf451 } from '@/lib/r2ClientUpload';
 import { cn } from '@/lib/utils';
+import { SurfaceCard } from './SurfaceCard';
 
 const MarkFixedModal = dynamic(
   () => import('./MarkFixedModal').then((m) => m.MarkFixedModal),
@@ -191,12 +192,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
 
   return (
     <>
-      <article
-        className={cn(
-          'w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs transition-all flex flex-col justify-between border-y sm:border border-stone-200',
-          className
-        )}
-      >
+      <SurfaceCard as="article" className={cn('transition-all flex flex-col justify-between', className)}>
         <div>
 
           {/* Top Header: Canonical #ID & metadata + upper-right Bookmark toggle */}
@@ -401,7 +397,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
             </>
           )}
         </div>
-      </article>
+      </SurfaceCard>
 
       {/* Unified Report Details Modal */}
       {isDetailsOpen && (

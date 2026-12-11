@@ -36,6 +36,7 @@ import {
 } from '@/lib/filterPresets';
 import { FilterChip } from './filter/FilterChip';
 import { Button } from './Button';
+import { SurfaceCard } from './SurfaceCard';
 
 const FilterDrawerModal = dynamic(
   () => import('./filter/FilterDrawerModal').then((m) => m.FilterDrawerModal),
@@ -234,10 +235,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
   return (
     <>
-      <section
-        aria-label="Explore Reports Omnibar"
-        className="w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs transition-all border-y sm:border border-stone-200 p-3.5 sm:p-4 space-y-3"
-      >
+      <SurfaceCard as="section" padding="sm" aria-label="Explore Reports Omnibar" className="transition-all space-y-3">
         {/* Row 1: Preset View Select + Filters Button */}
         <div className="flex items-center justify-between gap-2">
           <div className="relative flex-1 min-w-0">
@@ -552,7 +550,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </div>
           )}
         </div>
-      </section>
+      </SurfaceCard>
 
       {/* Secondary Granular Filters Drawer Modal */}
       {isDrawerOpen && (
