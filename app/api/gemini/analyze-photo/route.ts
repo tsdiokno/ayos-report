@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { enforceVerifySession } from '@/lib/api/verifySessionGate';
-import { API_BODY_LIMITS, IMAGE_ANALYSIS_MAX_PX } from '@/lib/constants';
+import { enforceVerifySession, resolveVerifySessionDeviceId } from '@/lib/api/verifySessionGate';
+import { API_BODY_LIMITS, IMAGE_ANALYSIS_MAX_PX, PHOTO_CHECK_LIMIT_MESSAGE } from '@/lib/constants';
 import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
 import { isCloudflareCsamScanEnabled } from '@/lib/csam/config';
 import {
@@ -22,6 +22,11 @@ import {
 } from '@/lib/moderation/image/serverImageModeration';
 import { frameExceedsPixelCap } from '@/lib/moderation/image/frameDimensions';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
+import {
+  completePhotoCheck,
+  releasePhotoCheck,
+  reservePhotoCheck,
+} from '@/lib/photoCheckBudget';
 import { buildModeration422Response } from '@/lib/moderation/serverResponse';
 import { deleteR2Object, getR2Object } from '@/lib/r2Storage';
 import { checkRateLimit, getClientIp, hashClientIp, readJsonBodyWithLimit } from '@/lib/serverSecurity';
@@ -80,6 +85,11 @@ export async function POST(req: NextRequest) {
 
     const verifyBlock = enforceVerifySession({ req, body: parsedBody.data });
     if (verifyBlock) return verifyBlock;
+
+    // The identity the photo-check budget is keyed on: the session payload's device when it
+    // verified, the signed header otherwise (Turnstile unconfigured). Both are absent in tests,
+    // where the budget stays un-metered and the per-IP limiter is the bound.
+    const deviceId = resolveVerifySessionDeviceId(req, parsedBody.data);
 
     const reqCheck = AnalyzePhotoRequestSchema.safeParse(parsedBody.data);
     if (!reqCheck.success) {
@@ -208,25 +218,38 @@ export async function POST(req: NextRequest) {
     // Provider-scoped cache key so switching IMAGE_VISION_PROVIDER never serves a verdict
     // produced by a different provider during A/B comparison.
     const analysisCacheKey = `${imageHash}:${visionProvider.id}`;
+    // One response shape for every path that already has a verdict (isolate cache, the device's
+    // stored result, a fresh provider answer), so a clearance token is minted in exactly one
+    // place and the three cannot drift.
+    const respondWithAnalysis = (
+      result: {
+        category: string;
+        description: string;
+        visualEnvironment?: string;
+        visualContextEvidence?: string;
+      },
+      opts: { cached: boolean }
+    ) =>
+      NextResponse.json({
+        ok: true,
+        category: result.category,
+        description: result.description,
+        visualEnvironment: result.visualEnvironment,
+        ...(result.visualContextEvidence
+          ? { visualContextEvidence: result.visualContextEvidence }
+          : {}),
+        photoClearanceToken: createPhotoClearanceToken({
+          imageSha256: imageHash,
+          r2Key,
+          redaction: redaction?.status,
+        }),
+        provider: visionProvider.id,
+        ...(opts.cached ? { cached: true } : {}),
+      });
+
     const cached = getCachedAnalyzePhotoResult(analysisCacheKey);
     if (cached) {
-      const photoClearanceToken = createPhotoClearanceToken({
-        imageSha256: imageHash,
-        r2Key,
-        redaction: redaction?.status,
-      });
-      return NextResponse.json({
-        ok: true,
-        category: cached.category,
-        description: cached.description,
-        visualEnvironment: cached.visualEnvironment,
-        ...(cached.visualContextEvidence
-          ? { visualContextEvidence: cached.visualContextEvidence }
-          : {}),
-        photoClearanceToken,
-        provider: visionProvider.id,
-        cached: true,
-      });
+      return respondWithAnalysis(cached, { cached: true });
     }
 
     try {
@@ -244,6 +267,41 @@ export async function POST(req: NextRequest) {
       // Fail open if status check errors
     }
 
+    // Photo-check budget (`lib/photoCheckBudget.ts`): the only gate between a picked photo and
+    // the paid call. A photo this device already checked is answered from its stored result, so
+    // re-picking it (or recovering from a session reload) costs nothing; a device that keeps
+    // validating photos it never posts is answered without a provider call until it settles one
+    // through a real submission or the window rolls. Never mints a row for a rejected or
+    // unavailable check: those release the reservation below.
+    const reservation = await reservePhotoCheck({
+      deviceId: deviceId || '',
+      imageSha256: imageHash,
+    });
+    if (reservation.decision === 'reuse') {
+      setCachedAnalyzePhotoResult(analysisCacheKey, {
+        ...reservation.result,
+        visualContextEvidence: reservation.result.visualContextEvidence || '',
+      });
+      return respondWithAnalysis(reservation.result, { cached: true });
+    }
+    if (reservation.decision === 'blocked') {
+      return NextResponse.json(
+        {
+          ok: false,
+          skipped: true,
+          retryable: true,
+          retryReason: 'check_limit',
+          retryAfterMs: reservation.retryAfterMs,
+          error: PHOTO_CHECK_LIMIT_MESSAGE,
+          diagnostic: `analyze-photo 429 (photo-check budget: ${reservation.outstanding} outstanding)`,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(Math.ceil(reservation.retryAfterMs / 1000)) },
+        }
+      );
+    }
+
     const vision = await visionProvider.analyze({
       mimeType: parsedImage.mimeType,
       base64: parsedImage.base64,
@@ -254,6 +312,9 @@ export async function POST(req: NextRequest) {
     });
 
     if (vision.status === 'skipped') {
+      // No answer was produced, so nothing was consumed: release the reservation instead of
+      // leaving an outstanding row behind (the same photo can be retried for free).
+      await releasePhotoCheck({ deviceId: deviceId || '', imageSha256: imageHash });
       return NextResponse.json({
         ok: false,
         skipped: true,
@@ -265,6 +326,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (vision.status === 'rejected') {
+      // The provider answered (that call was paid), but a rejected photo is not an abandoned
+      // validated one: it must not count against the device's window.
+      await releasePhotoCheck({ deviceId: deviceId || '', imageSha256: imageHash });
       await cleanupRejectedR2Draft(r2Key, draftDeleteToken);
       return buildModeration422Response(vision.rejection);
     }
@@ -276,22 +340,22 @@ export async function POST(req: NextRequest) {
       visualContextEvidence: vision.visualContextEvidence,
     });
 
-    const photoClearanceToken = createPhotoClearanceToken({
+    // The paid answer is the device's now: stored on the row it counts against until a
+    // submission settles it (the refund), and reusable without another provider call.
+    await completePhotoCheck({
+      deviceId: deviceId || '',
       imageSha256: imageHash,
-      r2Key,
-      redaction: redaction?.status,
+      result: {
+        category: vision.category,
+        description: vision.description,
+        visualEnvironment: vision.visualEnvironment,
+        ...(vision.visualContextEvidence
+          ? { visualContextEvidence: vision.visualContextEvidence }
+          : {}),
+      },
     });
-    return NextResponse.json({
-      ok: true,
-      category: vision.category,
-      description: vision.description,
-      visualEnvironment: vision.visualEnvironment,
-      ...(vision.visualContextEvidence
-        ? { visualContextEvidence: vision.visualContextEvidence }
-        : {}),
-      photoClearanceToken,
-      provider: visionProvider.id,
-    });
+
+    return respondWithAnalysis(vision, { cached: false });
   } catch (err) {
     console.warn('Photo analysis failed open:', err);
     return NextResponse.json({

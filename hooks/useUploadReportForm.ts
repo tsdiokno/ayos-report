@@ -710,17 +710,18 @@ export function useUploadReportForm({
   );
 
   /**
-   * Transient failure of the AI photo check (413/429/5xx/timeout/throttle).
+   * Transient failure of the AI photo check (413/429/5xx/timeout/throttle), or the photo-check
+   * budget refusing to spend another call (`causeMessage` then carries the route's own line).
    * Fail-closed but retryable: the staged photo, preview, analysis frame and the R2
    * draft are all preserved so "Check photo again" can re-run without re-uploading.
    */
   const failPhotoCheckUnavailable = useCallback(
-    (technicalDetail?: string) => {
+    (technicalDetail?: string, causeMessage?: string) => {
       setIsPhotoVerified(false);
       setPhotoCheckPhase('unavailable');
       reportValidationFailure({
         stage: 'stage3_ai',
-        rawMessage: AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
+        rawMessage: causeMessage || AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
         field: 'photo',
         technicalDetail: technicalDetail || 'analyze-photo returned no usable result',
       });
@@ -868,7 +869,10 @@ export function useUploadReportForm({
         } else {
           // Photo check returned no usable result: block the form instead of failing open.
           failPhotoCheckUnavailable(
-            result.provider ? `${result.provider}: ${result.diagnostic}` : result.diagnostic
+            result.provider ? `${result.provider}: ${result.diagnostic}` : result.diagnostic,
+            // The photo-check budget is not a transient failure: show its own line (post an
+            // already-checked photo, or wait) instead of "try again in a few minutes".
+            result.retryReason === 'check_limit' ? result.error : undefined
           );
         }
       } catch (err) {

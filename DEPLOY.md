@@ -57,6 +57,8 @@ Both are server-only random strings. Generate each one separately, never reuse v
    8. `supabase/migrations/0008_csam_incidents.sql` *(creates private RLS-locked `csam_incidents` table for developer-only legal preservation records)*
    9. `supabase/migrations/0009_abuse_rejection_ledger.sql` *(creates the RLS-locked `abuse_rejection_ledger` timestamp table that shares abuse-rejection counts across Workers isolates)*
    10. `supabase/migrations/0010_handle_state.sql` *(creates the RLS-locked `handle_states` JSONB snapshot that carries filter presets, activity, and interaction sets for a pseudonym handle)*
+   11. `supabase/migrations/0011_authored_proof_ids.sql` *(adds `authoredProofIds` to the handle-state snapshot)*
+   12. `supabase/migrations/0012_photo_check_ledger.sql` *(creates the RLS-locked `photo_check_ledger` that meters each device's paid photo checks and stores their answers so a re-picked photo costs no provider call)*
 3. Copy your credentials from **Project Settings → API**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose with `NEXT_PUBLIC_`)*

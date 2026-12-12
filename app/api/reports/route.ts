@@ -29,6 +29,8 @@ import { mergeLocationLayers } from '@/lib/geo/adminBoundary';
 import { PH_REGIONS } from '@/lib/phLocations';
 import { enforceSubmissionQuotaAndIp, recordIpSubmission } from '@/lib/systemConfig';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
+import { readPhotoClearancePayload } from '@/lib/csam/tokens';
+import { settlePhotoCheck } from '@/lib/photoCheckBudget';
 
 export const dynamic = 'force-dynamic';
 
@@ -198,6 +200,15 @@ export async function POST(req: NextRequest) {
     }
 
     await recordIpSubmission(quota.ipHash);
+    // The photo-check refund: this submission consumed the photo, so it stops counting against
+    // the device's outstanding validations. A no-op when the write carried no clearance token.
+    const clearance = readPhotoClearancePayload(validated.photoClearanceToken);
+    if (clearance?.imageSha256) {
+      await settlePhotoCheck({
+        deviceId: identityRes.identity.deviceId,
+        imageSha256: clearance.imageSha256,
+      });
+    }
     // Rebuild + purge the public feed *inside* this request. A fire-and-forget task can be
     // dropped when the Worker returns, which left `/cdn/reports.json` (the document every
     // client merges on load) serving a pre-write snapshot for hours.

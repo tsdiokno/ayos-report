@@ -597,6 +597,19 @@ export const ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS = 1_500;
 // automatically: the citizen gets "Check photo again" instead of a second 26s wait.
 export const ANALYZE_PHOTO_CLIENT_RETRY_MAX_ELAPSED_MS = 6_000;
 
+// Photo-check budget (`lib/photoCheckBudget.ts`). A validated photo nobody submitted is the
+// only vision call that was paid for and never consumed, so each device may keep this many of
+// them outstanding inside the window. A successful report/fix submission settles the row
+// (refund); re-picking a photo the device already checked is answered from the stored result
+// with no provider call at all. A rejection or an upstream skip releases the row, so a citizen
+// hunting for a usable photo is never locked out of trying another one.
+export const PHOTO_CHECK_MAX_OUTSTANDING = 4;
+export const PHOTO_CHECK_OUTSTANDING_WINDOW_MS = 24 * 60 * 60_000;
+/** One day past the window, so a rolling evaluation never reads a half-pruned ledger. */
+export const PHOTO_CHECK_LEDGER_RETENTION_MS = 2 * 24 * 60 * 60_000;
+export const PHOTO_CHECK_LIMIT_MESSAGE =
+  "You've checked several photos without posting. Post one you already checked, or try again later.";
+
 // Default Workers AI vision model for IMAGE_VISION_PROVIDER="workers-ai".
 // WORKERS_AI_VISION_MODEL overrides it; the override is read at call time (not module load)
 // so a variable change takes effect without a rebuild.

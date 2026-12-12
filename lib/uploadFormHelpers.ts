@@ -441,8 +441,12 @@ export async function computeImageFingerprint(dataUrl: string): Promise<string> 
   return `${dataUrl.length}:${dataUrl.slice(0, 64)}:${dataUrl.slice(-64)}`;
 }
 
-/** Where a retryable photo-check failure came from, so the client retries only blips. */
-export type PhotoAnalysisRetryReason = 'upstream' | 'throttle' | 'rate_limit';
+/**
+ * Where a retryable photo-check failure came from, so the client retries only blips.
+ * `check_limit` is the photo-check budget (`lib/photoCheckBudget.ts`): the answer cannot change
+ * by retrying, only by posting a photo this device already checked or waiting out the window.
+ */
+export type PhotoAnalysisRetryReason = 'upstream' | 'throttle' | 'rate_limit' | 'check_limit';
 
 export interface PhotoAnalysisResult {
   ok: boolean;
@@ -643,6 +647,9 @@ export async function requestPhotoAnalysis(
         retryable: data.retryable ?? transient,
         retryReason: data.retryReason,
         retryAfterMs: data.retryAfterMs,
+        // The route's own citizen-facing line, when it has one (the photo-check budget does):
+        // the caller shows it instead of the generic "try again" copy.
+        error: data.error,
         // A branch that reports no diagnostic must still leave something in the copied report:
         // the route's own technical reason beats a bare status code.
         diagnostic: data.diagnostic || data.error || `analyze-photo HTTP ${res.status}`,

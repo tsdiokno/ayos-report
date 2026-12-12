@@ -25,6 +25,8 @@ import { enforceSubmissionQuotaAndIp, invalidateSystemStatusCache } from '@/lib/
 import { recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 import { redactProofAuthor, redactReportAuthor } from '@/lib/reportAuthorPrivacy';
+import { readPhotoClearancePayload } from '@/lib/csam/tokens';
+import { settlePhotoCheck } from '@/lib/photoCheckBudget';
 
 export const dynamic = 'force-dynamic';
 
@@ -180,6 +182,14 @@ export async function POST(
 
     if (hasPhoto) {
       invalidateSystemStatusCache();
+      // Same refund as `POST /api/reports`: a fix proof consumed this device's photo check.
+      const clearance = readPhotoClearancePayload(validated.photoClearanceToken);
+      if (clearance?.imageSha256) {
+        await settlePhotoCheck({
+          deviceId: identityRes.identity.deviceId,
+          imageSha256: clearance.imageSha256,
+        });
+      }
     }
     void syncReportsFeedToR2();
 

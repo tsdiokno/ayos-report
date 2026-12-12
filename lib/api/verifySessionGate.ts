@@ -50,6 +50,25 @@ export function enforceVerifySession(params: {
 }
 
 /**
+ * Resolves the device a posting request belongs to, preferring the HMAC-verified session payload
+ * (which binds the device id) over the plain header. Callers use it **after** `enforceVerifySession`
+ * passed, for work that needs the identity rather than the gate — today the photo-check budget.
+ * The header is the fallback only while Turnstile is unconfigured, where the gate self-bypasses.
+ */
+export function resolveVerifySessionDeviceId(
+  req: NextRequest,
+  body?: Record<string, unknown> | null
+): string | null {
+  const headerDeviceId = resolveDeviceId(req);
+  const token = readVerifySessionToken(req, body);
+  if (token && headerDeviceId) {
+    const parsed = verifyVerifySessionToken(token, { deviceId: headerDeviceId });
+    if (parsed?.deviceId) return parsed.deviceId;
+  }
+  return headerDeviceId || null;
+}
+
+/**
  * Requires proof of human verification for a user submission write.
  * Accepts either a verify session or a Turnstile token already verified in this request.
  */

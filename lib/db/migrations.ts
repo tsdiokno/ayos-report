@@ -2,10 +2,16 @@ import {
   DB_SCHEMA_VERSION,
   FixProofRecord,
   HandleStateRecord,
+  ISSUE_CATEGORIES,
   NormalizedDatabaseState,
+  PhotoCheckLedgerEntry,
   ReportRecord,
+  type IssueCategory,
+  type VisualRoadEnvironment,
 } from '../types';
 import { INITIAL_REPORTS } from '../initialData';
+import { PHOTO_CHECK_LEDGER_RETENTION_MS } from '../constants';
+import { AnalyzePhotoVisualEnvironments } from '../moderation/schemas';
 import {
   isDummyProofId,
   isDummyReportId,
@@ -283,6 +289,57 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
         .slice(-2000)
     : [];
 
+  const sanitizePhotoChecks = (input: unknown): PhotoCheckLedgerEntry[] => {
+    if (!Array.isArray(input)) return [];
+    const cutoffMs = Date.now() - PHOTO_CHECK_LEDGER_RETENTION_MS;
+    const entries: PhotoCheckLedgerEntry[] = [];
+    for (const raw of input) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const rec = raw as Record<string, unknown>;
+      if (typeof rec.deviceId !== 'string' || typeof rec.imageSha256 !== 'string') continue;
+      const createdAt = toSafeIsoString(rec.createdAt);
+      const createdMs = new Date(createdAt).getTime();
+      if (!Number.isFinite(createdMs) || createdMs < cutoffMs) continue;
+      const entry: PhotoCheckLedgerEntry = {
+        deviceId: sanitizeText(rec.deviceId, 128),
+        imageSha256: rec.imageSha256.toLowerCase(),
+        createdAt,
+      };
+      const rawResult = rec.result;
+      if (rawResult && typeof rawResult === 'object' && !Array.isArray(rawResult)) {
+        const result = rawResult as Record<string, unknown>;
+        const category = result.category;
+        const visualEnvironment = result.visualEnvironment;
+        const description =
+          typeof result.description === 'string' ? sanitizeText(result.description, 200) : '';
+        if (
+          typeof category === 'string' &&
+          (ISSUE_CATEGORIES as readonly string[]).includes(category) &&
+          description
+        ) {
+          entry.result = {
+            category: category as IssueCategory,
+            description,
+            visualEnvironment:
+              typeof visualEnvironment === 'string' &&
+              (AnalyzePhotoVisualEnvironments as readonly string[]).includes(visualEnvironment)
+                ? (visualEnvironment as VisualRoadEnvironment)
+                : 'unknown',
+            ...(typeof result.visualContextEvidence === 'string' &&
+            result.visualContextEvidence.trim()
+              ? { visualContextEvidence: sanitizeText(result.visualContextEvidence, 120) }
+              : {}),
+          };
+        }
+      }
+      if (typeof rec.settledAt === 'string') {
+        entry.settledAt = toSafeIsoString(rec.settledAt);
+      }
+      entries.push(entry);
+    }
+    return entries.slice(-5000);
+  };
+
   const sanitizeHandleStates = (input: unknown) => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
     const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
@@ -327,6 +384,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     handleStates: sanitizeHandleStates(candidate.handleStates),
     systemConfig,
     ipSubmissions,
+    photoChecks: sanitizePhotoChecks(candidate.photoChecks),
   };
 }
 
@@ -343,6 +401,7 @@ function createEmptyDatabaseState(): NormalizedDatabaseState {
     handleStates: {},
     systemConfig: {},
     ipSubmissions: [],
+    photoChecks: [],
   };
 }
 

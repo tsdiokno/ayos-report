@@ -96,6 +96,24 @@ export function verifyPhotoClearanceToken(
   return false;
 }
 
+/**
+ * Reads the payload of a photo clearance token on the write path that already gated it with
+ * `verifyPhotoClearanceToken`. Used only to settle the device's photo-check row, so a successful
+ * submission refunds the check without re-hashing the bytes. Never use it as the gate.
+ */
+export function readPhotoClearancePayload(
+  token: unknown
+): { imageSha256: string; r2Key: string } | null {
+  const parsed = verifyPayload<{
+    scope: string;
+    imageSha256: string;
+    r2Key: string;
+    exp: number;
+  }>(token, 'photo_ai');
+  if (!parsed || typeof parsed.imageSha256 !== 'string') return null;
+  return { imageSha256: parsed.imageSha256, r2Key: parsed.r2Key || '' };
+}
+
 export function verifyConstantTimeBearer(req: NextRequest, expectedSecret: string): boolean {
   if (!expectedSecret) return false;
   const auth = req.headers.get('authorization') || '';

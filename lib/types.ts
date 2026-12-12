@@ -246,6 +246,26 @@ export interface IpSubmissionEntry {
 }
 
 /**
+ * One device's paid photo check (`lib/photoCheckBudget.ts`): the stored answer doubles as a
+ * per-device result cache, and `settledAt` records that a submission consumed it.
+ * Local-store mirror of the hosted `photo_check_ledger` table.
+ */
+export interface PhotoCheckLedgerEntry {
+  deviceId: string;
+  imageSha256: string;
+  /** Absent while the check is reserved but the provider has not answered yet. */
+  result?: {
+    category: IssueCategory;
+    description: string;
+    visualEnvironment: VisualRoadEnvironment;
+    visualContextEvidence?: string;
+  };
+  createdAt: string;
+  /** Set when a report/fix submission used this photo's clearance token. */
+  settledAt?: string;
+}
+
+/**
  * Normalized multi-collection database snapshot (used by server store & versioned local cache).
  */
 export interface NormalizedDatabaseState {
@@ -261,6 +281,8 @@ export interface NormalizedDatabaseState {
   handleStates?: Record<string, HandleStateRecord>;
   systemConfig?: Partial<SystemConfigLimits>;
   ipSubmissions?: IpSubmissionEntry[];
+  /** Per-device photo-check ledger (`lib/photoCheckBudget.ts`), pruned to its retention. */
+  photoChecks?: PhotoCheckLedgerEntry[];
 }
 
 /**
