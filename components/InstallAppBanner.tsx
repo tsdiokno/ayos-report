@@ -75,7 +75,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({
 
               <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
                 <Button
-                  variant={canTriggerNativePrompt ? 'accent' : 'default'}
+                  variant="default"
                   size="xs"
                   isLoading={isPrompting}
                   onClick={handlePrimaryAction}
