@@ -43,6 +43,7 @@ function handleStateFromRecord(record: NonNullable<Awaited<ReturnType<typeof rea
     fixedVoteReportIds: record.fixedVoteReportIds,
     savedReportIds: record.savedReportIds,
     authoredReportIds: record.authoredReportIds,
+    authoredProofIds: record.authoredProofIds,
     updatedAt: record.updatedAt,
   });
 }
@@ -144,6 +145,7 @@ export async function POST(req: NextRequest) {
       fixedVoteReportIds: bodyCheck.data.fixedVoteReportIds ?? existing?.fixedVoteReportIds ?? [],
       savedReportIds: bodyCheck.data.savedReportIds ?? existing?.savedReportIds ?? [],
       authoredReportIds: bodyCheck.data.authoredReportIds ?? existing?.authoredReportIds ?? [],
+      authoredProofIds: bodyCheck.data.authoredProofIds ?? existing?.authoredProofIds ?? [],
       updatedAt: new Date().toISOString(),
     });
 

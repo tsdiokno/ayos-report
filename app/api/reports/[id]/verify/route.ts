@@ -20,6 +20,7 @@ import {
 import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 import { recordAbuseRejectionSignal } from '@/lib/spikeProtection';
+import { redactReportAuthor } from '@/lib/reportAuthorPrivacy';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,7 +129,9 @@ export async function POST(
     void syncReportsFeedToR2();
 
     const res = NextResponse.json({
-      report: updated,
+      // A confirmation can be cast on someone else's report; the author's handle is never
+      // returned to the voter (same rule as the public reads).
+      report: redactReportAuthor(updated),
       deviceIdentity: serializePublicDeviceIdentity(identityRes.identity),
     });
 

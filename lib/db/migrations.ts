@@ -307,6 +307,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
         fixedVoteReportIds: asIds(rec.fixedVoteReportIds),
         savedReportIds: asIds(rec.savedReportIds),
         authoredReportIds: asIds(rec.authoredReportIds),
+        authoredProofIds: asIds(rec.authoredProofIds),
         restoreCount: Number.isFinite(Number(rec.restoreCount)) ? Number(rec.restoreCount) : 0,
         updatedAt: toSafeIsoString(rec.updatedAt),
       };

@@ -2,6 +2,7 @@ import { UrbanReport } from './types';
 import { applyResolutionToReport } from './resolutionLogic';
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { deriveReportDisplayTitle } from './reportTitle';
+import { PRIVATE_AUTHOR_LABEL } from './reportAuthorPrivacy';
 
 const RAW_REPORTS: Omit<
   UrbanReport,
@@ -34,7 +35,7 @@ const RAW_REPORTS: Omit<
     status: 'viral_neglect',
     createdAt: '2026-10-27T08:15:00Z',
     severity: 'critical',
-    anonymousAlias: 'Commuter_LagroQC',
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
   },
   {
     id: '3N8R2V',
@@ -63,7 +64,7 @@ const RAW_REPORTS: Omit<
     status: 'viral_neglect',
     createdAt: '2026-10-26T14:30:00Z',
     severity: 'critical',
-    anonymousAlias: 'Tindero_Blumentritt',
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
   },
   {
     id: '5T6W4X',
@@ -92,7 +93,7 @@ const RAW_REPORTS: Omit<
     status: 'reported',
     createdAt: '2026-10-25T11:45:00Z',
     severity: 'high',
-    anonymousAlias: 'PasayCommuter88',
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
   },
   {
     id: '9B2C7D',
@@ -121,7 +122,7 @@ const RAW_REPORTS: Omit<
     status: 'viral_neglect',
     createdAt: '2026-10-24T07:10:00Z',
     severity: 'high',
-    anonymousAlias: 'PWD_Advocate_Manda',
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
   },
   {
     id: '4F8G6H',
@@ -151,14 +152,14 @@ const RAW_REPORTS: Omit<
         id: 'proof-001',
         imageUrl: '/images/ph_road_pothole_1793237331296.jpg',
         submittedAt: '2026-10-28T09:30:00Z',
-        contributorAlias: 'ParañaqueRider',
+        contributorAlias: PRIVATE_AUTHOR_LABEL,
         notes: 'A Maynilad contractor arrived at 8am and poured initial cold mix asphalt.',
       },
     ],
     status: 'in_progress',
     createdAt: '2026-10-23T16:20:00Z',
     severity: 'high',
-    anonymousAlias: 'SucatResident_J',
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
   },
   {
     id: '2J5Q9Y',
@@ -188,21 +189,21 @@ const RAW_REPORTS: Omit<
         id: 'proof-002',
         imageUrl: '/images/ph_flooded_street_1793237331597.jpg',
         submittedAt: '2026-10-28T19:00:00Z',
-        contributorAlias: 'SantolanYouth',
+        contributorAlias: PRIVATE_AUTHOR_LABEL,
         notes: 'Pasig City Engineering replaced all bulbs with bright new LED lights yesterday!',
       },
       {
         id: 'proof-003',
         imageUrl: '/images/ph_flooded_street_1793237331597.jpg',
         submittedAt: '2026-10-28T21:15:00Z',
-        contributorAlias: 'TricycleDriver_Pasig',
+        contributorAlias: PRIVATE_AUTHOR_LABEL,
         notes: 'The entire street corner is well-lit now, safe for students walking home at night.',
       },
     ],
     status: 'resolved',
     createdAt: '2026-10-22T20:05:00Z',
     severity: 'high',
-    anonymousAlias: 'NightShift_Pasigueño',
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
   },
 ];
 

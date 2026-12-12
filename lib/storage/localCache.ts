@@ -5,6 +5,7 @@ import {
   DB_SCHEMA_VERSION,
   FixProofRecord,
   NormalizedDatabaseState,
+  ReportRecord,
   UrbanReport,
 } from '../types';
 import { INITIAL_REPORTS } from '../initialData';
@@ -24,6 +25,7 @@ import {
 } from './stateNamespace';
 import { formatReportTitle, formatSimpleLocationReadout } from '../reportTitle';
 import { LEGACY_TO_CANONICAL_SEED_IDS } from '../reportId';
+import { PRIVATE_AUTHOR_LABEL } from '../reportAuthorPrivacy';
 
 export const STORAGE_KEY_DB_V2 = 'civicreporter_db_v2';
 export const STORAGE_KEY_CLIENT_V2 = 'civicreporter_client_v2';
@@ -43,6 +45,46 @@ const LEGACY_KEY_UPVOTES_V0 = 'bantay_user_upvotes_v1';
 const LEGACY_KEY_FIX_VOTES_V0 = 'bantay_user_fixvotes_v1';
 
 const MAX_ACTIVITY_EVENTS = 200;
+
+/** One-time marker: cached report/proof handles are rewritten once on load. */
+const STORAGE_KEY_AUTHOR_SCRUB_V1 = 'civicreporter_author_scrub_v1';
+
+/**
+ * Rewrites any author handle left in the cached database to the neutral public label.
+ * Existing devices synced before public reads were redacted still hold real handles in
+ * `localStorage`; this removes them from DevTools → Application without touching storage
+ * that was already clean. The server keeps the audit copy.
+ */
+function scrubCachedAuthorHandles(db: NormalizedDatabaseState): NormalizedDatabaseState {
+  if (typeof window === 'undefined') return db;
+  try {
+    if (localStorage.getItem(STORAGE_KEY_AUTHOR_SCRUB_V1) === '1') return db;
+  } catch {
+    return db;
+  }
+
+  const reports: Record<string, ReportRecord> = {};
+  for (const [id, record] of Object.entries(db.reports)) {
+    reports[id] =
+      record.anonymousAlias && record.anonymousAlias !== PRIVATE_AUTHOR_LABEL
+        ? { ...record, anonymousAlias: PRIVATE_AUTHOR_LABEL }
+        : record;
+  }
+  const fixProofs: Record<string, FixProofRecord> = {};
+  for (const [id, proof] of Object.entries(db.fixProofs)) {
+    fixProofs[id] =
+      proof.contributorAlias && proof.contributorAlias !== PRIVATE_AUTHOR_LABEL
+        ? { ...proof, contributorAlias: PRIVATE_AUTHOR_LABEL }
+        : proof;
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY_AUTHOR_SCRUB_V1, '1');
+  } catch {
+    // A failed marker write only means the scrub repeats next load; still harmless.
+  }
+  return { ...db, reports, fixProofs };
+}
 
 function generateClientId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -282,6 +324,7 @@ export function getClientInteractionState(): ClientInteractionState {
       fixedVoteReportIds: [],
       savedReportIds: [],
       authoredReportIds: [],
+      authoredProofIds: [],
       activityEvents: [],
       updatedAt: '',
     };
@@ -319,6 +362,7 @@ export function getClientInteractionState(): ClientInteractionState {
         fixedVoteReportIds: remapIds(parsed.fixedVoteReportIds),
         savedReportIds: remapIds(parsed.savedReportIds),
         authoredReportIds: remapIds(parsed.authoredReportIds),
+        authoredProofIds: remapIds(parsed.authoredProofIds),
         activityEvents: normalizeActivityEvents(parsed.activityEvents).map((evt) => ({
           ...evt,
           reportId: remapClientId(evt.reportId),
@@ -341,6 +385,7 @@ export function getClientInteractionState(): ClientInteractionState {
       fixedVoteReportIds: isProd ? [] : readLegacyJsonArray(LEGACY_KEY_FIX_VOTES_V1, LEGACY_KEY_FIX_VOTES_V0),
       savedReportIds: [],
       authoredReportIds: [],
+      authoredProofIds: [],
       activityEvents: [],
       updatedAt: new Date().toISOString(),
     };
@@ -356,6 +401,7 @@ export function getClientInteractionState(): ClientInteractionState {
       fixedVoteReportIds: [],
       savedReportIds: [],
       authoredReportIds: [],
+      authoredProofIds: [],
       activityEvents: [],
       updatedAt: new Date().toISOString(),
     };
@@ -394,20 +440,22 @@ export function getNormalizedDatabase(): NormalizedDatabaseState {
     if (rawV2) {
       const parsed = JSON.parse(rawV2);
       const upgraded = upgradeDatabaseSnapshot(parsed);
-      if (parsed?.schemaVersion !== DB_SCHEMA_VERSION) {
-        localStorage.setItem(STORAGE_KEY_DB_V2, JSON.stringify(upgraded));
+      const scrubbed = scrubCachedAuthorHandles(upgraded);
+      if (parsed?.schemaVersion !== DB_SCHEMA_VERSION || scrubbed !== upgraded) {
+        localStorage.setItem(STORAGE_KEY_DB_V2, JSON.stringify(scrubbed));
       }
-      return upgraded;
+      return scrubbed;
     }
 
     const legacyV2Raw = localStorage.getItem(LEGACY_KEY_DB_V2_AYUSIN);
     if (legacyV2Raw) {
       const parsed = JSON.parse(legacyV2Raw);
       const upgraded = upgradeDatabaseSnapshot(parsed);
+      const scrubbed = scrubCachedAuthorHandles(upgraded);
       localStorage.setItem(STORAGE_KEY_ENV_MODE, isProd ? 'production' : 'demo');
-      localStorage.setItem(STORAGE_KEY_DB_V2, JSON.stringify(upgraded));
+      localStorage.setItem(STORAGE_KEY_DB_V2, JSON.stringify(scrubbed));
       localStorage.removeItem(LEGACY_KEY_DB_V2_AYUSIN);
-      return upgraded;
+      return scrubbed;
     }
 
     const legacyRaw = isProd
@@ -425,11 +473,12 @@ export function getNormalizedDatabase(): NormalizedDatabaseState {
     }
 
     localStorage.setItem(STORAGE_KEY_ENV_MODE, isProd ? 'production' : 'demo');
-    localStorage.setItem(STORAGE_KEY_DB_V2, JSON.stringify(initialV2));
-    return initialV2;
+    const scrubbedInitial = scrubCachedAuthorHandles(initialV2);
+    localStorage.setItem(STORAGE_KEY_DB_V2, JSON.stringify(scrubbedInitial));
+    return scrubbedInitial;
   } catch (err) {
     console.error('Error loading normalized DB:', err);
-    return createSeedDatabaseState();
+    return scrubCachedAuthorHandles(createSeedDatabaseState());
   }
 }
 
@@ -572,8 +621,10 @@ export function removeReportFromLocalCache(reportId: string): void {
   delete nextReports[reportId];
 
   const nextProofs = { ...db.fixProofs };
+  const removedProofIds = new Set<string>();
   for (const [proofId, proof] of Object.entries(nextProofs)) {
     if (proof.reportId === reportId) {
+      removedProofIds.add(proofId);
       delete nextProofs[proofId];
     }
   }
@@ -591,6 +642,7 @@ export function removeReportFromLocalCache(reportId: string): void {
     fixedVoteReportIds: client.fixedVoteReportIds.filter((id) => id !== reportId),
     savedReportIds: (client.savedReportIds || []).filter((id) => id !== reportId),
     authoredReportIds: (client.authoredReportIds || []).filter((id) => id !== reportId),
+    authoredProofIds: (client.authoredProofIds || []).filter((id) => !removedProofIds.has(id)),
     activityEvents: (client.activityEvents || []).filter((evt) => evt.reportId !== reportId),
   });
 }
@@ -624,4 +676,10 @@ export function removeProofFromLocalCache(proofId: string, reportId?: string): v
     reports: nextReports,
     fixProofs: nextProofs,
   });
+
+  const client = getClientInteractionState();
+  const nextAuthoredProofIds = (client.authoredProofIds || []).filter((id) => id !== proofId);
+  if (nextAuthoredProofIds.length !== (client.authoredProofIds || []).length) {
+    saveClientInteractionState({ ...client, authoredProofIds: nextAuthoredProofIds });
+  }
 }

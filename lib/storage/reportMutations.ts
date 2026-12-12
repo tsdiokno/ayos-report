@@ -191,6 +191,8 @@ export async function toggleUpvote(
     verifiedReportIds: client.verifiedReportIds,
     fixedVoteReportIds: client.fixedVoteReportIds,
     savedReportIds: client.savedReportIds || [],
+    authoredReportIds: client.authoredReportIds || [],
+    authoredProofIds: client.authoredProofIds || [],
   });
   if (hydratedTarget.isLikelyFixed) {
     if (forceVerify) {
@@ -330,15 +332,11 @@ export async function voteReportFixed(params: {
     titleSnapshot: formatReportTitle(target.category, target.location),
     locationSnapshot: buildCompactReportLocation(target.location),
   });
-  saveClientInteractionState({
-    ...client,
-    fixedVoteReportIds: nextFixedIds,
-    activityEvents: nextActivityEvents,
-  });
   const proofId = `proof-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const nextFixProofs = { ...db.fixProofs };
 
   let addedPhoto = false;
+  let createdProofId: string | null = null;
   if (hasPhoto && photoDataUrl) {
     const newProof = normalizeFixProofRecord(
       {
@@ -353,9 +351,22 @@ export async function voteReportFixed(params: {
     );
     if (newProof) {
       nextFixProofs[newProof.id] = newProof;
+      createdProofId = newProof.id;
       addedPhoto = true;
     }
   }
+
+  // Record the proof id alongside the vote so this device can later say "You" for its own
+  // upload without the proof carrying a handle (`lib/reportAuthorPrivacy.ts`).
+  const nextAuthoredProofIds = createdProofId
+    ? Array.from(new Set([...(client.authoredProofIds || []), createdProofId]))
+    : client.authoredProofIds || [];
+  saveClientInteractionState({
+    ...client,
+    fixedVoteReportIds: nextFixedIds,
+    activityEvents: nextActivityEvents,
+    authoredProofIds: nextAuthoredProofIds,
+  });
 
   const updatedReport: ReportRecord = {
     ...target,
@@ -382,6 +393,8 @@ export async function voteReportFixed(params: {
     verifiedReportIds: client.verifiedReportIds,
     fixedVoteReportIds: nextFixedIds,
     savedReportIds: client.savedReportIds || [],
+    authoredReportIds: client.authoredReportIds || [],
+    authoredProofIds: nextAuthoredProofIds,
   });
 
   if (typeof window !== 'undefined') {
@@ -561,6 +574,8 @@ export async function addReport(
     verifiedReportIds: [finalRecord.id],
     fixedVoteReportIds: client.fixedVoteReportIds,
     savedReportIds: client.savedReportIds || [],
+    authoredReportIds: Array.from(new Set([...(client.authoredReportIds || []), finalRecord.id])),
+    authoredProofIds: client.authoredProofIds || [],
   });
   return { ok: true, report: hydratedFinal };
 }

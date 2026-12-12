@@ -106,6 +106,7 @@ export function useHandleStateSync(): void {
           fixedVoteReportIds: merged.fixedVoteReportIds,
           savedReportIds: merged.savedReportIds,
           authoredReportIds: merged.authoredReportIds,
+          authoredProofIds: merged.authoredProofIds,
           activityEvents: merged.activityEvents as typeof client.activityEvents,
         });
         applyFilterPresetSnapshot(merged.filterPresets);

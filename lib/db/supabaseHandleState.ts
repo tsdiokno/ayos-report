@@ -12,6 +12,7 @@ interface DbHandleStateRow {
   fixed_vote_report_ids: unknown;
   saved_report_ids: unknown;
   authored_report_ids: unknown;
+  authored_proof_ids: unknown;
   restore_count: number | null;
   updated_at: string | null;
 }
@@ -34,6 +35,7 @@ function fromDbHandleStateRow(row: DbHandleStateRow, handleNormalized: string): 
     fixedVoteReportIds: row.fixed_vote_report_ids,
     savedReportIds: row.saved_report_ids,
     authoredReportIds: row.authored_report_ids,
+    authoredProofIds: row.authored_proof_ids,
     updatedAt: row.updated_at || '',
   });
   return {
@@ -77,6 +79,7 @@ export async function writeSupabaseHandleState(
       fixed_vote_report_ids: record.fixedVoteReportIds,
       saved_report_ids: record.savedReportIds,
       authored_report_ids: record.authoredReportIds,
+      authored_proof_ids: record.authoredProofIds,
       restore_count: record.restoreCount,
       updated_at: record.updatedAt,
     },

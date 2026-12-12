@@ -134,7 +134,7 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
             )}
 
             <p>
-              Submitted by {report.anonymousAlias || 'a verified citizen'}{' '}
+              {report.userAuthored ? 'You' : 'Someone'} posted{' '}
               <span className="tabular-nums" suppressHydrationWarning>
                 {formatActivityTimestamp(report.createdAt)}
               </span>

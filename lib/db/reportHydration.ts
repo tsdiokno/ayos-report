@@ -9,6 +9,7 @@ import { DEFAULT_FIX_QUORUM } from '../constants';
 import { applyResolutionToReport } from '../resolutionLogic';
 import { deriveReportDisplayTitle } from '../reportTitle';
 import { resolvePublicAssetUrl } from '../assetUrl';
+import { PRIVATE_AUTHOR_LABEL } from '../reportAuthorPrivacy';
 
 /**
  * Hydrates a normalized `ReportRecord` into the UI view model (`UrbanReport`),
@@ -20,9 +21,10 @@ export function hydrateUrbanReport(
   proofsForReport: FixProofRecord[],
   interactions?: Pick<
     ClientInteractionState,
-    'verifiedReportIds' | 'fixedVoteReportIds' | 'savedReportIds'
+    'verifiedReportIds' | 'fixedVoteReportIds' | 'savedReportIds' | 'authoredReportIds' | 'authoredProofIds'
   >
 ): UrbanReport {
+  const authoredProofIds = interactions?.authoredProofIds ?? [];
   const activeProofs: FixProof[] = proofsForReport
     .filter((p) => !p.archivedAt)
     .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime())
@@ -31,7 +33,10 @@ export function hydrateUrbanReport(
       reportId: p.reportId,
       imageUrl: resolvePublicAssetUrl(p.imageUrl),
       submittedAt: p.submittedAt,
-      contributorAlias: p.contributorAlias,
+      // The uploader's handle never reaches the view model; ownership is carried as a
+      // boolean so the UI can say "You" for this device and "Someone" for everyone else.
+      contributorAlias: PRIVATE_AUTHOR_LABEL,
+      userAuthored: authoredProofIds.includes(p.id),
       notes: p.notes,
     }));
 
@@ -84,7 +89,10 @@ export function hydrateUrbanReport(
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     severity: record.severity,
-    anonymousAlias: record.anonymousAlias,
+    // The author's handle is never part of the view model; `userAuthored` is what the UI
+    // reads (`lib/reportAuthorPrivacy.ts`).
+    anonymousAlias: PRIVATE_AUTHOR_LABEL,
+    userAuthored: interactions?.authoredReportIds?.includes(record.id) ?? false,
   };
 
   return applyResolutionToReport(draft);

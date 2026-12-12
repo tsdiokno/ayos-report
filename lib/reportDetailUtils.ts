@@ -9,7 +9,7 @@ export interface MediaSlide {
   kind: 'issue' | 'proof';
   label: string;
   imageUrl: string;
-  contributorAlias: string;
+  isAuthored?: boolean;
   submittedAt: string;
   notes?: string;
 }
@@ -29,7 +29,7 @@ export function buildReportMediaSlides(report: UrbanReport): MediaSlide[] {
       kind: 'issue',
       label: report.secondaryImageUrl ? 'Reported Issue (1)' : 'Reported Issue',
       imageUrl: report.imageUrl,
-      contributorAlias: report.anonymousAlias || 'Citizen',
+      isAuthored: Boolean(report.userAuthored),
       submittedAt: report.createdAt,
       notes: report.description?.trim() || undefined,
     },
@@ -41,7 +41,7 @@ export function buildReportMediaSlides(report: UrbanReport): MediaSlide[] {
       kind: 'issue',
       label: 'Reported Issue (2)',
       imageUrl: report.secondaryImageUrl,
-      contributorAlias: report.anonymousAlias || 'Citizen',
+      isAuthored: Boolean(report.userAuthored),
       submittedAt: report.createdAt,
       notes: report.description?.trim() || undefined,
     });
@@ -53,7 +53,7 @@ export function buildReportMediaSlides(report: UrbanReport): MediaSlide[] {
       kind: 'proof',
       label: proofs.length === 1 ? 'Fix Proof' : `Fix Proof ${idx + 1}`,
       imageUrl: proof.imageUrl,
-      contributorAlias: proof.contributorAlias || 'Citizen',
+      isAuthored: Boolean(proof.userAuthored),
       submittedAt: proof.submittedAt,
       notes: proof.notes?.trim() || undefined,
     });
@@ -76,7 +76,7 @@ export function buildReportHistoryTimeline(
   if (!hasUserReportedEvent) {
     items.push({
       id: `created-${report.id}`,
-      label: `${report.anonymousAlias || 'Citizen'} filed this issue`,
+      label: `${report.userAuthored ? 'You' : 'Someone'} filed this issue`,
       occurredAt: report.createdAt,
     });
   }
@@ -84,7 +84,7 @@ export function buildReportHistoryTimeline(
   (report.fixProofs || []).forEach((proof, idx) => {
     items.push({
       id: `proof-hist-${proof.id || idx}`,
-      label: `${proof.contributorAlias || 'Citizen'} uploaded a fix proof photo`,
+      label: `${proof.userAuthored ? 'You' : 'Someone'} uploaded a fix proof photo`,
       occurredAt: proof.submittedAt,
       isProof: true,
     });

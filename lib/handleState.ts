@@ -21,6 +21,7 @@ export interface HandleStateSnapshot {
   fixedVoteReportIds: string[];
   savedReportIds: string[];
   authoredReportIds: string[];
+  authoredProofIds: string[];
   updatedAt: string;
 }
 
@@ -33,6 +34,7 @@ export const HandleStatePushSchema = z.object({
   fixedVoteReportIds: idSetSchema.optional(),
   savedReportIds: idSetSchema.optional(),
   authoredReportIds: idSetSchema.optional(),
+  authoredProofIds: idSetSchema.optional(),
 });
 
 export function emptyHandleStateSnapshot(): HandleStateSnapshot {
@@ -43,6 +45,7 @@ export function emptyHandleStateSnapshot(): HandleStateSnapshot {
     fixedVoteReportIds: [],
     savedReportIds: [],
     authoredReportIds: [],
+    authoredProofIds: [],
     updatedAt: '',
   };
 }
@@ -131,6 +134,7 @@ export function mergeHandleStateSnapshot(
     fixedVoteReportIds: mergeIdSet(local.fixedVoteReportIds, incoming.fixedVoteReportIds),
     savedReportIds: mergeIdSet(local.savedReportIds, incoming.savedReportIds),
     authoredReportIds: mergeIdSet(local.authoredReportIds, incoming.authoredReportIds),
+    authoredProofIds: mergeIdSet(local.authoredProofIds, incoming.authoredProofIds),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -147,6 +151,7 @@ export function buildHandleStateSnapshot(params: {
     fixedVoteReportIds: (client.fixedVoteReportIds || []).slice(0, HANDLE_STATE_MAX_ID_SET),
     savedReportIds: (client.savedReportIds || []).slice(0, HANDLE_STATE_MAX_ID_SET),
     authoredReportIds: (client.authoredReportIds || []).slice(0, HANDLE_STATE_MAX_ID_SET),
+    authoredProofIds: (client.authoredProofIds || []).slice(0, HANDLE_STATE_MAX_ID_SET),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -158,7 +163,8 @@ export function isHandleStateSnapshotEmpty(snapshot: HandleStateSnapshot): boole
     snapshot.verifiedReportIds.length === 0 &&
     snapshot.fixedVoteReportIds.length === 0 &&
     snapshot.savedReportIds.length === 0 &&
-    snapshot.authoredReportIds.length === 0
+    snapshot.authoredReportIds.length === 0 &&
+    snapshot.authoredProofIds.length === 0
   );
 }
 
@@ -179,6 +185,7 @@ export function coerceHandleStateSnapshot(raw: unknown): HandleStateSnapshot {
     fixedVoteReportIds: asIds(source.fixedVoteReportIds),
     savedReportIds: asIds(source.savedReportIds),
     authoredReportIds: asIds(source.authoredReportIds),
+    authoredProofIds: asIds(source.authoredProofIds),
     updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt : '',
   };
 }

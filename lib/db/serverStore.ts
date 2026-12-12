@@ -19,6 +19,22 @@ import {
   toggleServerVerification,
 } from './serverStoreMutations';
 import { isActiveFixProofRecord, isActiveReportRecord } from './storeLogic';
+import { redactProofAuthor, redactReportAuthor } from '../reportAuthorPrivacy';
+
+/**
+ * Public reads never expose an author handle (`lib/reportAuthorPrivacy.ts`). Applied to
+ * both persistence branches so the local store and Supabase publish the same redacted
+ * shape; the stored records keep their aliases for audit.
+ */
+function redactPublicSnapshot<T extends { reports: ReportRecord[]; fixProofs: FixProofRecord[] }>(
+  snapshot: T
+): T {
+  return {
+    ...snapshot,
+    reports: snapshot.reports.map(redactReportAuthor),
+    fixProofs: snapshot.fixProofs.map(redactProofAuthor),
+  };
+}
 
 export type { InsertReportResult };
 export {
@@ -42,7 +58,7 @@ export async function getServerDatabaseSnapshot(): Promise<{
   fixProofs: FixProofRecord[];
 }> {
   if (isSupabaseConfigured()) {
-    return getSupabaseDatabaseSnapshot();
+    return redactPublicSnapshot(await getSupabaseDatabaseSnapshot());
   }
   assertHostedPersistenceReady();
 
@@ -58,12 +74,12 @@ export async function getServerDatabaseSnapshot(): Promise<{
       isActiveFixProofRecord(p, isProd, activeReportIds)
     );
 
-    return {
+    return redactPublicSnapshot({
       schemaVersion: state.schemaVersion,
       updatedAt: state.updatedAt,
       reports,
       fixProofs,
-    };
+    });
   });
 }
 
@@ -79,7 +95,10 @@ export async function getServerReportById(rawId: string): Promise<{
   if (!canonicalId) return null;
 
   if (isSupabaseConfigured()) {
-    return getSupabaseReportById(canonicalId);
+    const found = await getSupabaseReportById(canonicalId);
+    return found
+      ? { report: redactReportAuthor(found.report), fixProofs: found.fixProofs.map(redactProofAuthor) }
+      : null;
   }
   assertHostedPersistenceReady();
 
@@ -99,6 +118,6 @@ export async function getServerReportById(rawId: string): Promise<{
       (p) => p.reportId === report.id && isActiveFixProofRecord(p, isProd)
     );
 
-    return { report, fixProofs };
+    return { report: redactReportAuthor(report), fixProofs: fixProofs.map(redactProofAuthor) };
   });
 }

@@ -207,7 +207,7 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
               )}
 
               <p>
-                Submitted by {report.anonymousAlias || 'a verified citizen'}{' '}
+                {report.userAuthored ? 'You' : 'Someone'} posted{' '}
                 <span className="tabular-nums" suppressHydrationWarning>
                   {formatActivityTimestamp(report.createdAt)}
                 </span>

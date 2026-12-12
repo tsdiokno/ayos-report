@@ -94,7 +94,7 @@ export const ReportMediaViewer: React.FC<ReportMediaViewerProps> = ({
           <div className="flex items-center gap-1.5 text-[11px] text-stone-500 flex-wrap">
             <CheckCircle2 className="w-3.5 h-3.5 text-positive shrink-0" />
             <span className="font-semibold text-stone-700">
-              {activeMedia.contributorAlias}
+              {activeMedia.isAuthored ? 'You' : 'Someone'}
             </span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums" suppressHydrationWarning>

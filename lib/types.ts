@@ -182,6 +182,7 @@ export interface ClientInteractionState {
   fixedVoteReportIds: string[];
   savedReportIds?: string[];
   authoredReportIds?: string[];
+  authoredProofIds?: string[];
   activityEvents?: ActivityEventRecord[];
   updatedAt: string;
 }
@@ -276,6 +277,7 @@ export interface HandleStateRecord {
   fixedVoteReportIds: string[];
   savedReportIds: string[];
   authoredReportIds: string[];
+  authoredProofIds: string[];
   restoreCount: number;
   updatedAt: string;
 }
@@ -289,6 +291,7 @@ export interface FixProof {
   imageUrl: string;
   submittedAt: string;
   contributorAlias: string;
+  userAuthored?: boolean;
   notes?: string;
 }
 
@@ -332,6 +335,7 @@ export interface UrbanReport {
   updatedAt?: string;
   severity: ReportSeverity;
   anonymousAlias: string;
+  userAuthored?: boolean;
   userSaved?: boolean;
 }
 

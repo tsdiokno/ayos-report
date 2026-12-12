@@ -24,6 +24,7 @@ import { enforceVerifiedSubmission } from '@/lib/api/verifySessionGate';
 import { enforceSubmissionQuotaAndIp, invalidateSystemStatusCache } from '@/lib/systemConfig';
 import { recordAbuseRejectionSignal } from '@/lib/spikeProtection';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
+import { redactProofAuthor, redactReportAuthor } from '@/lib/reportAuthorPrivacy';
 
 export const dynamic = 'force-dynamic';
 
@@ -184,6 +185,10 @@ export async function POST(
 
     const res = NextResponse.json({
       ...result,
+      // A fix vote can be cast on someone else's report; publish the same redacted shape
+      // as the public reads so the author's handle never reaches the voter.
+      report: redactReportAuthor(result.report),
+      ...(result.proof ? { proof: redactProofAuthor(result.proof) } : {}),
       deviceIdentity: serializePublicDeviceIdentity(identityRes.identity),
     });
 
