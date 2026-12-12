@@ -19,6 +19,21 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
   onOpenReportModal,
   isReadOnly = false,
 }) => {
+  // Re-pressing the tab you are already on is a "back to the top of this view" gesture instead of a
+  // no-op re-render, so the two long feeds stay reachable with one thumb. Both views scroll the
+  // document (no inner scroller), which is why this is a window scroll; a reduced-motion visitor
+  // gets the jump without the animation.
+  const handleSelectTab = (tab: PrimaryNavTab) => {
+    if (tab !== currentTab) {
+      setCurrentTab(tab);
+      return;
+    }
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+  };
+
   return (
     <nav
       aria-label="Primary Navigation Dock"
@@ -31,7 +46,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
           size="md"
           shape="pill"
           active={currentTab === 'explore'}
-          onClick={() => setCurrentTab('explore')}
+          onClick={() => handleSelectTab('explore')}
           className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
           aria-current={currentTab === 'explore' ? 'page' : undefined}
         >
@@ -58,7 +73,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
           size="md"
           shape="pill"
           active={currentTab === 'activity'}
-          onClick={() => setCurrentTab('activity')}
+          onClick={() => handleSelectTab('activity')}
           className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
           aria-current={currentTab === 'activity' ? 'page' : undefined}
         >
