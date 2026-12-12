@@ -34,39 +34,25 @@ export const FromDevelopersModal: React.FC<FromDevelopersModalProps> = ({
       <ModalBody padding="compact">
         <div className="bg-stone-50 border border-stone-200 rounded-xl p-4 sm:p-5 space-y-3.5 shadow-2xs text-xs sm:text-[13px] text-stone-700 leading-relaxed">
           <p>
-            Ideally, reporting everyday public maintenance concerns would be
-            simple, accessible, and seamlessly connected to the people and
-            agencies responsible for addressing them. We recognize that public
-            service is complex, and that many people in government work hard
-            every day to keep our communities safe, functional, and
-            well-maintained.
+            Reporting public maintenance issues must be simple, accessible, and privacy-driven. Government teams work hard every day to keep communities safe and functional.
           </p>
 
           <p>
-            {APP_NAME} was not built to replace these efforts, but to
-            complement them.
+            {APP_NAME} does not replace this work. It supports it.
           </p>
 
           <p>
-            Our hope is to create a bridge between citizens and public
-            agencies&mdash;making it easier for people to raise concerns, for
-            relevant offices to receive them, and for everyone to work toward
-            the same goal: better, more responsive communities.
+            We provide one centralized, easy-to-use platform that connects citizens with the correct public agencies. Residents report issues quickly, and offices receive clear data to take action.
           </p>
 
           <p>
-            And perhaps, one day, {APP_NAME} will no longer be needed. Maybe
-            public institutions will have developed systems that go even further
-            than what we&rsquo;ve built. Maybe the processes we&rsquo;ve helped
-            demonstrate will simply become part of how public service works.
+            In the future, public institutions may build systems that make {APP_NAME} unnecessary. When these workflows become the standard for public service, our goal is complete.
           </p>
 
-          <p>We would welcome that future wholeheartedly.</p>
+          <p>We welcome that future.</p>
 
-          <p className="text-stone-900 font-medium">
-            Until then, {APP_NAME} is our small contribution and our proof of
-            concept. A demonstration of what can happen when technology, civic
-            participation, and public service come together.
+          <p>
+            Until then, {APP_NAME} shows what happens when accessible technology, privacy, and civic action work together.
           </p>
         </div>
       </ModalBody>

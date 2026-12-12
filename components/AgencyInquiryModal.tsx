@@ -34,37 +34,24 @@ export const AgencyInquiryModal: React.FC<AgencyInquiryModalProps> = ({
       <ModalBody padding="compact">
         <div className="bg-stone-50 border border-stone-200 rounded-xl p-4 sm:p-5 space-y-3.5 shadow-2xs text-xs sm:text-[13px] text-stone-700 leading-relaxed">
           <p>
-            Welcome! We&rsquo;re glad you&rsquo;ve taken notice of {APP_NAME}.
+            Welcome. Thank you for looking at {APP_NAME}.
           </p>
 
           <p>
-            {APP_NAME} is an independent, citizen-led initiative, and we&rsquo;re
-            open to the possibility of it becoming an official government
-            platform.
+            {APP_NAME} is an independent, citizen-led project. We are open to making it an official government platform.
           </p>
 
           <p>
-            We&rsquo;d love to work with agencies and local authorities interested
-            in making this a{' '}
-            <strong className="text-stone-900 font-semibold">
-              streamlined, centralized reporting system nationwide, while
-              ensuring it remains practical and useful at the local level.
-            </strong>
+            We want to work with agencies and local authorities to build a 
+              centralized, privacy-driven reporting system nationwide that remains practical for local offices.
           </p>
 
           <p>
-            The code can be made available, and we&rsquo;re happy to discuss how it
-            might be adopted and developed further. We believe its greatest
-            potential lies in a shared platform that connects communities, local
-            offices, and national agencies, rather than in separate, disconnected
-            systems.
+            We can share the code and discuss how to adopt and expand it. One shared platform works better than separate, disconnected systems because it connects communities, local offices, and national agencies.
           </p>
 
           <p>
-            <strong className="text-stone-900 font-semibold">
-              If this is something your agency is interested in, we&rsquo;d be
-              happy to hear from you.
-            </strong>
+            Contact us if your agency wants to work together.
           </p>
         </div>
       </ModalBody>
