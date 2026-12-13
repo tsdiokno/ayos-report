@@ -72,6 +72,7 @@ import {
   getStoredAuthoredReportIds,
 } from '@/lib/storage';
 import { initDeviceAuth } from '@/lib/deviceAuth';
+import { pickNativePhoto } from '@/lib/photoPicker';
 import { UrbanReport } from '@/lib/types';
 
 export default function HomePage() {
@@ -88,6 +89,8 @@ export default function HomePage() {
   const [currentTab, setCurrentTab] = useState<PrimaryNavTab>('explore');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  // The photo chosen through the native picker before the composer mounts (`lib/photoPicker.ts`).
+  const [initialPhotoFile, setInitialPhotoFile] = useState<File | null>(null);
   const [isDropPinModalOpen, setIsDropPinModalOpen] = useState(false);
   const [isAgencyLeaderboardOpen, setIsAgencyLeaderboardOpen] = useState(false);
   const [isFaqOpen, setIsFaqOpen] = useState(false);
@@ -121,6 +124,27 @@ export default function HomePage() {
   };
 
   const handleVoteFixed = async (params: VoteFixedPayload) => voteReportFixed(params);
+
+  /**
+   * Picker-first entry for the composer (`lib/photoPicker.ts`): the OS sheet opens before any
+   * modal exists, and the composer mounts only once a photo comes back. Read-only mode opens
+   * the sheet directly so the paused notice stays reachable without a pointless pick.
+   */
+  const openReportComposer = async () => {
+    if (!systemStatus.canSubmit) {
+      setIsUploadOpen(true);
+      return;
+    }
+    const file = await pickNativePhoto();
+    if (!file) return;
+    setInitialPhotoFile(file);
+    setIsUploadOpen(true);
+  };
+
+  const closeReportComposer = () => {
+    setIsUploadOpen(false);
+    setInitialPhotoFile(null);
+  };
 
   const handleAddReport = async (
     newReport: UrbanReport,
@@ -293,7 +317,7 @@ export default function HomePage() {
                   onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
                   onSelectPreset={explore.handleSelectPreset}
                   onClearAllFilters={explore.handleClearAllFilters}
-                  onOpenUploadModal={() => setIsUploadOpen(true)}
+                  onOpenUploadModal={() => void openReportComposer()}
                 />
               )}
             </ViewErrorBoundary>
@@ -315,7 +339,7 @@ export default function HomePage() {
                   setCurrentTab('explore');
                   explore.handleSelectPreset('all');
                 },
-                onOpenReportModal: () => setIsUploadOpen(true),
+                onOpenReportModal: () => void openReportComposer(),
                 onUpvote: handleUpvote,
                 onToggleSave: handleToggleSave,
                 onVoteFixed: handleVoteFixed,
@@ -328,7 +352,7 @@ export default function HomePage() {
       <FloatingDock
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
-        onOpenReportModal={() => setIsUploadOpen(true)}
+        onOpenReportModal={() => void openReportComposer()}
         isReadOnly={!systemStatus.canSubmit}
       />
 
@@ -400,9 +424,10 @@ export default function HomePage() {
       {isUploadOpen && (
         <UploadModal
           isOpen={isUploadOpen}
-          onClose={() => setIsUploadOpen(false)}
+          onClose={closeReportComposer}
           onSubmitReport={handleAddReport}
           existingReports={reports}
+          initialPhotoFile={initialPhotoFile}
           onUpvoteExistingReport={async (id, candidateUsername) => {
             const result = await handleUpvote(id, candidateUsername, { forceVerify: true });
             if (result.ok) {

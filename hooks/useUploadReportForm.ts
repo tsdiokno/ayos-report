@@ -135,6 +135,12 @@ interface UseUploadReportFormOptions {
     reportId: string,
     candidateUsername?: string
   ) => Promise<UploadModerationActionResult> | void;
+  /**
+   * Picker-first entry (`lib/photoPicker.ts`): the citizen picked a photo before this sheet
+   * mounted. It is staged through the normal fresh-selection waterfall once, after human
+   * verification is ready (the caller passes `null` until then, because Stage 2 is verify-gated).
+   */
+  initialPhotoFile?: File | null;
 }
 
 const DEFAULT_PRESET_URL = '/images/ph_road_pothole_1793237331296.jpg';
@@ -167,6 +173,7 @@ export function useUploadReportForm({
   onSubmitReport,
   existingReports,
   onUpvoteExistingReport,
+  initialPhotoFile = null,
 }: UseUploadReportFormOptions) {
   const { username: lockedUsername } = useDeviceIdentity();
   const systemStatus = useSystemStatus();
@@ -1410,6 +1417,20 @@ export function useUploadReportForm({
     if (!file) return;
     await runPhotoPipeline(file, captureSource);
   };
+
+  // Picker-first entry (`lib/photoPicker.ts`): the citizen selected this photo before the sheet
+  // mounted, so it goes through the exact fresh-selection waterfall — once, even across a
+  // StrictMode re-run or a gate that flips to ready later. The caller resets the prop on close.
+  const runPhotoPipelineRef = useRef(runPhotoPipeline);
+  useEffect(() => {
+    runPhotoPipelineRef.current = runPhotoPipeline;
+  });
+  const consumedInitialPhotoRef = useRef<File | null>(null);
+  useEffect(() => {
+    if (!initialPhotoFile || consumedInitialPhotoRef.current === initialPhotoFile) return;
+    consumedInitialPhotoRef.current = initialPhotoFile;
+    void runPhotoPipelineRef.current(initialPhotoFile, 'upload');
+  }, [initialPhotoFile]);
 
   /**
    * Retries a setup/blur that failed by re-running the pipeline on the retained selection.

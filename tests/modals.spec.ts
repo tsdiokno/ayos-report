@@ -450,9 +450,7 @@ test.describe('cancel / confirm footer modals', () => {
   });
 
   test('MarkFixedModal', async ({ page }) => {
-    await openExplore(page);
-    await page.getByRole('button', { name: 'Is this issue fixed?' }).first().click();
-    await expect(dialog(page).getByRole('heading', { name: 'Is this issue fixed?' })).toBeVisible();
+    await openMarkFixed(page);
     await expectScrollBody(page, 'overflow-y-auto p-4 sm:p-5 flex-1 space-y-4');
     // The gate names this device's derived handle, which is random per browser
     // context by design (it is a bearer code) — mask the handle span only, so the
@@ -733,7 +731,14 @@ const LIKELIHOOD_NOTE_PLACEHOLDER = 'e.g., Repaved with fresh asphalt this morni
 
 async function openMarkFixed(page: Page): Promise<void> {
   await openExplore(page);
-  await page.getByRole('button', { name: 'Is this issue fixed?' }).first().click();
+  // Picker-first entry (`lib/photoPicker.ts`): the Fixed control opens the native photo sheet
+  // before the fix sheet mounts. A cancelled pick ("empty selection") still opens the sheet,
+  // with no proof photo — the state the committed baselines encode.
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: 'Is this issue fixed?' }).first().click(),
+  ]);
+  await chooser.setFiles([]);
   await expect(dialog(page).getByRole('heading', { name: 'Is this issue fixed?' })).toBeVisible();
 }
 

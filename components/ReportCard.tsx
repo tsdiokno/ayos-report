@@ -20,6 +20,7 @@ import type { VoteFixedPayload, VoteFixedResult } from '@/hooks/useMarkFixedForm
 import { FixedStatusPill } from './FixedStatusPill';
 import { Button } from './Button';
 import { purgeCachedMediaIf451 } from '@/lib/r2ClientUpload';
+import { pickNativePhoto } from '@/lib/photoPicker';
 import { cn } from '@/lib/utils';
 import { SurfaceCard } from './SurfaceCard';
 
@@ -128,6 +129,8 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [detailsInitialMediaIndex, setDetailsInitialMediaIndex] = useState(0);
   const [isMarkFixedOpen, setIsMarkFixedOpen] = useState(false);
+  // The proof photo chosen through the native picker before the fix sheet mounts.
+  const [initialFixPhotoFile, setInitialFixPhotoFile] = useState<File | null>(null);
   const [isRemoveBookmarkOpen, setIsRemoveBookmarkOpen] = useState(false);
   const [failedMediaUrl, setFailedMediaUrl] = useState<string | null>(null);
   const [photoFrame, setPhotoFrame] = useState<{
@@ -138,6 +141,22 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const openDetails = (mediaIndex = 0) => {
     setDetailsInitialMediaIndex(mediaIndex);
     setIsDetailsOpen(true);
+  };
+
+  /**
+   * Picker-first fix entry (`lib/photoPicker.ts`): the native sheet opens first, then the fix
+   * sheet mounts with the chosen proof. A cancelled sheet still opens it empty — the proof is
+   * optional, so that path must keep working.
+   */
+  const openMarkFixed = async () => {
+    const file = await pickNativePhoto();
+    setInitialFixPhotoFile(file);
+    setIsMarkFixedOpen(true);
+  };
+
+  const closeMarkFixed = () => {
+    setIsMarkFixedOpen(false);
+    setInitialFixPhotoFile(null);
   };
 
   const isSaved = !!report.userSaved;
@@ -398,7 +417,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
                 <Button
                   variant="default"
                   size="sm"
-                  onClick={() => setIsMarkFixedOpen(true)}
+                  onClick={() => void openMarkFixed()}
                   className={`${beenHereVote.allowed ? 'shrink-0' : 'flex-1'} text-stone-800`}
                   aria-label="Is this issue fixed?"
                 >
@@ -428,7 +447,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
           onOpenMarkFixed={
             isQuorumReached || !onVoteFixed || !fixedVote.allowed
               ? undefined
-              : () => setIsMarkFixedOpen(true)
+              : () => void openMarkFixed()
           }
         />
       )}
@@ -437,9 +456,10 @@ export const ReportCard: React.FC<ReportCardProps> = ({
       {isMarkFixedOpen && onVoteFixed && (
         <MarkFixedModal
           isOpen={isMarkFixedOpen}
-          onClose={() => setIsMarkFixedOpen(false)}
+          onClose={closeMarkFixed}
           report={report}
           onVoteFixed={onVoteFixed}
+          initialPhotoFile={initialFixPhotoFile}
         />
       )}
 

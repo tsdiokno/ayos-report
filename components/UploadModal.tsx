@@ -40,6 +40,11 @@ interface UploadModalProps {
     reportId: string,
     candidateUsername?: string
   ) => Promise<UploadModerationActionResult> | void;
+  /**
+   * Photo chosen through the native picker before this sheet opened (`lib/photoPicker.ts`).
+   * Staged once, after the submission gate is ready; reset by the caller on close.
+   */
+  initialPhotoFile?: File | null;
 }
 
 export const UploadModal: React.FC<UploadModalProps> = ({
@@ -48,14 +53,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   onSubmitReport,
   existingReports = [],
   onUpvoteExistingReport,
+  initialPhotoFile = null,
 }) => {
+  const gate = useSubmissionGate({ action: 'create_report' });
   const form = useUploadReportForm({
     onClose,
     onSubmitReport,
     existingReports,
     onUpvoteExistingReport,
+    // Stage 2 (R2 presign) and the vision call are verify-gated, so the auto-staged photo
+    // waits for the device to be verified instead of failing into a retryable upload error.
+    initialPhotoFile: gate.isReady ? initialPhotoFile : null,
   });
-  const gate = useSubmissionGate({ action: 'create_report' });
 
   // Nothing is shown or pre-filled until a photo is staged AND validated (isPhotoVerified).
   // Gates the map/detected-address readout and all AI-derived description cards.

@@ -105,6 +105,12 @@ export const HEIC_DECODE_FAILED_MESSAGE =
 // hidden during a camera capture), so a bare frame wait could stall the pipeline forever.
 export const PICKER_DISMISS_MAX_WAIT_MS = 1_200;
 export const PICKER_PAINT_MAX_WAIT_MS = 120;
+// Native photo entry (`lib/photoPicker.ts`): the OS sheet is opened before any modal exists.
+// A dismissed sheet fires no `change` event on some browsers, so the picker settles empty once
+// the page is focused/visible again (bounded grace, long enough for a late `change`) and never
+// hangs on a browser that reports neither.
+export const PHOTO_PICKER_CANCEL_SETTLE_MS = 600;
+export const PHOTO_PICKER_MAX_WAIT_MS = 10 * 60_000;
 // Bounded preview rendered from the shared working canvas instead of mounting the raw
 // selection. A 12 MP frame is ~48 MB of decoded RGBA; binding the original file to an `<img>`
 // the instant the picker closes is one of the full-resolution decodes this removes.

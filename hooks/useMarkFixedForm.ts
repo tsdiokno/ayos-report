@@ -91,9 +91,20 @@ interface UseMarkFixedFormOptions {
   report: UrbanReport;
   onClose: () => void;
   onVoteFixed: (params: VoteFixedPayload) => Promise<VoteFixedResult> | VoteFixedResult;
+  /**
+   * Picker-first entry (`lib/photoPicker.ts`): a proof photo chosen before this sheet mounted.
+   * Staged once through the normal waterfall, only after human verification is ready (the
+   * caller passes `null` until then, because Stage 2 is verify-gated).
+   */
+  initialPhotoFile?: File | null;
 }
 
-export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedFormOptions) {
+export function useMarkFixedForm({
+  report,
+  onClose,
+  onVoteFixed,
+  initialPhotoFile = null,
+}: UseMarkFixedFormOptions) {
   const { username: lockedUsername } = useDeviceIdentity();
   const systemStatus = useSystemStatus();
 
@@ -434,6 +445,19 @@ export function useMarkFixedForm({ report, onClose, onVoteFixed }: UseMarkFixedF
     lastSelectionRef.current = { file, captureSource };
     await runFixPipeline(file, captureSource);
   };
+
+  // Picker-first entry (`lib/photoPicker.ts`): the proof photo was chosen before the sheet
+  // mounted. Same fresh-selection waterfall, once; the caller resets the prop on close.
+  const runFixPipelineRef = useRef(runFixPipeline);
+  useEffect(() => {
+    runFixPipelineRef.current = runFixPipeline;
+  });
+  const consumedInitialPhotoRef = useRef<File | null>(null);
+  useEffect(() => {
+    if (!initialPhotoFile || consumedInitialPhotoRef.current === initialPhotoFile) return;
+    consumedInitialPhotoRef.current = initialPhotoFile;
+    void runFixPipelineRef.current(initialPhotoFile, 'upload');
+  }, [initialPhotoFile]);
 
   /** Re-runs the pipeline on the retained proof photo after a skipped blur. */
   const handleRetryPhotoRedaction = async () => {

@@ -25,6 +25,7 @@ import { EmptyStateCard } from './EmptyStateCard';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
 import { resolveFixedVote } from '@/lib/reportVoting';
+import { pickNativePhoto } from '@/lib/photoPicker';
 
 const ReportDetailsModal = dynamic(
   () => import('./ReportDetailsModal').then((m) => m.ReportDetailsModal),
@@ -75,6 +76,23 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
   const [activeFilter, setActiveFilter] = useState<ActivityFilter>('all');
   const [selectedReport, setSelectedReport] = useState<UrbanReport | null>(null);
   const [markFixedReport, setMarkFixedReport] = useState<UrbanReport | null>(null);
+  // The proof photo chosen through the native picker before the fix sheet mounts.
+  const [initialFixPhotoFile, setInitialFixPhotoFile] = useState<File | null>(null);
+
+  /**
+   * Picker-first fix entry (`lib/photoPicker.ts`): native sheet first, fix sheet second. A
+   * cancelled sheet still opens it empty because the proof photo is optional.
+   */
+  const openMarkFixed = async (report: UrbanReport) => {
+    const file = await pickNativePhoto();
+    setInitialFixPhotoFile(file);
+    setMarkFixedReport(report);
+  };
+
+  const closeMarkFixed = () => {
+    setMarkFixedReport(null);
+    setInitialFixPhotoFile(null);
+  };
 
   const normalizedDeviceAlias = username ? username.trim().toLowerCase() : '';
 
@@ -309,7 +327,7 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
           activityEvents={activityEvents}
           onOpenMarkFixed={
             resolveFixedVote(liveSelectedReport).allowed
-              ? () => setMarkFixedReport(liveSelectedReport)
+              ? () => void openMarkFixed(liveSelectedReport)
               : undefined
           }
         />
@@ -318,9 +336,10 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
       {liveMarkFixedReport && resolveFixedVote(liveMarkFixedReport).allowed && (
         <MarkFixedModal
           isOpen={Boolean(liveMarkFixedReport)}
-          onClose={() => setMarkFixedReport(null)}
+          onClose={closeMarkFixed}
           report={liveMarkFixedReport}
           onVoteFixed={onVoteFixed}
+          initialPhotoFile={initialFixPhotoFile}
         />
       )}
     </div>
