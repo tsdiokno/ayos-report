@@ -24,6 +24,7 @@ import { ReportCard } from './ReportCard';
 import { EmptyStateCard } from './EmptyStateCard';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
+import { resolveFixedVote } from '@/lib/reportVoting';
 
 const ReportDetailsModal = dynamic(
   () => import('./ReportDetailsModal').then((m) => m.ReportDetailsModal),
@@ -130,6 +131,15 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
     }
     return timelineEntries;
   }, [activeFilter, timelineEntries]);
+
+  // Both sheets open from state that can lag the store: resolve the live record first so the
+  // author's single-use "Fixed" vote is honoured even if the report updates while we render.
+  const liveSelectedReport = selectedReport
+    ? reports.find((r) => r.id === selectedReport.id) || selectedReport
+    : null;
+  const liveMarkFixedReport = markFixedReport
+    ? reports.find((r) => r.id === markFixedReport.id) || markFixedReport
+    : null;
 
   return (
     <div className="max-w-2xl mx-auto w-full space-y-3 sm:space-y-4">
@@ -291,21 +301,25 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
         />
       )}
 
-      {selectedReport && (
+      {liveSelectedReport && (
         <ReportDetailsModal
-          isOpen={Boolean(selectedReport)}
+          isOpen={Boolean(liveSelectedReport)}
           onClose={() => setSelectedReport(null)}
-          report={reports.find((r) => r.id === selectedReport.id) || selectedReport}
+          report={liveSelectedReport}
           activityEvents={activityEvents}
-          onOpenMarkFixed={() => setMarkFixedReport(selectedReport)}
+          onOpenMarkFixed={
+            resolveFixedVote(liveSelectedReport).allowed
+              ? () => setMarkFixedReport(liveSelectedReport)
+              : undefined
+          }
         />
       )}
 
-      {markFixedReport && (
+      {liveMarkFixedReport && resolveFixedVote(liveMarkFixedReport).allowed && (
         <MarkFixedModal
-          isOpen={Boolean(markFixedReport)}
+          isOpen={Boolean(liveMarkFixedReport)}
           onClose={() => setMarkFixedReport(null)}
-          report={reports.find((r) => r.id === markFixedReport.id) || markFixedReport}
+          report={liveMarkFixedReport}
           onVoteFixed={onVoteFixed}
         />
       )}

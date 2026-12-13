@@ -17,6 +17,7 @@ import { CATEGORY_LABELS } from '@/lib/agencies';
 import { getCoordinatesForReport } from '@/lib/photoMetadata';
 import { formatActivityTimestamp } from '@/lib/activityFormat';
 import { formatFullLocationReadout, formatReportDate } from '@/lib/reportTitle';
+import { resolveBeenHereVote, resolveFixedVote } from '@/lib/reportVoting';
 import {
   buildReportHistoryTimeline,
   buildReportMediaSlides,
@@ -103,6 +104,10 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
   const safeMediaIndex = Math.max(0, Math.min(activeMediaIndex, mediaItems.length - 1));
   const isSaved = Boolean(report.userSaved);
   const isConfirmedBeenHere = Boolean(report.userVerified);
+  // The author is never a witness to their own report, and their one "Fixed" vote is
+  // single-use (`lib/reportVoting.ts`).
+  const beenHereVote = resolveBeenHereVote(report);
+  const fixedVote = resolveFixedVote(report);
   const distinctDescription = getDistinctDescription(report);
 
   const handleBookmarkClick = () => {
@@ -258,31 +263,41 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                   </div>
                 ) : (
                   <>
-                    <Button
-                      variant="default"
-                      size="md"
-                      active={isConfirmedBeenHere}
-                      onClick={() => setIsBeenHereOpen(true)}
-                      aria-pressed={isConfirmedBeenHere}
-                      className="flex-1 px-3.5 text-xs text-stone-800"
-                    >
-                      {isConfirmedBeenHere ? (
-                        <Check className="w-3.5 h-3.5 text-positive-600 shrink-0" strokeWidth={2.5} />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>I saw this too ({report.verificationsCount})</span>
-                    </Button>
+                    {/* Witness vote only: the author filed it, so they cannot confirm it. */}
+                    {beenHereVote.allowed && (
+                      <Button
+                        variant="default"
+                        size="md"
+                        active={isConfirmedBeenHere}
+                        onClick={() => setIsBeenHereOpen(true)}
+                        aria-pressed={isConfirmedBeenHere}
+                        className="flex-1 px-3.5 text-xs text-stone-800"
+                      >
+                        {isConfirmedBeenHere ? (
+                          <Check className="w-3.5 h-3.5 text-positive-600 shrink-0" strokeWidth={2.5} />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>I saw this too ({report.verificationsCount})</span>
+                      </Button>
+                    )}
 
-                    <Button
-                      variant="default"
-                      size="md"
-                      onClick={() => setIsMarkFixedOpen(true)}
-                      className="flex-1 px-3.5 text-xs text-stone-800"
-                    >
-                      <Wrench className="w-3.5 h-3.5 shrink-0" />
-                      <span>Fixed</span>
-                    </Button>
+                    {fixedVote.allowed ? (
+                      <Button
+                        variant="default"
+                        size="md"
+                        onClick={() => setIsMarkFixedOpen(true)}
+                        className="flex-1 px-3.5 text-xs text-stone-800"
+                      >
+                        <Wrench className="w-3.5 h-3.5 shrink-0" />
+                        <span>Fixed</span>
+                      </Button>
+                    ) : (
+                      <div className="min-h-[44px] flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+                        <Wrench className="w-4 h-4 text-positive-600 shrink-0" strokeWidth={2.2} />
+                        <span>You marked this fixed.</span>
+                      </div>
+                    )}
                   </>
                 )}
 

@@ -11,6 +11,12 @@ import { clearVerifySessionToken, getVerifySessionHeaders } from '../verifySessi
 import { formatReportTitle } from '../reportTitle';
 import { generateUniqueCanonicalId } from '../reportId';
 import type { ModerationErrorCode, ModerationField } from '../moderation/types';
+import {
+  OWN_REPORT_ALREADY_FIXED_MESSAGE,
+  OWN_REPORT_CONFIRM_MESSAGE,
+  resolveBeenHereVote,
+  resolveFixedVote,
+} from '../reportVoting';
 import { markSystemQuotaReached } from '@/hooks/useSystemStatus';
 import {
   appendActivityEvent,
@@ -194,7 +200,17 @@ export async function toggleUpvote(
     authoredReportIds: client.authoredReportIds || [],
     authoredProofIds: client.authoredProofIds || [],
   });
-  if (hydratedTarget.isLikelyFixed) {
+  // One decision for the author's own report and the quorum lock (`lib/reportVoting.ts`).
+  const beenHereVote = resolveBeenHereVote(hydratedTarget);
+  if (!beenHereVote.allowed) {
+    if (beenHereVote.reason === 'own_report') {
+      // The duplicate-check flow ("Same issue") only acknowledges the existing report; the
+      // author's own report is never confirmed, so there is nothing to write.
+      if (forceVerify) {
+        return { ok: true };
+      }
+      return { ok: false, error: OWN_REPORT_CONFIRM_MESSAGE };
+    }
     if (forceVerify) {
       return { ok: true };
     }
@@ -316,6 +332,20 @@ export async function voteReportFixed(params: {
 
   if (!target) {
     return { success: false, isLikelyFixed: false, newScore: 0, error: 'Report not found.' };
+  }
+
+  // The author's own report accepts exactly one, irrevocable "Fixed" vote.
+  const fixedVote = resolveFixedVote({
+    userAuthored: (client.authoredReportIds || []).includes(reportId),
+    userVotedFixed: client.fixedVoteReportIds.includes(reportId),
+  });
+  if (!fixedVote.allowed) {
+    return {
+      success: false,
+      isLikelyFixed: false,
+      newScore: 0,
+      error: OWN_REPORT_ALREADY_FIXED_MESSAGE,
+    };
   }
 
   const devSnap = typeof window !== 'undefined' ? await initDeviceAuth() : null;

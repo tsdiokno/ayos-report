@@ -8,7 +8,12 @@ import { Button } from '../Button';
 
 interface UploadSuccessViewProps {
   report: UrbanReport;
-  mode?: 'submitted' | 'confirmed_existing';
+  /**
+   * `confirmed_existing` added a witness confirmation to someone else's report;
+   * `own_existing_report` matched the citizen's own report, where no vote is ever written
+   * (`lib/reportVoting.ts`), so the copy must not claim one.
+   */
+  mode?: 'submitted' | 'confirmed_existing' | 'own_existing_report';
   /** What the on-device blur actually did, shown so the citizen is never guessing. */
   redactionSummary?: string | null;
   onDone: () => void;
@@ -21,6 +26,7 @@ export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
   onDone,
 }) => {
   const isConfirmedExisting = mode === 'confirmed_existing';
+  const isOwnExistingReport = mode === 'own_existing_report';
 
   return (
     <div className="overflow-y-auto p-5 space-y-4 flex-1 bg-stone-100/70">
@@ -32,7 +38,11 @@ export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-bold text-stone-700">
-              {isConfirmedExisting ? 'Thank you! Confirmation added' : 'Live on Public Feed'}
+              {isConfirmedExisting
+                ? 'Thank you! Confirmation added'
+                : isOwnExistingReport
+                  ? 'This is already your report'
+                  : 'Live on Public Feed'}
             </span>
             <span aria-hidden="true" className="text-stone-400">
               ·
@@ -56,6 +66,12 @@ export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
           {isConfirmedExisting && (
             <p className="text-[11px] text-stone-700 mt-1.5 leading-snug">
               We added your &ldquo;I&apos;ve been here&rdquo; confirmation to this report instead of creating a duplicate.
+            </p>
+          )}
+          {isOwnExistingReport && (
+            <p className="text-[11px] text-stone-700 mt-1.5 leading-snug">
+              You already reported this, so nothing was posted twice. You can mark it fixed once
+              from its page.
             </p>
           )}
           {redactionSummary && (

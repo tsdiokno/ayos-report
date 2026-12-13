@@ -108,7 +108,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       {form.submittedReport ? (
         <UploadSuccessView
           report={form.submittedReport}
-          mode={form.submittedAsExisting ? 'confirmed_existing' : 'submitted'}
+          mode={
+            form.submittedAsExisting
+              ? form.submittedReport.userAuthored
+                ? 'own_existing_report'
+                : 'confirmed_existing'
+              : 'submitted'
+          }
           redactionSummary={describeRedactionOutcome(form.redactionRecord)}
           onDone={form.handleModalClose}
         />

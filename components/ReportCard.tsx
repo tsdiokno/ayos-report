@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { UrbanReport } from '@/lib/types';
 import { CATEGORY_LABELS } from '@/lib/agencies';
+import { resolveBeenHereVote, resolveFixedVote } from '@/lib/reportVoting';
 import { formatFullLocationReadout } from '@/lib/reportTitle';
 import { formatReportAgeLabel } from '@/lib/reportAge';
 import type { VoteFixedPayload, VoteFixedResult } from '@/hooks/useMarkFixedForm';
@@ -174,6 +175,10 @@ export const ReportCard: React.FC<ReportCardProps> = ({
   const compactCount = formatCompactCount(count);
   const sawThisTooLabel = `I saw this too (${compactCount})`;
   const sawThisTooAriaLabel = `I saw this too (${count.toLocaleString()} ${count === 1 ? 'vote' : 'votes'})`;
+  // The author is never a witness to their own report, and their one "Fixed" vote is
+  // single-use (`lib/reportVoting.ts`).
+  const beenHereVote = resolveBeenHereVote(report);
+  const fixedVote = resolveFixedVote(report);
 
   const ageLabel = formatReportAgeLabel(report);
   const fullLocationReadout = formatFullLocationReadout(report.location);
@@ -363,38 +368,49 @@ export const ReportCard: React.FC<ReportCardProps> = ({
             </div>
           ) : (
             <>
-              {/* Left: Contained Eye (or green Check when confirmed) + I saw this too button */}
-              <Button
-                variant="default"
-                size="sm"
-                active={isConfirmedBeenHere}
-                onClick={() => setIsBeenHereOpen(true)}
-                aria-pressed={isConfirmedBeenHere}
-                className="min-w-0 px-3 text-stone-800"
-                aria-label={sawThisTooAriaLabel}
-                title={`${count.toLocaleString()} ${count === 1 ? 'vote' : 'votes'}`}
-              >
-                {isConfirmedBeenHere ? (
-                  <Check className="w-3.5 h-3.5 text-positive-600 shrink-0" strokeWidth={2.5} />
-                ) : (
-                  <Eye className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                )}
-                <span className="truncate">
-                  {sawThisTooLabel}
-                </span>
-              </Button>
+              {/* Left: Contained Eye (or green Check when confirmed) + I saw this too button.
+                  Hidden on the author's own report: they were there when they filed it. */}
+              {beenHereVote.allowed && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  active={isConfirmedBeenHere}
+                  onClick={() => setIsBeenHereOpen(true)}
+                  aria-pressed={isConfirmedBeenHere}
+                  className="min-w-0 px-3 text-stone-800"
+                  aria-label={sawThisTooAriaLabel}
+                  title={`${count.toLocaleString()} ${count === 1 ? 'vote' : 'votes'}`}
+                >
+                  {isConfirmedBeenHere ? (
+                    <Check className="w-3.5 h-3.5 text-positive-600 shrink-0" strokeWidth={2.5} />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  )}
+                  <span className="truncate">
+                    {sawThisTooLabel}
+                  </span>
+                </Button>
+              )}
 
-              {/* Right: Contained Wrench + fixed button */}
-              <Button
-                variant="default"
-                size="sm"
-                onClick={() => setIsMarkFixedOpen(true)}
-                className="shrink-0 text-stone-800"
-                aria-label="Is this issue fixed?"
-              >
-                <Wrench className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                <span>Fixed</span>
-              </Button>
+              {/* Right: Contained Wrench + fixed button, or the terminal state once the
+                  author has spent their single "Fixed" vote on this report. */}
+              {fixedVote.allowed ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() => setIsMarkFixedOpen(true)}
+                  className={`${beenHereVote.allowed ? 'shrink-0' : 'flex-1'} text-stone-800`}
+                  aria-label="Is this issue fixed?"
+                >
+                  <Wrench className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                  <span>Fixed</span>
+                </Button>
+              ) : (
+                <div className="min-h-[38px] flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+                  <Wrench className="w-4 h-4 text-positive-600 shrink-0" strokeWidth={2.2} />
+                  <span>You marked this fixed.</span>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -410,7 +426,9 @@ export const ReportCard: React.FC<ReportCardProps> = ({
           initialMediaIndex={detailsInitialMediaIndex}
           onSelectAgency={onSelectAgency}
           onOpenMarkFixed={
-            isQuorumReached || !onVoteFixed ? undefined : () => setIsMarkFixedOpen(true)
+            isQuorumReached || !onVoteFixed || !fixedVote.allowed
+              ? undefined
+              : () => setIsMarkFixedOpen(true)
           }
         />
       )}

@@ -1917,8 +1917,10 @@ export function useUploadReportForm({
         existingReports.find((r) => r.id === reportId);
       cleanupDraftPhoto();
       if (matched) {
+        // The author's own report is acknowledged, never confirmed: `toggleUpvote` wrote no
+        // verification for it, so the banner must not claim one (`lib/reportVoting.ts`).
         const updatedMatched: UrbanReport =
-          matched.userVerified || matched.isLikelyFixed
+          matched.userAuthored || matched.userVerified || matched.isLikelyFixed
             ? matched
             : {
                 ...matched,
