@@ -22,8 +22,9 @@ export interface DeviceLocationFallback {
   /** Consent sheet state; the caller renders `LocationPermissionModal` from this. */
   isLocationPermissionOpen: boolean;
   /**
-   * Asks for the device fix. Already-granted permission resolves immediately; a prompt
-   * opens the consent sheet; denied/unsupported leaves the manual pin in place.
+   * Asks for the device fix. Every camera capture without EXIF GPS opens the consent sheet,
+   * including one whose browser permission is already granted (that tap then resolves with no
+   * second prompt); denied/unsupported leaves the manual pin in place.
    */
   requestDeviceLocationFallback: (isCurrent: () => boolean) => Promise<void>;
   handleLocationPermissionAllow: () => Promise<void>;
@@ -67,16 +68,17 @@ export function useDeviceLocationFallback({
     async (isCurrent: () => boolean) => {
       const permission = await getGeolocationPermissionState();
       if (!isCurrent()) return;
-      if (permission === 'granted') {
-        await applyDeviceLocation(isCurrent);
-        return;
-      }
-      if (permission === 'prompt' || permission === 'unknown') {
-        pendingIsCurrentRef.current = isCurrent;
-        setIsLocationPermissionOpen(true);
-      }
+      // Ask on every camera capture that carries no EXIF GPS. The fix belongs to *this*
+      // report, and a permission the browser already remembers is not consent for the next
+      // photo — reading that state as "already answered" made the first capture of a session
+      // the only one that ever prompted and left later ones on the manual pin. Permission the
+      // browser reports as granted simply resolves once the citizen taps Allow; a blocked or
+      // missing Geolocation API cannot be prompted for at all, so the manual pin stands.
+      if (permission === 'denied' || permission === 'unsupported') return;
+      pendingIsCurrentRef.current = isCurrent;
+      setIsLocationPermissionOpen(true);
     },
-    [applyDeviceLocation]
+    []
   );
 
   const handleLocationPermissionAllow = useCallback(async () => {

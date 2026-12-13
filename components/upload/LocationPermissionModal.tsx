@@ -13,8 +13,12 @@ interface LocationPermissionModalProps {
 }
 
 /**
- * Explains why the device location is requested for a photo taken on the spot,
- * shown only when the browser has not granted geolocation yet.
+ * Explains why the device location is requested for a photo taken on the spot, and asks for it.
+ *
+ * Shown for every camera capture that carries no EXIF GPS (`lib/photoLocationSource.ts`
+ * → `device_consent`), on each submission — a permission the browser already remembers is not
+ * consent for the next photo. The browser's own prompt only appears while geolocation is still
+ * ungranted, so this sheet is the one consistent prompt.
  */
 export const LocationPermissionModal: React.FC<LocationPermissionModalProps> = ({
   isOpen,
