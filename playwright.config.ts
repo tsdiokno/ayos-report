@@ -54,6 +54,17 @@ export default defineConfig({
         deviceScaleFactor: 1,
       },
     },
+    {
+      // The mobile engine the redaction path targets. Scoped to the redaction spec so the modal
+      // pixel baselines do not run (and do not need baselines) a second time.
+      name: 'webkit',
+      testMatch: /redaction\.spec\.ts/,
+      use: {
+        ...devices['Desktop Safari'],
+        viewport: { width: 1280, height: 1200 },
+        deviceScaleFactor: 1,
+      },
+    },
   ],
   webServer: {
     // `pnpm dev` bootstraps the OpenNext/Wrangler platform proxy for the `AI`

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ISSUE_CATEGORIES, REPORT_LOCATION_SOURCES } from '@/lib/types';
 import { ADDRESS_SEARCH_MIN_CHARS, IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
-import { REDACTION_SKIP_REASONS } from '@/lib/photoRedaction/types';
+import { REDACTION_SKIP_REASONS, REDACTION_TREATMENTS } from '@/lib/photoRedaction/types';
 import { MAX_IMAGE_DATA_URL_LENGTH, SAFE_ID_REGEX } from '@/lib/security';
 
 const SafeIdSchema = z.string().trim().regex(SAFE_ID_REGEX, 'Invalid identifier.');
@@ -164,6 +164,9 @@ const RedactionAttestationSchema = z.object({
   faces: z.number().int().min(0).max(64),
   plates: z.number().int().min(0).max(64),
   detector: z.string().trim().max(32),
+  // What the client's paint actually applied. Optional and non-strict so a cached pre-treatment
+  // client still validates; a diagnostic field must never be able to reject the photo check.
+  treatment: z.enum(REDACTION_TREATMENTS).optional(),
 });
 
 export const AnalyzePhotoRequestSchema = z

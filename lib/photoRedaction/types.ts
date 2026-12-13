@@ -6,8 +6,28 @@
  */
 export type RedactionKind = 'face' | 'plate';
 
-/** `auto` = blur where `ctx.filter` works (Chromium/Firefox), mosaic where it does not (iOS Safari). */
+/**
+ * `auto` and `blur` paint the same downscale/upscale pyramid; `mosaic` renders the same pyramid with
+ * the final upscale unsmoothed. No style uses `ctx.filter`: the treatment must not depend on an
+ * engine capability an attribute probe cannot detect (see `paint.ts`).
+ */
 export type RedactionStyle = 'auto' | 'blur' | 'mosaic';
+
+/**
+ * The treatments a patch can apply. A runtime array on purpose: the analyze-photo attestation
+ * validates against it, so a new treatment cannot ship client-side only.
+ */
+export const REDACTION_TREATMENTS = ['blur', 'mosaic', 'fill'] as const;
+
+/**
+ * The treatment a patch actually applied.
+ *
+ * `fill` is the fail-closed fallback: the pyramid could not be verified (readback blocked, or the
+ * region's edge energy did not fall), so the region is covered with a flat opaque mean colour. It
+ * is a different answer from `blur`, and state, the ledger line and the attestation all carry it —
+ * `applied` must never be able to mean "possibly nothing".
+ */
+export type RedactionTreatment = (typeof REDACTION_TREATMENTS)[number];
 
 /**
  * `best_effort` lets the photo through when this client cannot blur it (and says so);
@@ -67,7 +87,13 @@ export const REDACTION_SKIP_REASONS = [
 export type RedactionSkipReason = (typeof REDACTION_SKIP_REASONS)[number];
 
 export type RedactionOutcome =
-  | { applied: true; detections: RedactionBox[]; canvas: HTMLCanvasElement }
+  | {
+      applied: true;
+      detections: RedactionBox[];
+      canvas: HTMLCanvasElement;
+      /** What the draw actually applied to the boxes (see `RedactionTreatment`). */
+      treatment: RedactionTreatment;
+    }
   | {
       applied: false;
       reason: RedactionSkipReason;
@@ -105,6 +131,11 @@ export interface RedactionRecord {
   detector: string;
   /** True when this run paid the one-time model fetch (cold session). */
   coldStart: boolean;
+  /**
+   * What the paint actually did (`blur`/`mosaic`) or that it fell back to a flat cover (`fill`).
+   * Present only when `status === 'applied'`; a run that painted nothing has no treatment.
+   */
+  treatment?: RedactionTreatment;
   /**
    * Error class behind a failure (see `RedactionOutcome`). Carried on the record so the
    * best-effort advisory — the case where the photo continues — can still offer a copiable

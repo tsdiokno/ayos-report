@@ -12,7 +12,16 @@ import { decodeYuNetOutputs, sigmoid, type YuNetTensor } from '@/lib/photoRedact
 import { decodePlateOutputs, type PlateTensor } from '@/lib/photoRedaction/plates';
 import { classifyRunFailure, describeRunFailure } from '@/lib/photoRedaction/runFailure';
 import { decideRedactionGate } from '@/lib/photoRedaction/gate';
-import { describeRedactionFacts } from '@/lib/photoRedaction/notices';
+import {
+  describeRedactionFacts,
+  describeRedactionOutcome,
+} from '@/lib/photoRedaction/notices';
+import {
+  clampRegion,
+  measureEdgeEnergy,
+  paintRegion,
+  type RedactionPaintDeps,
+} from '@/lib/photoRedaction/paint';
 import type {
   RedactionBox,
   RedactionRecord,
@@ -562,3 +571,193 @@ describe('redaction failure facts', () => {
     expect(line).not.toMatch(/bytes|lat=|lng=|r2|token/i);
   });
 });
+
+type ReadbackMode = 'detail' | 'flat' | 'throw';
+
+interface StubEnv {
+  ctx: CanvasRenderingContext2D;
+  deps: RedactionPaintDeps;
+  fills: { x: number; y: number; w: number; h: number }[];
+  draws: { sx: number; sy: number; sw: number; sh: number }[];
+}
+
+/**
+ * A canvas stub whose readback is the only thing the decision may depend on: the first probe (before)
+ * always sees detail, every later probe sees `after`. `throw` models a blocked `getImageData`.
+ */
+function makeStubEnv(after: ReadbackMode): StubEnv {
+  const fills: StubEnv['fills'] = [];
+  const draws: StubEnv['draws'] = [];
+  let reads = 0;
+
+  const makeCanvas = (width: number, height: number): HTMLCanvasElement => {
+    const canvas = {
+      width,
+      height,
+      getContext: () => context,
+    };
+    const context = {
+      canvas,
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+      fillStyle: '#000',
+      save: () => {},
+      restore: () => {},
+      drawImage: (...args: unknown[]) => {
+        if (args.length >= 5) {
+          draws.push({
+            sx: Number(args[1]),
+            sy: Number(args[2]),
+            sw: Number(args[3]),
+            sh: Number(args[4]),
+          });
+        }
+      },
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        fills.push({ x, y, w, h });
+      },
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        reads += 1;
+        const mode = reads === 1 ? 'detail' : after;
+        if (mode === 'throw') throw new Error('SecurityError');
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let index = 0; index < w * h; index += 1) {
+          const value =
+            mode === 'flat'
+              ? 128
+              : ((index % w) * 37 + Math.floor(index / w) * 11) % 256;
+          data[index * 4] = value;
+          data[index * 4 + 1] = value;
+          data[index * 4 + 2] = value;
+          data[index * 4 + 3] = 255;
+        }
+        return { data, width: w, height: h };
+      },
+    };
+    return canvas as unknown as HTMLCanvasElement;
+  };
+
+  const root = makeCanvas(200, 160);
+  return {
+    ctx: root.getContext('2d') as unknown as CanvasRenderingContext2D,
+    deps: { createCanvas: makeCanvas },
+    fills,
+    draws,
+  };
+}
+
+/**
+ * The paint path's contract: a box ends hidden, and the treatment that landed is reported.
+ * The readback is the only oracle — the stub draws nothing — so this pins the fail-closed branch
+ * that an engine with no working canvas filter used to fall through.
+ */
+describe('redaction patch treatment', () => {
+  const region = { x: 40, y: 32, w: 96, h: 80 };
+
+  it('covers the region flat when the readback never changes', () => {
+    const env = makeStubEnv('detail');
+    expect(paintRegion(env.ctx, region, 'auto', env.deps)).toBe('fill');
+    expect(env.fills).toEqual([region]);
+  });
+
+  it('covers the region flat when the readback is blocked', () => {
+    const env = makeStubEnv('throw');
+    expect(paintRegion(env.ctx, region, 'blur', env.deps)).toBe('fill');
+    expect(env.fills).toHaveLength(1);
+  });
+
+  it('covers a box too small for the pyramid even when its readback is flat', () => {
+    const env = makeStubEnv('flat');
+    expect(paintRegion(env.ctx, { x: 10, y: 10, w: 8, h: 8 }, 'auto', env.deps)).toBe('fill');
+    expect(env.fills).toEqual([{ x: 10, y: 10, w: 8, h: 8 }]);
+  });
+
+  it('reports the resolved treatment when the detail falls away', () => {
+    const smooth = makeStubEnv('flat');
+    expect(paintRegion(smooth.ctx, region, 'auto', smooth.deps)).toBe('blur');
+    expect(smooth.fills).toHaveLength(0);
+
+    const mosaic = makeStubEnv('flat');
+    expect(paintRegion(mosaic.ctx, region, 'mosaic', mosaic.deps)).toBe('mosaic');
+  });
+
+  it('reads the box itself, never a padded window', () => {
+    const env = makeStubEnv('flat');
+    paintRegion(env.ctx, region, 'auto', env.deps);
+    expect(env.draws).toContainEqual({
+      sx: region.x,
+      sy: region.y,
+      sw: region.w,
+      sh: region.h,
+    });
+    for (const draw of env.draws) {
+      expect(draw.sw).toBeLessThanOrEqual(region.w);
+      expect(draw.sh).toBeLessThanOrEqual(region.h);
+      expect(draw.sx).toBeGreaterThanOrEqual(0);
+      expect(draw.sy).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('names the treatment in the copied facts', () => {
+    expect(
+      describeRedactionFacts({
+        status: 'applied',
+        faces: 1,
+        plates: 0,
+        detector: 'yunet',
+        coldStart: false,
+        treatment: 'fill',
+      })
+    ).toBe('status=applied treatment=fill faces=1 plates=0');
+  });
+
+  it('does not call a flat cover a blur', () => {
+    expect(
+      describeRedactionOutcome({
+        status: 'applied',
+        faces: 1,
+        plates: 0,
+        detector: 'yunet',
+        coldStart: false,
+        treatment: 'fill',
+      })
+    ).toBe('1 face covered on your device before upload.');
+  });
+});
+
+describe('redaction edge energy', () => {
+  const rgba = (width: number, height: number, value: (x: number, y: number) => number) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const index = (y * width + x) * 4;
+        const luma = value(x, y);
+        data[index] = luma;
+        data[index + 1] = luma;
+        data[index + 2] = luma;
+        data[index + 3] = 255;
+      }
+    }
+    return data;
+  };
+
+  it('is zero on a flat buffer and large on detail', () => {
+    expect(measureEdgeEnergy(rgba(16, 16, () => 90), 16, 16)).toBe(0);
+    expect(
+      measureEdgeEnergy(rgba(16, 16, (x) => (x % 2 === 0 ? 0 : 255)), 16, 16)
+    ).toBeGreaterThan(50);
+  });
+
+  it('clamps a region to the canvas and drops one outside it', () => {
+    expect(clampRegion({ x: -4, y: 8, w: 20, h: 30 }, { width: 100, height: 100 })).toEqual({
+      x: 0,
+      y: 8,
+      w: 16,
+      h: 30,
+    });
+    expect(
+      clampRegion({ x: 200, y: 200, w: 10, h: 10 }, { width: 100, height: 100 })
+    ).toBeNull();
+  });
+});
+

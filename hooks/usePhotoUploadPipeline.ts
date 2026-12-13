@@ -106,6 +106,10 @@ function buildRedactionRecord(
     plates,
     detector: status === 'applied' || status === 'no_detections' ? 'yunet' : 'none',
     coldStart,
+    // What the paint actually did. `applied` alone cannot say whether a patch verified or fell
+    // back to a flat cover, and that difference must reach the ledger, the copied report and the
+    // attestation instead of being assumed away.
+    treatment: outcome?.applied ? outcome.treatment : undefined,
     // The error class travels with the record so the best-effort advisory — the case where the
     // photo continues — can still offer a copiable report.
     detail: outcome && !outcome.applied ? outcome.detail : undefined,

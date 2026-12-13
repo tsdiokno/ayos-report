@@ -509,6 +509,8 @@ export async function requestPhotoAnalysis(
           faces: number;
           plates: number;
           detector: string;
+          /** What the paint actually applied (`blur`/`mosaic`/`fill`). */
+          treatment?: string;
         };
       },
   signal?: AbortSignal,

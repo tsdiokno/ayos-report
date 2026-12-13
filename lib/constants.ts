@@ -254,7 +254,22 @@ export const REDACTION_PLATE_MIN_PX = 18;
 // the long thin text/edge boxes a generic detector also fires on.
 export const REDACTION_PLATE_MIN_ASPECT = 1.5;
 export const REDACTION_PLATE_MAX_ASPECT = 8;
-export const REDACTION_MOSAIC_BLOCK_PX = 14;
+// **Patch treatment.** A detected region is covered by a downscale/upscale pyramid of its own
+// pixels, never by `ctx.filter`. Canvas filters are not Baseline: on an engine where `filter` is an
+// ordinary expando the getter echoes the assigned string, so an attribute probe reports "supported"
+// while the draw is unfiltered — which is how a face reached R2 as a rescaled, still-readable copy.
+// The pyramid is plain `drawImage`, so the treatment behaves the same on every engine.
+export const REDACTION_PATCH_FACTOR = 8;
+// Floors the pyramid's coarsest level, so even a small box loses its detail.
+export const REDACTION_PATCH_MIN_PX = 12;
+// Side of the bounded probe used to verify a patch (and to average the flat-fill fallback).
+export const REDACTION_PATCH_PROBE_PX = 48;
+// A patch is accepted only when its edge energy falls to this fraction of the original. Measured on
+// a high-detail 1200 px photo: the retired `ctx.filter` patch left 46% (a 0.42x rescaled
+// neighbourhood), the pyramid leaves 5.6% at factor 8.
+export const REDACTION_PATCH_MAX_RESIDUAL_RATIO = 0.35;
+// Below this, a region has no measurable edge detail and the ratio above is meaningless.
+export const REDACTION_PATCH_MIN_EDGE_ENERGY = 1.5;
 
 // Client-only photo cost gate (`lib/moderation/image/clientGate/`): the stage that stops a photo
 // the paid pipeline would certainly reject BEFORE Stage 2 (R2 presign + PUT + 451 probe) and

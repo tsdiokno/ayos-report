@@ -61,8 +61,10 @@ export function describeRedactionOutcome(record: RedactionRecord | null): string
     const parts: string[] = [];
     if (record.faces > 0) parts.push(`${record.faces} face${record.faces === 1 ? '' : 's'}`);
     if (record.plates > 0) parts.push(`${record.plates} plate${record.plates === 1 ? '' : 's'}`);
-    if (parts.length === 0) return 'Private details were blurred on your device before upload.';
-    return `${parts.join(' and ')} blurred on your device before upload.`;
+    // A flat cover is still redaction, but it is not a blur; the copy must not claim otherwise.
+    const verb = record.treatment === 'fill' ? 'covered' : 'blurred';
+    if (parts.length === 0) return `Private details were ${verb} on your device before upload.`;
+    return `${parts.join(' and ')} ${verb} on your device before upload.`;
   }
 
   if (record.status === 'no_detections') {
@@ -107,6 +109,7 @@ export function describeRedactionFacts(
 ): string {
   return [
     `status=${record.status}`,
+    record.treatment ? `treatment=${record.treatment}` : null,
     `faces=${record.faces}`,
     `plates=${record.plates}`,
     record.status === 'models_unavailable' && setup ? `setup=${setup}` : null,

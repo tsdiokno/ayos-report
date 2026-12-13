@@ -12,7 +12,6 @@ import {
   REDACTION_FACE_SCORE_THRESHOLD,
   REDACTION_FACE_TILE_SCORE_THRESHOLD,
   REDACTION_MAX_BOXES,
-  REDACTION_MOSAIC_BLOCK_PX,
   REDACTION_PLATE_DETECT_MAX_PX,
   REDACTION_PLATE_MAX_ASPECT,
   REDACTION_PLATE_MIN_ASPECT,
@@ -175,7 +174,8 @@ function now(): number {
 function logRedaction(input: {
   faces: number;
   plates: number;
-  style: string;
+  /** The treatment that actually landed (`blur`, `mosaic`, `fill`), or `none` when nothing painted. */
+  treatment: string;
   detectMs: number;
   drawMs: number;
   cold: boolean;
@@ -196,7 +196,7 @@ function logRedaction(input: {
   console.info(
     `[redaction] faces=${input.faces} plates=${input.plates} passes=${formatPasses(
       input.passes
-    )} style=${input.style} cold=${input.cold ? 1 : 0} detectMs=${Math.round(
+    )} treatment=${input.treatment} cold=${input.cold ? 1 : 0} detectMs=${Math.round(
       input.detectMs
     )} drawMs=${Math.round(input.drawMs)} attempts=${input.attempts ?? 1} outcome=${
       input.outcome
@@ -647,7 +647,7 @@ export async function redactPhoto(
       logRedaction({
         faces: 0,
         plates: 0,
-        style,
+        treatment: 'none',
         detectMs,
         drawMs,
         cold,
@@ -669,7 +669,7 @@ export async function redactPhoto(
       logRedaction({
         faces: 0,
         plates: 0,
-        style,
+        treatment: 'none',
         detectMs,
         drawMs: 0,
         cold,
@@ -693,15 +693,12 @@ export async function redactPhoto(
     // smaller ceiling is how an over-budget run still delivers a redacted photo.
     const drawMaxPx = detectMs > budget ? IMAGE_UPLOAD_MAX_PX : REDACTION_DRAW_MAX_PX;
     const drawStartedAt = now();
-    const drawn = await renderRedactedPhoto(drawTarget, boxes, style, {
-      maxPx: drawMaxPx,
-      mosaicBlockPx: REDACTION_MOSAIC_BLOCK_PX,
-    });
+    const drawn = renderRedactedPhoto(drawTarget, boxes, style, { maxPx: drawMaxPx });
     drawMs = now() - drawStartedAt;
 
     logRedaction({
       ...countKinds(boxes),
-      style,
+      treatment: drawn.treatment,
       detectMs,
       drawMs,
       cold,
@@ -709,13 +706,18 @@ export async function redactPhoto(
       passes: passCount,
       outcome: skipReason ? `applied_after_${skipReason}` : 'applied',
     });
-    return { applied: true, detections: boxes, canvas: drawn.canvas };
+    return {
+      applied: true,
+      detections: boxes,
+      canvas: drawn.canvas,
+      treatment: drawn.treatment,
+    };
   } catch (err) {
     console.warn('[redaction] draw failed (best effort):', err);
     logRedaction({
       faces: 0,
       plates: 0,
-      style,
+      treatment: 'none',
       detectMs,
       drawMs,
       cold,

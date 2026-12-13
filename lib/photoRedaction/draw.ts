@@ -1,4 +1,5 @@
-import type { RedactionBox, RedactionStyle } from './types';
+import { clampRegion, paintRegion, type RedactionPaintDeps } from './paint';
+import type { RedactionBox, RedactionStyle, RedactionTreatment } from './types';
 
 /**
  * Canvas work for the redaction step: letterboxing the detect frame, loading the source
@@ -122,88 +123,32 @@ export function canvasToNchw(canvas: HTMLCanvasElement): Float32Array {
   return out;
 }
 
-interface Region {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-function supportsCanvasFilter(ctx: CanvasRenderingContext2D): boolean {
-  try {
-    ctx.filter = 'blur(2px)';
-    const supported = ctx.filter === 'blur(2px)';
-    ctx.filter = 'none';
-    return supported;
-  } catch {
-    return false;
-  }
-}
-
-function blurRegion(
-  ctx: CanvasRenderingContext2D,
-  canvas: HTMLCanvasElement,
-  region: Region
-): void {
-  const radius = Math.max(4, Math.round(Math.min(region.w, region.h) * 0.35));
-  // Sampling a slightly larger window keeps sharp detail from leaking back in through the
-  // filter kernel's clamp-to-edge behaviour at the region border.
-  const pad = radius * 2;
-  const sx = Math.max(0, region.x - pad);
-  const sy = Math.max(0, region.y - pad);
-  const sw = Math.min(canvas.width - sx, region.w + pad * 2);
-  const sh = Math.min(canvas.height - sy, region.h + pad * 2);
-  ctx.save();
-  ctx.filter = `blur(${radius}px)`;
-  ctx.drawImage(canvas, sx, sy, sw, sh, region.x, region.y, region.w, region.h);
-  ctx.restore();
-}
-
-function mosaicRegion(
-  ctx: CanvasRenderingContext2D,
-  canvas: HTMLCanvasElement,
-  region: Region,
-  blockPx: number
-): void {
-  const block = Math.max(4, Math.round(blockPx));
-  const tinyWidth = Math.max(1, Math.round(region.w / block));
-  const tinyHeight = Math.max(1, Math.round(region.h / block));
-
-  const tiny = document.createElement('canvas');
-  tiny.width = tinyWidth;
-  tiny.height = tinyHeight;
-  const tinyCtx = tiny.getContext('2d');
-  if (!tinyCtx) return;
-  tinyCtx.imageSmoothingEnabled = true;
-  tinyCtx.drawImage(canvas, region.x, region.y, region.w, region.h, 0, 0, tinyWidth, tinyHeight);
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(tiny, 0, 0, tinyWidth, tinyHeight, region.x, region.y, region.w, region.h);
-  ctx.restore();
-  tiny.width = 0;
-  tiny.height = 0;
-}
-
 export interface RedactionDrawResult {
   canvas: HTMLCanvasElement;
-  /** Which treatment was actually applied (`auto` resolves to `blur` or `mosaic`). */
-  used: 'blur' | 'mosaic';
+  /** What actually landed on the boxes; `fill` means at least one region was covered flat. */
+  treatment: RedactionTreatment;
+}
+
+function createCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
 }
 
 /**
  * Paints the stored photo with every detected region covered.
  *
- * `auto` prefers a real gaussian blur and falls back to mosaic where `ctx.filter` is
- * unimplemented (iOS Safari before 18), because a silently ignored filter would leave the
- * face readable in the uploaded artifact.
+ * `paintRegion` owns the treatment and its verification (see `paint.ts`); this function only owns
+ * the one full-photo draw, the box→canvas mapping and the aggregate answer. No branch here depends
+ * on `ctx.filter`, so the result is the same on every engine.
  */
-export async function renderRedactedPhoto(
+export function renderRedactedPhoto(
   source: DrawableSource,
   boxes: RedactionBox[],
   style: RedactionStyle,
-  options: { maxPx: number; mosaicBlockPx: number }
-): Promise<RedactionDrawResult> {
+  options: { maxPx: number }
+): RedactionDrawResult {
   const scale = Math.min(1, options.maxPx / Math.max(source.width, source.height));
   const width = Math.max(1, Math.round(source.width * scale));
   const height = Math.max(1, Math.round(source.height * scale));
@@ -217,22 +162,16 @@ export async function renderRedactedPhoto(
   // One draw of the full photo; this is also what strips EXIF from the upload artifact.
   ctx.drawImage(source.image, 0, 0, width, height);
 
-  const canBlur = style !== 'mosaic' && supportsCanvasFilter(ctx);
-  const used: 'blur' | 'mosaic' = canBlur ? 'blur' : 'mosaic';
-
+  const deps: RedactionPaintDeps = { createCanvas };
+  let treatment: RedactionTreatment = style === 'mosaic' ? 'mosaic' : 'blur';
   for (const box of boxes) {
-    const x = Math.max(0, Math.floor(box.x * scale));
-    const y = Math.max(0, Math.floor(box.y * scale));
-    const region: Region = {
-      x,
-      y,
-      w: Math.min(Math.ceil(box.w * scale), width - x),
-      h: Math.min(Math.ceil(box.h * scale), height - y),
-    };
-    if (region.w < 1 || region.h < 1) continue;
-    if (used === 'blur') blurRegion(ctx, canvas, region);
-    else mosaicRegion(ctx, canvas, region, options.mosaicBlockPx);
+    const region = clampRegion(
+      { x: box.x * scale, y: box.y * scale, w: box.w * scale, h: box.h * scale },
+      { width, height }
+    );
+    if (!region) continue;
+    if (paintRegion(ctx, region, style, deps) === 'fill') treatment = 'fill';
   }
 
-  return { canvas, used };
+  return { canvas, treatment };
 }
