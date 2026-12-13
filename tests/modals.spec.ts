@@ -1036,28 +1036,36 @@ async function assertPinDangerPill(page: Page, screenshot: string): Promise<void
   await expectScreenshot(pill, screenshot);
 }
 
-async function assertPinPositivePill(page: Page, screenshot: string): Promise<void> {
+/**
+ * The picker's one-tap `Use my location` shortcut, which replaced the transient `Pinned in PH`
+ * chip: the caller's starting viewport is a national-scale guess, so this is how a citizen starts
+ * somewhere they recognise instead. It is a real control, offered before any move, sitting in the
+ * picker's header row next to the `Location Pin` label.
+ */
+async function assertPinLocateButton(page: Page, screenshot: string): Promise<void> {
   await mockReverseGeocode(page, IN_PH_ADDRESS);
   await openDropPinSheet(page);
 
-  // "Pinned in PH" confirms a pin the picker attributes to the citizen, so it only appears
-  // after a move: nudge the map with the keyboard (a drag would have to cross the tile canvas).
-  await dialog(page).locator('.leaflet-container').focus();
-  await page.keyboard.press('ArrowRight');
+  const button = dialog(page).getByRole('button', { name: 'Use my location', exact: true });
+  await expect(button).toBeVisible();
+  // The read-only chip it replaced must not come back beside it.
+  await expect(dialog(page).getByText('Pinned in PH', { exact: true })).toHaveCount(0);
 
-  const pill = dialog(page).getByText('Pinned in PH', { exact: true });
-  await expect(pill).toBeVisible();
-  await expectClassSet(
-    pill,
-    'text-[11px] font-black text-white bg-positive px-2 py-0.5 rounded-md flex items-center gap-1 animate-in fade-in duration-150'
-  );
-  await expectInertLabel(pill);
-  await expect(pill.locator(':scope > svg')).toHaveCount(1);
-  await expect(pill.locator(':scope > svg')).toHaveClass(/w-3 h-3 stroke-\[3\]/);
-  await expect(pill.locator('xpath=parent::div')).toHaveClass('flex items-center gap-2');
+  // A control, not a label: a `button` element, focusable, enabled.
+  await expect(button).toHaveJSProperty('tagName', 'BUTTON');
+  await expect(button).toBeEnabled();
+  await expect(button.locator(':scope > svg')).toHaveCount(1);
+  // It sits in the picker's header row, next to the "Location Pin" label.
+  await expect(button.locator('xpath=parent::div')).toHaveClass('flex items-center gap-2');
 
-  // The confirmation owns a 2.2 s timer (`LocationMapPicker`'s `justSaved`): capture it now.
-  await expectScreenshot(pill, screenshot);
+  await expectScreenshot(button, screenshot);
+
+  // One device fix becomes the pin: the readout follows the coordinates the device reports
+  // instead of the default viewport the sheet opened on.
+  await page.context().grantPermissions(['geolocation']);
+  await page.context().setGeolocation({ latitude: 14.5547, longitude: 121.0244 });
+  await button.click();
+  await expect(dialog(page)).toContainText('14.5547° N');
 }
 
 test.describe('status pills', () => {
@@ -1073,8 +1081,8 @@ test.describe('status pills', () => {
     await assertPinDangerPill(page, 'drop-pin-pin-pills-danger.png');
   });
 
-  test('drop-pin/pin-pills-positive', async ({ page }) => {
-    await assertPinPositivePill(page, 'drop-pin-pin-pills-positive.png');
+  test('drop-pin/locate-button', async ({ page }) => {
+    await assertPinLocateButton(page, 'drop-pin-locate-button.png');
   });
 });
 
@@ -1098,8 +1106,8 @@ test.describe('status pills (mobile)', () => {
     await assertPinDangerPill(page, 'drop-pin-pin-pills-danger-mobile.png');
   });
 
-  test('drop-pin/pin-pills-positive@mobile', async ({ page }) => {
-    await assertPinPositivePill(page, 'drop-pin-pin-pills-positive-mobile.png');
+  test('drop-pin/locate-button@mobile', async ({ page }) => {
+    await assertPinLocateButton(page, 'drop-pin-locate-button-mobile.png');
   });
 });
 

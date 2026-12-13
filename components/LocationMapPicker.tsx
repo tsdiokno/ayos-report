@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { MapPin, RefreshCw, RotateCcw, Check, Plus, Minus, AlertTriangle } from 'lucide-react';
-import { GeocodedAddress } from '@/lib/photoMetadata';
+import { MapPin, RefreshCw, RotateCcw, Plus, Minus, AlertTriangle, LocateFixed } from 'lucide-react';
+import { GeocodedAddress, getDeviceCurrentPosition } from '@/lib/photoMetadata';
 import { resolvePinAddress } from '@/lib/geo/pinAddress';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import { MAP_PIN_COLORS } from '@/lib/constants';
@@ -48,6 +48,12 @@ function formatRoadClassLabel(roadClass?: GeocodedAddress['roadClass']): string 
  * `moveend` — never `move` — re-pins, so one settled view costs exactly one reverse-geocode
  * request. Programmatic moves (external coordinates, reset, the resize pan) are flagged so they
  * never masquerade as a citizen pin (`isUserAction`).
+ *
+ * `Use my location` is the one-tap shortcut out of the caller's starting viewport (`PH_DEFAULT_CENTER`
+ * is a national-scale guess, not where the citizen is): it asks for one device fix and, on success,
+ * moves the map there as a citizen pin, so the same reverse-geocode + PSGC pipeline names the street
+ * and barangay. A refused or unavailable fix leaves the pin untouched and says so; it never nudges
+ * the map to a place the device did not report.
  */
 interface LocationMapPickerProps {
   initialCoordinates: { lat: number; lng: number };
@@ -93,11 +99,16 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const consumedSearchNonceRef = useRef<number | null>(null);
   /** A hit that arrived before the lazy Leaflet import finished, applied once the map exists. */
   const pendingSearchTargetRef = useRef<ReportLocationSearchTarget | null>(null);
+  /** A device fix that resolved before the map existed, applied once the map is created. */
+  const pendingLocateRef = useRef<{ lat: number; lng: number } | null>(null);
+  /** One in-flight fix at a time: a second tap must not stack two geolocation requests. */
+  const isLocatingRef = useRef(false);
 
   const externalKey = `${initialCoordinates.lat.toFixed(6)},${initialCoordinates.lng.toFixed(6)}:${initialAddress?.formattedAddress || ''}`;
   const [overrideState, setOverrideState] = useState<PinOverrideState | null>(null);
   const [geocodingForKey, setGeocodingForKey] = useState<string | null>(null);
-  const [justSaved, setJustSaved] = useState<boolean>(false);
+  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [locateFailed, setLocateFailed] = useState<boolean>(false);
   // Transient cooperative-gesture guidance: shown only when the map blocks a page scroll.
   const gestureHint = useMapGestureHint();
 
@@ -184,11 +195,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             },
             isUserAction
           );
-
-          if (isUserAction) {
-            setJustSaved(true);
-            setTimeout(() => setJustSaved(false), 2200);
-          }
         } catch (err) {
           if ((err as { name?: string })?.name === 'AbortError') return;
         } finally {
@@ -221,6 +227,9 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     // A zoom-only `moveend` left the pin where it was: the address on screen is still right.
     if (!moved) return;
 
+    // The citizen placed the pin by hand, so the locate failure line no longer describes the surface.
+    setLocateFailed(false);
+
     // A resize pan moved the view without the citizen touching it: report the new centre, but never
     // as a confirmed pin (that flag gates `requiresExplicitPin`).
     if (suppressMoveEndRef.current) {
@@ -247,6 +256,36 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     lastCenterRef.current = { lat, lng };
     map.setView([lat, lng], map.getZoom(), { animate: true });
   }, []);
+
+  /**
+   * One tap out of the caller's starting viewport. The device fix becomes a citizen pin, so the
+   * settled centre goes through the same reverse-geocode + PSGC pipeline as a hand-moved map. A
+   * fix that never arrives (denied, unsupported, timed out) leaves the pin exactly where it was
+   * and says so in the header row: a button that silently does nothing reads as broken.
+   */
+  const handleUseMyLocation = useCallback(async () => {
+    if (isLocatingRef.current) return;
+    isLocatingRef.current = true;
+    setIsLocating(true);
+    setLocateFailed(false);
+    try {
+      const fix = await getDeviceCurrentPosition();
+      if (!fix) {
+        setLocateFailed(true);
+        return;
+      }
+      if (!mapInstanceRef.current) {
+        // The lazy Leaflet chunk is still loading: applied once the map exists.
+        pendingLocateRef.current = { lat: fix.lat, lng: fix.lng };
+        return;
+      }
+      moveMapTo(fix.lat, fix.lng);
+      handlePositionChange(fix.lat, fix.lng, true);
+    } finally {
+      isLocatingRef.current = false;
+      setIsLocating(false);
+    }
+  }, [handlePositionChange, moveMapTo]);
 
   /**
    * A chosen search hit is a citizen action carrying a *target* only. The map jumps there and the
@@ -335,6 +374,15 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         handlePositionChange(pendingSearch.lat, pendingSearch.lng, true);
       }
 
+      // Same for a device fix that arrived before the map existed: the citizen's tap is honoured
+      // rather than asking them to press it again.
+      const pendingLocate = pendingLocateRef.current;
+      if (pendingLocate) {
+        pendingLocateRef.current = null;
+        moveMapTo(pendingLocate.lat, pendingLocate.lng);
+        handlePositionChange(pendingLocate.lat, pendingLocate.lng, true);
+      }
+
       // Invalidate size to ensure crisp rendering inside modals. Leaflet pans by the size delta and
       // fires `moveend` synchronously, so the flag brackets the call exactly.
       setTimeout(() => {
@@ -419,7 +467,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
   return (
     <div className="space-y-2">
-      {/* Label and Auto-Save Status */}
+      {/* Label, pin status and the locate shortcut */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <label className="text-xs font-bold text-stone-950 flex items-center gap-1.5">
           <MapPin className="w-3.5 h-3.5 text-stone-950" />
@@ -449,18 +497,27 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             >
               Move map into PH
             </StatusPill>
-          ) : justSaved ? (
-            <StatusPill
-              tone="positive"
-              size="sm"
-              radius="md"
-              weight="black"
-              icon={<Check className="w-3 h-3 stroke-[3]" />}
-              className="flex items-center gap-1 animate-in fade-in duration-150"
-            >
-              Pinned in PH
-            </StatusPill>
           ) : null}
+
+          {/* The caller's starting viewport is a national-scale guess, so one tap puts the map
+              where the citizen actually is. It is a citizen pin, not a programmatic jump. */}
+          <Button
+            variant="subtle"
+            size="xs"
+            onClick={handleUseMyLocation}
+            isLoading={isLocating}
+            leftIcon={
+              isLocating ? (
+                <RefreshCw className="h-3 w-3 animate-spin" />
+              ) : (
+                <LocateFixed className="h-3 w-3" />
+              )
+            }
+            title="Center the map on your current location"
+            className="shrink-0"
+          >
+            Use my location
+          </Button>
 
           {isMovedByHand && (
             <Button
@@ -475,6 +532,13 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           )}
         </div>
       </div>
+
+      {locateFailed && (
+        <p className="text-[11px] font-semibold text-danger leading-snug">
+          Couldn&apos;t get your location. Allow location access and try again, or move the map by
+          hand.
+        </p>
+      )}
 
       {/* Interactive Map Container */}
       <div
