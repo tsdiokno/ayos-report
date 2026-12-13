@@ -17,6 +17,7 @@ export interface DbReportRow {
   street: string;
   barangay: string;
   city: string;
+  city_code?: string | null;
   province: string;
   region_id: string | null;
   region: string | null;
@@ -163,6 +164,7 @@ export function toDbReportRow(record: ReportRecord, includeExtendedCols = true):
     street: record.location.street,
     barangay: record.location.barangay || '',
     city: record.location.city,
+    city_code: record.location.cityCode || null,
     province: record.location.province,
     region_id: record.location.regionId || null,
     region: record.location.region || null,
@@ -188,6 +190,9 @@ export function toDbReportRow(record: ReportRecord, includeExtendedCols = true):
     row.image_bytes = record.imageBytes ?? record.imageSizeKb * 1024;
     row.resolved_at = record.resolvedAt || null;
     row.compacted_at = record.compactedAt || null;
+    // Kept in the extended block so an un-migrated database still inserts by falling back to
+    // the base row (the routing key is additive, never load-bearing for persistence).
+    row.city_code = record.location.cityCode || null;
   }
   return row;
 }
@@ -206,6 +211,7 @@ export function fromDbReportRow(row: DbReportRow): ReportRecord | null {
       street: row.street,
       barangay: row.barangay,
       city: row.city,
+      cityCode: row.city_code ?? undefined,
       province: row.province,
       regionId: row.region_id ?? undefined,
       region: row.region ?? undefined,

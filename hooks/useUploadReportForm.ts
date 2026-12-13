@@ -79,6 +79,7 @@ import {
   VALIDATION_STAGE_LABELS,
   type ValidationGateStage,
 } from '@/lib/uploadFormHelpers';
+import { dispatchAgencyEmailForReport } from '@/lib/reportDispatch/client';
 import {
   deleteUnsubmittedDraftPhoto,
   DraftR2UploadMeta,
@@ -254,6 +255,7 @@ export function useUploadReportForm({
     street: string;
     barangay: string;
     city: string;
+    cityCode: string;
     province: string;
     regionId: string;
     landmark: string;
@@ -295,6 +297,8 @@ export function useUploadReportForm({
 
   const [selectedRegionId, setSelectedRegionId] = useState(initialPresetMeta.regionId);
   const [selectedCityName, setSelectedCityName] = useState(initialPresetMeta.city);
+  /** PSGC adm3 code of the resolved city/municipality; the agency dispatch routing key. */
+  const [selectedCityCode, setSelectedCityCode] = useState('');
   const [selectedProvince, setSelectedProvince] = useState(initialPresetMeta.province);
   const [selectedBarangay, setSelectedBarangay] = useState(initialPresetMeta.barangay);
   const [street, setStreet] = useState(initialPresetMeta.street);
@@ -954,6 +958,7 @@ export function useUploadReportForm({
       setStreet(resolved.street);
       setSelectedBarangay(resolved.barangay);
       setSelectedCityName(resolved.city);
+      setSelectedCityCode(resolved.cityCode || '');
       setSelectedProvince(resolved.province);
       setSelectedRegionId(resolved.regionId);
       setLandmark(resolved.landmark || '');
@@ -1018,6 +1023,8 @@ export function useUploadReportForm({
     setLocationAccuracyMeters(acquired ? meta.accuracyMeters ?? null : null);
     setSelectedRegionId(meta.regionId);
     setSelectedCityName(meta.city);
+    // A new acquisition invalidates the previous pin's PSGC code; the resolve below fills it.
+    setSelectedCityCode('');
     setSelectedProvince(meta.province);
     setSelectedBarangay(meta.barangay);
     setStreet(meta.street);
@@ -1120,6 +1127,7 @@ export function useUploadReportForm({
     setRoadType(loc.roadType);
     setSelectedRegionId(loc.regionId);
     setSelectedCityName(loc.city);
+    setSelectedCityCode(loc.cityCode || '');
     setSelectedProvince(loc.province);
     setSelectedBarangay(loc.barangay);
     setStreet(loc.street);
@@ -1500,6 +1508,7 @@ export function useUploadReportForm({
         street,
         selectedBarangay,
         selectedCityName,
+        cityCode: selectedCityCode,
         selectedProvince,
         selectedRegionId,
         landmark,
@@ -1566,6 +1575,24 @@ export function useUploadReportForm({
       photoClearanceTokenRef.current = null;
       setSubmittedAsExisting(false);
       setSubmittedReport(result?.report || newReport);
+
+      // The report is already stored, so the agency dispatch runs after the success state and
+      // never blocks (or fails) the submission. It is the only call site: verifications and fix
+      // votes cannot produce a second e-mail.
+      if (result?.report) {
+        void dispatchAgencyEmailForReport({
+          report: result.report,
+          imageBlob: primaryBlob,
+        }).then((outcome) => {
+          if (outcome.status !== 'sent') {
+            console.info(
+              `[dispatch] client outcome=${outcome.status}${
+                outcome.reason ? ` reason=${outcome.reason}` : ''
+              }`
+            );
+          }
+        });
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -1586,6 +1613,7 @@ export function useUploadReportForm({
             street,
             barangay: selectedBarangay,
             city: selectedCityName,
+            cityCode: selectedCityCode,
             province: selectedProvince,
             regionId: selectedRegionId,
             landmark,
@@ -1628,6 +1656,7 @@ export function useUploadReportForm({
     setStreet(snapshot.street);
     setSelectedBarangay(snapshot.barangay);
     setSelectedCityName(snapshot.city);
+    setSelectedCityCode(snapshot.cityCode);
     setSelectedProvince(snapshot.province);
     setSelectedRegionId(snapshot.regionId);
     setLandmark(snapshot.landmark);

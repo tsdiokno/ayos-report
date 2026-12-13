@@ -80,6 +80,8 @@ export function buildNewReportPayload(params: {
   street: string;
   selectedBarangay: string;
   selectedCityName: string;
+  /** PSGC adm3 code of the resolved city/municipality, when the pin resolved one. */
+  cityCode?: string;
   selectedProvince?: string;
   selectedRegionId: string;
   landmark: string;
@@ -102,6 +104,7 @@ export function buildNewReportPayload(params: {
     street,
     selectedBarangay,
     selectedCityName,
+    cityCode,
     selectedProvince,
     selectedRegionId,
     landmark,
@@ -129,6 +132,7 @@ export function buildNewReportPayload(params: {
     street: resolvedStreet,
     barangay: selectedBarangay,
     city: selectedCityName,
+    ...(cityCode ? { cityCode } : {}),
     province: selectedProvince?.trim() || (cityInfo ? cityInfo.province : 'Metro Manila'),
     regionId: selectedRegionId,
     region: reg ? reg.shortName : 'NCR',

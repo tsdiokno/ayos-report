@@ -113,6 +113,7 @@ export function normalizeReportRecordWithOrigin(
   // No invented defaults: an empty city/province stays empty and is visible as unconfirmed.
   // The old `|| 'Quezon City'` / `|| 'Metro Manila'` fabricated jurisdiction for agency routing.
   const city = sanitizeText(rawLoc.city, 80);
+  const cityCode = sanitizeText(rawLoc.cityCode, 24);
   const barangay = sanitizeText(rawLoc.barangay, 80);
   const street =
     sanitizeText(rawLoc.street, 140) || (barangay ? formatNearPlaceFallback(barangay) : city);
@@ -174,6 +175,7 @@ export function normalizeReportRecordWithOrigin(
         street,
         barangay,
         city,
+        ...(cityCode ? { cityCode } : {}),
         province,
         ...(regionId ? { regionId } : {}),
         ...(region ? { region } : {}),

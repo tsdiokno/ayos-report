@@ -339,6 +339,18 @@ export const SHARE_CARD_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 // bound, then the card is drawn with the fallback stack instead of stalling the tap.
 export const SHARE_CARD_FONT_READY_TIMEOUT_MS = 1_200;
 export const SHARE_CARD_IMAGE_TIMEOUT_MS = 8_000;
+
+// --- Automated agency dispatch --------------------------------------------------------------
+// The attachment is the same share card at a smaller cap, so a phone pays one bounded encode
+// (roughly 100-200 KB) after the report is already stored. The retry cap exists because a
+// high-entropy card can exceed the byte ceiling at 1024 px.
+export const DISPATCH_CARD_MAX_PX = 1024;
+export const DISPATCH_CARD_RETRY_PX = 768;
+export const DISPATCH_CARD_MAX_BYTES = 200 * 1024;
+export const DISPATCH_CARD_MAX_DATA_URL_CHARS =
+  Math.ceil((DISPATCH_CARD_MAX_BYTES * 4) / 3) + 128;
+export const DISPATCH_SEND_TIMEOUT_MS = 8_000;
+export const DISPATCH_CLIENT_TIMEOUT_MS = 15_000;
 // Short social-friendly summary; long enough for `#id title — N neighbors confirmed it.`
 export const SHARE_TEXT_MAX_CHARS = 180;
 export const SHARE_STATUS_RESET_MS = 2_500;
@@ -369,6 +381,7 @@ export const DEFAULT_FIX_QUORUM = 6;
 export const API_BODY_LIMITS = {
   REPORT_BYTES: 384 * 1024, // 384 KB (single compressed photo + metadata)
   FIX_BYTES: 384 * 1024, // 384 KB
+  DISPATCH_BYTES: DISPATCH_CARD_MAX_DATA_URL_CHARS + 8 * 1024, // evidence card + JSON/token overhead
   VERIFY_BYTES: 16 * 1024, // 16 KB
   PRESIGN_BYTES: 8 * 1024, // 8 KB
   // Bounded analysis frame plus JSON/token overhead. Derived from
@@ -380,6 +393,7 @@ export const API_RATE_LIMITS = {
   CREATE_REPORT: { max: 10, windowMs: 5 * 60_000 },
   FIX_REPORT: { max: 20, windowMs: 60_000 },
   VERIFY_REPORT: { max: 30, windowMs: 60_000 },
+  DISPATCH_REPORT: { max: 5, windowMs: 60_000 },
   PER_REPORT_BURST: { max: 3, retryAfterSeconds: 1800 },
 } as const;
 

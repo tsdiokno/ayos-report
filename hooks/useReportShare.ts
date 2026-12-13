@@ -3,35 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolvePublicAssetUrl } from '@/lib/assetUrl';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import {
-  SHARE_CAPTION_RESET_MS,
-  SHARE_CARD_FONT_READY_TIMEOUT_MS,
-  SHARE_CARD_IMAGE_TIMEOUT_MS,
-  SHARE_CARD_MAX_SOURCE_BYTES,
-  SHARE_CARD_MIME,
-  SHARE_CARD_QUALITY,
-  SHARE_STATUS_RESET_MS,
-} from '@/lib/constants';
-import { purgeCachedMediaIf451 } from '@/lib/r2ClientUpload';
+import { SHARE_CAPTION_RESET_MS, SHARE_STATUS_RESET_MS } from '@/lib/constants';
 import {
   buildReportShareMessage,
   buildReportSharePayload,
-  buildShareFileName,
   canUseWebShare,
   isShareActivationError,
   isShareCancellation,
-  resolveShareCardFileType,
   supportsFileShare,
   type ReportSharePayload,
   type ShareCapableNavigator,
 } from '@/lib/reportShare';
-import {
-  buildShareDateLabel,
-  computeShareCardLayout,
-  drawShareCard,
-  loadShareCardFonts,
-  resolveCanvasFontFamily,
-} from '@/lib/reportShareCard';
+import { isAbortError, rasterizeShareCard } from '@/lib/reportShareCardRaster';
 import type { UrbanReport } from '@/lib/types';
 
 /**
@@ -63,33 +46,6 @@ export interface UseReportShareResult {
   share: () => Promise<void>;
 }
 
-/** Fallback card size when the report photo cannot be loaded at all. */
-const SHARE_PLACEHOLDER_SIZE = { width: 1440, height: 900 } as const;
-
-type ShareCardImageFailure = 'missing' | 'fetch' | 'decode' | 'too-large';
-
-class ShareCardImageError extends Error {
-  readonly reason: ShareCardImageFailure;
-  readonly status?: number;
-
-  constructor(reason: ShareCardImageFailure, status?: number) {
-    super(`Share card image unavailable (${reason}${status ? ` ${status}` : ''})`);
-    this.name = 'ShareCardImageError';
-    this.reason = reason;
-    this.status = status;
-  }
-}
-
-function isAbortError(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError';
-}
-
-function createAbortError(): Error {
-  const error = new Error('Aborted');
-  error.name = 'AbortError';
-  return error;
-}
-
 function getShareNavigator(): ShareCapableNavigator | undefined {
   if (typeof navigator === 'undefined') return undefined;
   return navigator as ShareCapableNavigator;
@@ -104,124 +60,6 @@ function shouldSkipWarm(): boolean {
   if (!connection) return false;
   if (connection.saveData) return true;
   return /(^|\W)2g$/.test(connection.effectiveType || '');
-}
-
-function loadImageElement(
-  src: string,
-  signal: AbortSignal,
-  onFailure: () => ShareCardImageError
-): Promise<HTMLImageElement> {
-  return new Promise<HTMLImageElement>((resolve, reject) => {
-    const image = new Image();
-    // Harmless for same-origin/blob/data sources and required whenever the asset base is a
-    // CORS-enabled custom origin; the loader below never draws a cross-origin URL directly.
-    image.crossOrigin = 'anonymous';
-
-    const handleAbort = () => {
-      cleanup();
-      image.src = '';
-      reject(createAbortError());
-    };
-    const cleanup = () => signal.removeEventListener('abort', handleAbort);
-
-    if (signal.aborted) {
-      reject(createAbortError());
-      return;
-    }
-
-    signal.addEventListener('abort', handleAbort, { once: true });
-    image.onload = () => {
-      cleanup();
-      resolve(image);
-    };
-    image.onerror = () => {
-      cleanup();
-      reject(onFailure());
-    };
-    image.src = src;
-  });
-}
-
-/**
- * Loads the photo as an untainted drawable.
- *
- * The bytes are fetched and re-mounted through a `blob:` object URL, which is same-origin by
- * definition, so the canvas can never taint regardless of the asset host's CORS headers — the
- * reason this does not simply point an `<img>` at `/cdn/...` or an R2 custom domain.
- */
-async function loadShareImage(
-  rawUrl: string,
-  signal: AbortSignal
-): Promise<{ image: HTMLImageElement; release: () => void }> {
-  const url = resolvePublicAssetUrl(rawUrl);
-  if (!url) throw new ShareCardImageError('missing');
-
-  if (url.startsWith('data:')) {
-    const image = await loadImageElement(url, signal, () => new ShareCardImageError('decode'));
-    return { image, release: () => {} };
-  }
-
-  const controller = new AbortController();
-  const abortFromParent = () => controller.abort();
-  signal.addEventListener('abort', abortFromParent, { once: true });
-  const timeout = setTimeout(() => controller.abort(), SHARE_CARD_IMAGE_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(url, { credentials: 'omit', signal: controller.signal });
-    if (!response.ok) {
-      throw new ShareCardImageError('fetch', response.status);
-    }
-
-    const blob = await response.blob();
-    if (!blob.type.startsWith('image/') || blob.size === 0) {
-      throw new ShareCardImageError('decode');
-    }
-    if (blob.size > SHARE_CARD_MAX_SOURCE_BYTES) {
-      throw new ShareCardImageError('too-large');
-    }
-
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      const image = await loadImageElement(
-        objectUrl,
-        controller.signal,
-        () => new ShareCardImageError('decode')
-      );
-      return { image, release: () => URL.revokeObjectURL(objectUrl) };
-    } catch (err) {
-      URL.revokeObjectURL(objectUrl);
-      throw signal.aborted ? createAbortError() : err;
-    }
-  } catch (err) {
-    // A cancelled fetch surfaces as AbortError; keep the caller's cancellation contract intact.
-    throw controller.signal.aborted && signal.aborted ? createAbortError() : err;
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener('abort', abortFromParent);
-  }
-}
-
-
-function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob> {
-  return new Promise<Blob>((resolve, reject) => {
-    try {
-      canvas.toBlob(
-        (blob) => {
-          if (!blob || blob.size === 0) {
-            reject(new Error('Could not encode the share card image.'));
-            return;
-          }
-          resolve(blob);
-        },
-        type,
-        quality
-      );
-    } catch (err) {
-      // A tainted canvas throws here. The loader's `blob:` indirection prevents that, so this is
-      // a hard failure rather than something to paper over with an unencoded card.
-      reject(err instanceof Error ? err : new Error('Could not encode the share card image.'));
-    }
-  });
 }
 
 function downloadShareFile(file: File): boolean {
@@ -243,74 +81,6 @@ function downloadShareFile(file: File): boolean {
     return false;
   }
 }
-
-interface RasterizeParams {
-  report: UrbanReport;
-  imageUrl: string;
-  origin?: string;
-  signal: AbortSignal;
-}
-
-/** Draws the card once and returns it as a shareable image file. */
-async function rasterizeShareCard(params: RasterizeParams): Promise<File> {
-  const { report, imageUrl, origin, signal } = params;
-  let loaded: { image: HTMLImageElement; release: () => void } | null = null;
-
-  try {
-    loaded = await loadShareImage(imageUrl, signal);
-  } catch (err) {
-    if (isAbortError(err) && signal.aborted) throw createAbortError();
-    // A missing, quarantined (451), or unreachable photo must never block sharing: the card
-    // degrades to a labelled placeholder and still carries the report text.
-    if (err instanceof ShareCardImageError && err.status === 451) {
-      void purgeCachedMediaIf451({ url: resolvePublicAssetUrl(imageUrl), reportId: report.id });
-    }
-  }
-
-  const layout = computeShareCardLayout(
-    loaded
-      ? { width: loaded.image.naturalWidth, height: loaded.image.naturalHeight }
-      : SHARE_PLACEHOLDER_SIZE
-  );
-
-  const canvas = document.createElement('canvas');
-  canvas.width = layout.width;
-  canvas.height = layout.height;
-
-  try {
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('Canvas 2D is unavailable in this browser.');
-
-    const fontFamily = resolveCanvasFontFamily();
-    await loadShareCardFonts(fontFamily, layout, SHARE_CARD_FONT_READY_TIMEOUT_MS);
-    if (signal.aborted) throw createAbortError();
-
-    drawShareCard({
-      ctx,
-      layout,
-      fontFamily,
-      title: report.displayTitle,
-      dateLabel: buildShareDateLabel(report.createdAt),
-      permalink: buildReportSharePayload(report, origin).url,
-      image: loaded?.image ?? null,
-    });
-
-    const blob = await canvasToBlob(canvas, SHARE_CARD_MIME, SHARE_CARD_QUALITY);
-    // The filename and the File MIME come from one resolved pair, so a `.png`/`image/png`
-    // mismatch (which a strict share target rejects) cannot happen.
-    const fileType = resolveShareCardFileType(blob.type);
-    return new File([blob], buildShareFileName(report, fileType.extension), {
-      type: fileType.mime,
-      lastModified: Date.now(),
-    });
-  } finally {
-    loaded?.release();
-    // Release the backing store immediately: a card is up to ~2 MP of RGBA.
-    canvas.width = 0;
-    canvas.height = 0;
-  }
-}
-
 
 export function useReportShare(report: UrbanReport, imageUrl?: string): UseReportShareResult {
   const fileRef = useRef<{ key: string; file: File } | null>(null);

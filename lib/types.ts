@@ -82,6 +82,8 @@ export interface ReportLocation {
   street: string;
   barangay: string;
   city: string;
+  /** PSGC code of the resolved city/municipality (`PH0102801`), the jurisdiction routing key. */
+  cityCode?: string;
   province: string;
   regionId?: string;
   region?: string;

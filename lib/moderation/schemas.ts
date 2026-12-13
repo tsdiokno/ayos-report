@@ -28,6 +28,14 @@ export const CreateReportRequestSchema = z
       street: z.string().trim().max(160).optional(),
       barangay: z.string().trim().max(120).optional(),
       city: z.string().trim().max(120).optional(),
+      // PSGC adm3 code from the client's boundary resolution; opaque to the server, used only
+      // as the jurisdiction routing key for the future agency-inbox table.
+      cityCode: z
+        .string()
+        .trim()
+        .max(24)
+        .regex(/^[A-Za-z0-9_-]+$/, 'Invalid city code.')
+        .optional(),
       province: z.string().trim().max(120).optional(),
       regionId: z.string().trim().max(64).optional(),
       region: z.string().trim().max(120).optional(),
