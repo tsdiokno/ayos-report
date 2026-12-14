@@ -2,13 +2,16 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
-  AgencyId,
   IssueCategory,
   ReverseGeocodeRoadClass,
   UrbanReport,
   VisualRoadEnvironment,
 } from '@/lib/types';
-import { deduceAccountableAgency, reconcileJurisdictionWithPhoto } from '@/lib/agencies';
+import {
+  CATEGORY_LABELS,
+  deduceAccountableAgency,
+  reconcileJurisdictionWithPhoto,
+} from '@/lib/agencies';
 import { findSimilarReports, SimilarityResult } from '@/lib/similarity';
 import {
   buildDeviceFallbackLocationMeta,
@@ -43,7 +46,6 @@ import {
   AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
   DEFAULT_PH_COORDS,
   PHOTO_UPLOAD_FAILED_MESSAGE,
-  REPORT_DESCRIPTION_MAX_LENGTH,
   TERMINAL_BLOCK_FALLBACK_MESSAGE,
 } from '@/lib/constants';
 import type { PhotoCheckPhase } from '@/lib/photoCheckPhase';
@@ -182,19 +184,6 @@ export function useUploadReportForm({
   const initialPresetTriage = IS_DUMMY_MODE_ENABLED ? PRESET_PHOTO_TRIAGE[DEFAULT_PRESET_URL] : undefined;
   const initialCategory: IssueCategory = initialPresetTriage?.category || 'roads_potholes';
   const initialDescription = initialPresetTriage?.description || '';
-  const initialAgencyDeduction = deduceAccountableAgency(
-    initialCategory,
-    `${initialPresetMeta.street} ${initialPresetMeta.city}`,
-    initialDescription,
-    {
-      lat: defaultInitialCoords.lat,
-      lng: defaultInitialCoords.lng,
-      street: initialPresetMeta.street,
-      city: initialPresetMeta.city,
-      province: initialPresetMeta.province,
-      regionId: initialPresetMeta.regionId,
-    }
-  );
 
   const [submittedReport, setSubmittedReport] = useState<UrbanReport | null>(null);
   const [submittedAsExisting, setSubmittedAsExisting] = useState(false);
@@ -206,7 +195,6 @@ export function useUploadReportForm({
   const [aiSuggestedCategory, setAiSuggestedCategory] = useState<IssueCategory | null>(
     initialPresetTriage?.category || null
   );
-  const [isEditingCategory, setIsEditingCategory] = useState(false);
 
   const [dismissedSimilar, setDismissedSimilar] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -301,8 +289,6 @@ export function useUploadReportForm({
   const [landmark, setLandmark] = useState(initialPresetMeta.landmark || '');
   const [isSevere, setIsSevere] = useState(false);
 
-  const [assignedAgency, setAssignedAgency] = useState<AgencyId>(initialAgencyDeduction.agencyId);
-  const [agencyRationale, setAgencyRationale] = useState<string>(initialAgencyDeduction.rationale);
   const [roadClass, setRoadClass] = useState<ReverseGeocodeRoadClass>('unknown');
   const [roadType, setRoadType] = useState<string | undefined>(undefined);
   const [visualEnvironment, setVisualEnvironment] = useState<VisualRoadEnvironment>(
@@ -311,7 +297,50 @@ export function useUploadReportForm({
   const [visualContextEvidence, setVisualContextEvidence] = useState<string>(
     initialPresetTriage?.visualContextEvidence || ''
   );
-  const [isManualOverride, setIsManualOverride] = useState(false);
+
+  /**
+   * The accountable agency is derived from live form state, never picked by hand:
+   * category + reverse-geocoded jurisdiction + the photo's visual-environment reconciliation.
+   * A manual description override re-runs this through the category it commits.
+   */
+  const { assignedAgency, agencyRationale } = useMemo(() => {
+    const mapCtx = {
+      lat: mapCoordinates.lat,
+      lng: mapCoordinates.lng,
+      street,
+      city: selectedCityName,
+      province: selectedProvince,
+      regionId: selectedRegionId,
+      roadClass,
+      roadType,
+    };
+    const baseDeduction = deduceAccountableAgency(
+      category,
+      `${street} ${selectedCityName} ${selectedProvince}`,
+      '',
+      mapCtx
+    );
+    const reconciled = reconcileJurisdictionWithPhoto({
+      category,
+      deterministicResult: baseDeduction,
+      mapContext: mapCtx,
+      visualEnvironment,
+      visualContextEvidence,
+    });
+    return { assignedAgency: reconciled.agencyId, agencyRationale: reconciled.rationale };
+  }, [
+    category,
+    mapCoordinates.lat,
+    mapCoordinates.lng,
+    street,
+    selectedCityName,
+    selectedProvince,
+    selectedRegionId,
+    roadClass,
+    roadType,
+    visualEnvironment,
+    visualContextEvidence,
+  ]);
 
   const [isAnalyzingPhoto, setIsAnalyzingPhoto] = useState(false);
   /** Single source of truth for the photo verification overlay (see lib/photoCheckPhase). */
@@ -431,48 +460,15 @@ export function useUploadReportForm({
     [getFailureDiagnostics]
   );
 
-  // Ref snapshot of latest coords & location for async photo-analysis completion
-  const locationContextRef = useRef({
+  // Latest coordinates for async callbacks (`resolveAcquiredAddress` guards a stale pin).
+  const mapCoordinatesRef = useRef({
     lat: defaultInitialCoords.lat,
     lng: defaultInitialCoords.lng,
-    street: initialPresetMeta.street,
-    city: initialPresetMeta.city,
-    province: initialPresetMeta.province,
-    regionId: initialPresetMeta.regionId,
-    roadClass: 'unknown' as ReverseGeocodeRoadClass,
-    roadType: undefined as string | undefined,
-    visualEnvironment: (initialPresetTriage?.visualEnvironment || 'unknown') as VisualRoadEnvironment,
-    visualContextEvidence: initialPresetTriage?.visualContextEvidence || '',
-    isManualOverride: false,
   });
 
   useEffect(() => {
-    locationContextRef.current = {
-      lat: mapCoordinates.lat,
-      lng: mapCoordinates.lng,
-      street,
-      city: selectedCityName,
-      province: selectedProvince,
-      regionId: selectedRegionId,
-      roadClass,
-      roadType,
-      visualEnvironment,
-      visualContextEvidence,
-      isManualOverride,
-    };
-  }, [
-    mapCoordinates.lat,
-    mapCoordinates.lng,
-    street,
-    selectedCityName,
-    selectedProvince,
-    selectedRegionId,
-    roadClass,
-    roadType,
-    visualEnvironment,
-    visualContextEvidence,
-    isManualOverride,
-  ]);
+    mapCoordinatesRef.current = mapCoordinates;
+  }, [mapCoordinates]);
 
   useEffect(() => {
     return () => {
@@ -482,78 +478,12 @@ export function useUploadReportForm({
     };
   }, [cleanupDraftPhoto]);
 
-  const applyDeterministicAgency = useCallback(
-    (
-      cat: IssueCategory,
-      loc: {
-        lat: number;
-        lng: number;
-        street: string;
-        city: string;
-        province?: string;
-        regionId: string;
-        roadClass?: ReverseGeocodeRoadClass;
-        roadType?: string;
-      },
-      manualLock = locationContextRef.current.isManualOverride,
-      photoSignal?: {
-        visualEnvironment?: VisualRoadEnvironment;
-        visualContextEvidence?: string;
-      }
-    ) => {
-      if (manualLock) return;
-      const mapCtx = {
-        lat: loc.lat,
-        lng: loc.lng,
-        street: loc.street,
-        city: loc.city,
-        province: loc.province,
-        regionId: loc.regionId,
-        roadClass: loc.roadClass ?? locationContextRef.current.roadClass,
-        roadType: loc.roadType ?? locationContextRef.current.roadType,
-      };
-      const baseDeduction = deduceAccountableAgency(
-        cat,
-        `${loc.street} ${loc.city} ${loc.province || ''}`,
-        '',
-        mapCtx
-      );
-
-      const reconciled = reconcileJurisdictionWithPhoto({
-        category: cat,
-        deterministicResult: baseDeduction,
-        mapContext: mapCtx,
-        visualEnvironment:
-          photoSignal?.visualEnvironment ?? locationContextRef.current.visualEnvironment,
-        visualContextEvidence:
-          photoSignal?.visualContextEvidence ?? locationContextRef.current.visualContextEvidence,
-      });
-
-      setAssignedAgency(reconciled.agencyId);
-      setAgencyRationale(reconciled.rationale);
-    },
-    []
-  );
-
   const handleModalClose = () => {
     const resetMeta = getInitialLocationMeta();
     const resetCoords = resetMeta.coordinates || { ...DEFAULT_PH_COORDS };
     const resetTriage = IS_DUMMY_MODE_ENABLED ? PRESET_PHOTO_TRIAGE[DEFAULT_PRESET_URL] : undefined;
     const resetCat: IssueCategory = resetTriage?.category || 'roads_potholes';
     const resetDesc = resetTriage?.description || '';
-    const resetAgency = deduceAccountableAgency(
-      resetCat,
-      `${resetMeta.street} ${resetMeta.city}`,
-      resetDesc,
-      {
-        lat: resetCoords.lat,
-        lng: resetCoords.lng,
-        street: resetMeta.street,
-        city: resetMeta.city,
-        province: resetMeta.province,
-        regionId: resetMeta.regionId,
-      }
-    );
 
     primaryPipeline.invalidatePendingPhoto();
     handleLocationPermissionDismiss();
@@ -576,9 +506,7 @@ export function useUploadReportForm({
     setOwnedStep(null);
     analysisFrameRef.current = '';
     captureMetaRef.current = null;
-    setIsManualOverride(false);
     setIsEditingDescription(false);
-    setIsEditingCategory(false);
     setSubmittedReport(null);
     setSubmittedAsExisting(false);
     setIsConfirmingExisting(false);
@@ -586,8 +514,6 @@ export function useUploadReportForm({
     setAiSuggestedDescription(resetDesc);
     setCategory(resetCat);
     setAiSuggestedCategory(resetTriage?.category || null);
-    setAssignedAgency(resetAgency.agencyId);
-    setAgencyRationale(resetAgency.rationale);
     setRoadClass('unknown');
     setRoadType(undefined);
     setVisualEnvironment(resetTriage?.visualEnvironment || 'unknown');
@@ -624,61 +550,37 @@ export function useUploadReportForm({
     onClose();
   };
 
-  const handleDescriptionChange = (val: string) => {
-    const capped = val.slice(0, REPORT_DESCRIPTION_MAX_LENGTH);
-    descriptionEditedRef.current = true;
-    setDescription(capped);
-    if (submitError || validationFailure) clearValidationErrors();
-    if (fieldErrors.description) {
-      setFieldErrors((prev) => ({ ...prev, description: undefined }));
-    }
-  };
-
   const handleToggleDescriptionEdit = () => {
     setIsEditingDescription((prev) => !prev);
   };
 
-  const handleResetDescriptionToAi = () => {
-    if (!aiSuggestedDescription) return;
-    descriptionEditedRef.current = false;
-    setDescription(aiSuggestedDescription);
+  /**
+   * The human replacement for the vision AI's classification: picking a category on the
+   * Description field commits both the mirrored description text and the category itself,
+   * which the agency memo then re-derives deterministically.
+   */
+  const handleCategoryChange = (newCat: IssueCategory) => {
+    categoryEditedRef.current = true;
+    descriptionEditedRef.current = true;
+    setCategory(newCat);
+    setDescription(CATEGORY_LABELS[newCat].description);
     setIsEditingDescription(false);
     if (fieldErrors.description) {
       setFieldErrors((prev) => ({ ...prev, description: undefined }));
     }
   };
 
-  const handleToggleCategoryEdit = () => {
-    setIsEditingCategory((prev) => !prev);
-  };
-
-  const handleCategoryChange = (newCat: IssueCategory) => {
-    categoryEditedRef.current = true;
-    setCategory(newCat);
-    setIsEditingCategory(false);
-    applyDeterministicAgency(newCat, {
-      lat: mapCoordinates.lat,
-      lng: mapCoordinates.lng,
-      street,
-      city: selectedCityName,
-      province: selectedProvince,
-      regionId: selectedRegionId,
-    });
-  };
-
-  const handleResetCategoryToAi = () => {
+  /** The only Auto: restores the vision AI's category + description pair at once. */
+  const handleResetDescriptionToAi = () => {
     if (!aiSuggestedCategory) return;
     categoryEditedRef.current = false;
+    descriptionEditedRef.current = false;
     setCategory(aiSuggestedCategory);
-    setIsEditingCategory(false);
-    applyDeterministicAgency(aiSuggestedCategory, {
-      lat: mapCoordinates.lat,
-      lng: mapCoordinates.lng,
-      street,
-      city: selectedCityName,
-      province: selectedProvince,
-      regionId: selectedRegionId,
-    });
+    setDescription(aiSuggestedDescription);
+    setIsEditingDescription(false);
+    if (fieldErrors.description) {
+      setFieldErrors((prev) => ({ ...prev, description: undefined }));
+    }
   };
 
   const similarReports: SimilarityResult[] = useMemo(() => {
@@ -770,22 +672,9 @@ export function useUploadReportForm({
             setDescription(cached.description);
             setIsEditingDescription(false);
           }
-          const resolvedCategory = !categoryEditedRef.current
-            ? cached.category
-            : undefined;
-          if (resolvedCategory) {
-            setCategory(resolvedCategory);
-            setIsEditingCategory(false);
+          if (!categoryEditedRef.current) {
+            setCategory(cached.category);
           }
-          applyDeterministicAgency(
-            resolvedCategory || category,
-            locationContextRef.current,
-            locationContextRef.current.isManualOverride,
-            {
-              visualEnvironment: cached.visualEnvironment,
-              visualContextEvidence: cached.visualContextEvidence,
-            }
-          );
           return;
         }
 
@@ -857,22 +746,9 @@ export function useUploadReportForm({
             setDescription(result.description);
             setIsEditingDescription(false);
           }
-          const resolvedCategory = !categoryEditedRef.current
-            ? result.category
-            : undefined;
-          if (resolvedCategory) {
-            setCategory(resolvedCategory);
-            setIsEditingCategory(false);
+          if (!categoryEditedRef.current) {
+            setCategory(result.category);
           }
-          applyDeterministicAgency(
-            resolvedCategory || category,
-            locationContextRef.current,
-            locationContextRef.current.isManualOverride,
-            {
-              visualEnvironment: nextVisualEnv,
-              visualContextEvidence: nextVisualEvidence,
-            }
-          );
         } else {
           // Photo check returned no usable result: block the form instead of failing open.
           failPhotoCheckUnavailable(
@@ -894,8 +770,6 @@ export function useUploadReportForm({
       }
     },
     [
-      applyDeterministicAgency,
-      category,
       cleanupDraftPhoto,
       failPhotoCheckUnavailable,
       reportValidationFailure,
@@ -945,7 +819,7 @@ export function useUploadReportForm({
       const resolved = await resolvePinAddress(coordinates, controller.signal);
       if (controller.signal.aborted || seq !== locationResolveSeqRef.current) return;
 
-      const context = locationContextRef.current;
+      const context = mapCoordinatesRef.current;
       const stillOnAcquiredPin =
         Math.abs(context.lat - coordinates.lat) < LOCATION_RESOLVE_EPSILON &&
         Math.abs(context.lng - coordinates.lng) < LOCATION_RESOLVE_EPSILON;
@@ -961,17 +835,6 @@ export function useUploadReportForm({
       setRoadType(resolved.roadType);
       // The drawer starts from this instead of geocoding the very same pin a second time.
       setAcquiredAddress(resolved);
-
-      applyDeterministicAgency(category, {
-        lat: coordinates.lat,
-        lng: coordinates.lng,
-        street: resolved.street,
-        city: resolved.city,
-        province: resolved.province,
-        regionId: resolved.regionId,
-        roadClass: resolved.roadClass,
-        roadType: resolved.roadType,
-      });
     } catch (err) {
       if ((err as { name?: string })?.name !== 'AbortError') {
         console.warn('Could not resolve the acquired address:', err);
@@ -981,7 +844,7 @@ export function useUploadReportForm({
     }
   };
 
-  const applyPhotoLocationMeta = (meta: PhotoLocationMetadata, activeCategory?: IssueCategory) => {
+  const applyPhotoLocationMeta = (meta: PhotoLocationMetadata) => {
     // A new acquisition invalidates whatever the previous photo resolved.
     cancelLocationResolve();
     setAcquiredAddress(null);
@@ -996,7 +859,6 @@ export function useUploadReportForm({
     // pick with no GPS). Those paths keep the previous centre, leave `locationSource` null, and
     // open the correction drawer instead of inventing an address.
     const acquired = meta.metadataStatus === 'valid_ph' && Boolean(meta.coordinates);
-    const resolvedCoords = (acquired ? meta.coordinates : null) || mapCoordinates;
     if (acquired && meta.coordinates) {
       setMapCoordinates(meta.coordinates);
       setPhotoOriginalCoords(meta.coordinates);
@@ -1024,15 +886,6 @@ export function useUploadReportForm({
     setLandmark(meta.landmark || '');
     setDismissedSimilar(false);
 
-    applyDeterministicAgency(activeCategory || category, {
-      lat: resolvedCoords.lat,
-      lng: resolvedCoords.lng,
-      street: meta.street,
-      city: meta.city,
-      province: meta.province,
-      regionId: meta.regionId,
-    });
-
     // A photo that brought its own GPS, or a device fix, arrives as bare coordinates: resolve the
     // street and the administrative names now, so the card never needs `Change` → `Confirm`.
     // Preset metadata already carries them, and an unresolved/out-of-PH acquisition resolves
@@ -1048,8 +901,7 @@ export function useUploadReportForm({
    */
   const extractAndApplyPhotoLocation = async (
     captureMeta?: PhotoCaptureMeta | null,
-    presetUrl?: string,
-    activeCategory?: IssueCategory
+    presetUrl?: string
   ): Promise<PhotoLocationMetadata | null> => {
     setIsExtractingLocation(true);
     try {
@@ -1059,7 +911,7 @@ export function useUploadReportForm({
             captureMeta?.gps ?? null,
             describeCaptureMetadataNote(captureMeta)
           );
-      applyPhotoLocationMeta(meta, activeCategory);
+      applyPhotoLocationMeta(meta);
       return meta;
     } catch (err) {
       console.warn('Location extraction error:', err);
@@ -1125,39 +977,6 @@ export function useUploadReportForm({
     setStreet(loc.street);
     setLandmark(loc.landmark || '');
     setMapCoordinates({ lat: loc.lat, lng: loc.lng });
-
-    // Pure deterministic re-triage + cached photo contradiction check (0 backend AI tokens)
-    applyDeterministicAgency(category, {
-      lat: loc.lat,
-      lng: loc.lng,
-      street: loc.street,
-      city: loc.city,
-      province: loc.province,
-      regionId: loc.regionId,
-      roadClass: nextRoadClass,
-      roadType: loc.roadType,
-    });
-  };
-
-  const handleToggleManualAgency = () => {
-    const nextManual = !isManualOverride;
-    setIsManualOverride(nextManual);
-    if (!nextManual) {
-      applyDeterministicAgency(
-        category,
-        {
-          lat: mapCoordinates.lat,
-          lng: mapCoordinates.lng,
-          street,
-          city: selectedCityName,
-          province: selectedProvince,
-          regionId: selectedRegionId,
-          roadClass,
-          roadType,
-        },
-        false
-      );
-    }
   };
 
   const handlePresetSelect = async (presetUrl: string, sizeKb: number) => {
@@ -1176,8 +995,6 @@ export function useUploadReportForm({
     analysisFrameRef.current = '';
     captureMetaRef.current = null;
     setIsEditingDescription(false);
-    setIsEditingCategory(false);
-    setIsManualOverride(false);
     setRoadClass('unknown');
     setRoadType(undefined);
     setDismissedSimilar(false);
@@ -1202,7 +1019,7 @@ export function useUploadReportForm({
     setVisualEnvironment(nextVisualEnv);
     setVisualContextEvidence(nextVisualEvidence);
 
-    await extractAndApplyPhotoLocation(undefined, presetUrl, nextCat);
+    await extractAndApplyPhotoLocation(undefined, presetUrl);
   };
 
   /**
@@ -1322,8 +1139,6 @@ export function useUploadReportForm({
       descriptionEditedRef.current = false;
       categoryEditedRef.current = false;
       setIsEditingDescription(false);
-      setIsEditingCategory(false);
-      setIsManualOverride(false);
       setRoadClass('unknown');
       setRoadType(undefined);
       setVisualEnvironment('unknown');
@@ -1635,16 +1450,6 @@ export function useUploadReportForm({
     setRoadType(snapshot.roadType);
     setHasUserPinnedInPh(snapshot.hasUserPinnedInPh);
     setIsLocationCommitted(snapshot.isCommitted);
-    applyDeterministicAgency(category, {
-      lat: snapshot.coordinates.lat,
-      lng: snapshot.coordinates.lng,
-      street: snapshot.street,
-      city: snapshot.city,
-      province: snapshot.province,
-      regionId: snapshot.regionId,
-      roadClass: snapshot.roadClass,
-      roadType: snapshot.roadType,
-    });
   };
 
   /**
@@ -1973,7 +1778,6 @@ export function useUploadReportForm({
     isEditingDescription,
     category,
     aiSuggestedCategory,
-    isEditingCategory,
     dismissedSimilar,
     setDismissedSimilar,
     submitError,
@@ -2025,19 +1829,13 @@ export function useUploadReportForm({
     isSevere,
     setIsSevere,
     assignedAgency,
-    setAssignedAgency,
     agencyRationale,
-    isManualOverride,
     similarReports,
     hasSimilarMatches: similarReports.length > 0,
     handleModalClose,
-    handleDescriptionChange,
     handleToggleDescriptionEdit,
     handleResetDescriptionToAi,
     handleCategoryChange,
-    handleToggleCategoryEdit,
-    handleResetCategoryToAi,
-    handleToggleManualAgency,
     handleMapLocationChange,
     /** The two-state disclosure view read by `components/upload/ReportLocationSection.tsx`. */
     location,
