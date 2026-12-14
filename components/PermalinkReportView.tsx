@@ -281,8 +281,9 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                   </div>
                 ) : (
                   <>
-                    {/* Witness vote only: the author filed it, so they cannot confirm it. */}
-                    {beenHereVote.allowed && (
+                    {/* Witness vote only: the author filed it, so they cannot confirm it. On the
+                        author's own report the count stays visible as plain text. */}
+                    {beenHereVote.allowed ? (
                       <Button
                         variant="default"
                         size="md"
@@ -298,7 +299,12 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                         )}
                         <span>I saw this too ({report.verificationsCount})</span>
                       </Button>
-                    )}
+                    ) : beenHereVote.reason === 'own_report' ? (
+                      <div className="min-h-[44px] flex-1 min-w-0 flex items-center gap-1.5 px-1 text-xs font-semibold text-stone-700">
+                        <Eye className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                        <span className="truncate">I saw this too ({report.verificationsCount})</span>
+                      </div>
+                    ) : null}
 
                     {fixedVote.allowed ? (
                       <Button
