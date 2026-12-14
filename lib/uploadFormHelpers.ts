@@ -11,7 +11,6 @@ import {
   ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS,
   ANALYZE_PHOTO_CLIENT_RETRY_MAX_ELAPSED_MS,
   ANALYZE_PHOTO_CLIENT_TIMEOUT_MS,
-  DEFAULT_FIX_QUORUM,
   DEFAULT_PH_COORDS,
   IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
 } from './constants';
@@ -159,9 +158,6 @@ export function buildNewReportPayload(params: {
     fixVotesCount: 0,
     fixPhotosCount: 0,
     fixProofs: [],
-    fixScore: 0,
-    fixThreshold: DEFAULT_FIX_QUORUM,
-    fixPercentage: 0,
     isLikelyFixed: false,
     status: 'reported',
     createdAt: nowIso,

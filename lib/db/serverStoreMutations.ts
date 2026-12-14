@@ -13,15 +13,23 @@ import { loadStateFromDisk, persistStateToDisk, withDbLock } from './serverLocal
 import {
   buildAuthoritativeReportRecord,
   computeDerivedVerificationCount,
-  computeFixResolutionPatch,
   isActiveReportRecord,
   isNormalizedReportInvalidForProd,
-  isVerificationLockedByQuorum,
   normalizeMutationReportAndClient,
-  prepareFixProofCandidate,
+  prepareFixProofFromRequest,
   rejectIfRawDemoReportInProd,
   resolveInitialVerifierId,
+  type RecordServerFixParams,
 } from './storeLogic';
+import {
+  assessFixEvidence,
+  computeFixResolution,
+  isFixEvidenceUpgrade,
+} from '../fixEvidence';
+import {
+  backfillLocalEvidenceRows,
+  buildNextFixEvidenceRecord,
+} from '../serverFixLedger';
 
 export { resolveOrRegisterServerDeviceIdentity } from './serverDeviceMutations';
 
@@ -113,10 +121,7 @@ export async function toggleServerVerification(params: {
     const report = state.reports[parsed.canonicalId];
     if (!isActiveReportRecord(report, parsed.isProd)) return null;
 
-    const actualProofsCount = Object.values(state.fixProofs).filter(
-      (p) => !p.archivedAt && p.reportId === parsed.canonicalId
-    ).length;
-    if (isVerificationLockedByQuorum(report, actualProofsCount)) {
+    if (report.status === 'resolved') {
       return report;
     }
 
@@ -142,17 +147,9 @@ export async function toggleServerVerification(params: {
   });
 }
 
-export async function recordServerFix(params: {
-  reportId: string;
-  clientId: string;
-  hasPhoto: boolean;
-  photoDataUrl?: string;
-  imageBytes?: number;
-  notes?: string;
-  contributorAlias?: string;
-  lockedUsername?: string | null;
-  proofId?: string;
-}): Promise<{ report: ReportRecord; proof: FixProofRecord | null } | null> {
+export async function recordServerFix(
+  params: RecordServerFixParams
+): Promise<{ report: ReportRecord; proof: FixProofRecord | null } | null> {
   const parsed = normalizeMutationReportAndClient(params.reportId, params.clientId);
   if (!parsed) return null;
 
@@ -169,17 +166,31 @@ export async function recordServerFix(params: {
     const now = new Date().toISOString();
     let createdProof: FixProofRecord | null = null;
 
+    const assessment = assessFixEvidence({
+      report,
+      kind: params.hasPhoto ? 'photo' : 'vote',
+      photoMeta: params.photoMeta,
+      fixLocation: params.fixLocation,
+    });
+
+    const evidenceRows = backfillLocalEvidenceRows(state, parsed.canonicalId);
+    if (!state.fixEvidenceByReport) state.fixEvidenceByReport = {};
+    state.fixEvidenceByReport[parsed.canonicalId] = evidenceRows;
+    const existingRow = evidenceRows[parsed.clientId] || null;
+
+    // Equal or lower evidence is a silent no-op (upgrades only).
+    if (
+      existingRow &&
+      !isFixEvidenceUpgrade(existingRow.weightPoints, assessment.weightPoints)
+    ) {
+      return { report, proof: null };
+    }
+
     if (params.hasPhoto) {
-      const candidate = prepareFixProofCandidate({
+      const candidate = prepareFixProofFromRequest(params, {
         reportId: parsed.canonicalId,
-        photoDataUrl: params.photoDataUrl,
-        imageBytes: params.imageBytes,
-        notes: params.notes,
-        contributorAlias: params.contributorAlias,
-        lockedUsername: params.lockedUsername,
-        proofId: params.proofId,
-        now,
         isProd: parsed.isProd,
+        now,
       });
       if (!candidate.valid) return null;
 
@@ -188,27 +199,36 @@ export async function recordServerFix(params: {
           return { report, proof: null };
         }
         state.fixProofs[candidate.proof.id] = candidate.proof;
-        report.fixPhotosCount = (report.fixPhotosCount || 0) + 1;
         createdProof = candidate.proof;
-      }
-    } else {
-      const voters = state.fixVotesByReport[parsed.canonicalId] || [];
-      if (!voters.includes(parsed.clientId)) {
-        state.fixVotesByReport[parsed.canonicalId] = [...voters, parsed.clientId];
-        report.fixVotesCount = (report.fixVotesCount || 0) + 1;
       }
     }
 
-    const resolution = computeFixResolutionPatch({
-      verificationsCount: report.verificationsCount || 1,
-      fixVotesCount: report.fixVotesCount || 0,
-      fixPhotosCount: report.fixPhotosCount || 0,
-      existingResolvedAt: report.resolvedAt,
+    if (existingRow?.proofId && createdProof && existingRow.proofId !== createdProof.id) {
+      const priorProof = state.fixProofs[existingRow.proofId];
+      if (priorProof && !priorProof.archivedAt) {
+        priorProof.archivedAt = now;
+      }
+    }
+
+    const nextRow = buildNextFixEvidenceRecord({
+      clientId: parsed.clientId,
+      assessment,
+      existingRow,
+      proofId: createdProof?.id ?? null,
       now,
+      isDemo: !parsed.isProd,
     });
-    if (resolution.isLikelyFixed) {
+    evidenceRows[parsed.clientId] = nextRow;
+
+    const resolution = computeFixResolution({
+      verificationsCount: report.verificationsCount || 1,
+      rows: Object.values(evidenceRows),
+    });
+    report.fixVotesCount = resolution.fixVotesCount;
+    report.fixPhotosCount = resolution.fixPhotosCount;
+    if (resolution.isLikelyFixed && report.status !== 'resolved') {
       report.status = 'resolved';
-      report.resolvedAt = resolution.resolvedAt;
+      report.resolvedAt = report.resolvedAt || now;
     }
 
     report.updatedAt = now;

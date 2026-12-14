@@ -224,6 +224,23 @@ describe('viral spike hardening, CDN proxy, circuit breakers, and compaction', (
     });
     store.setDbState(makeEmptyDbState({ reports: { [report.id]: report } }));
 
+    const evidence = {
+      fixLocation: { coordinates: { lat: 14.6091, lng: 120.9903 }, source: 'exif' as const },
+      photoMeta: {
+        exifGps: { lat: 14.6091, lng: 120.9903 },
+        capturedAt: new Date().toISOString(),
+      },
+    };
+    await recordServerFix({
+      reportId: report.id,
+      clientId: 'dev-fix-quorum-0',
+      hasPhoto: true,
+      photoDataUrl: '/cdn/fixes/proof-quorum-1.webp',
+      imageBytes: 32_000,
+      contributorAlias: 'MakatiCommuter',
+      proofId: 'proof-quorum-1',
+      ...evidence,
+    });
     const fixResult = await recordServerFix({
       reportId: report.id,
       clientId: 'dev-fix-quorum-1',
@@ -232,6 +249,7 @@ describe('viral spike hardening, CDN proxy, circuit breakers, and compaction', (
       imageBytes: 32_000,
       contributorAlias: 'MakatiCommuter',
       proofId: 'proof-quorum-2',
+      ...evidence,
     });
     expect(fixResult?.report.status).toBe('resolved');
     expect(typeof fixResult?.report.resolvedAt).toBe('string');

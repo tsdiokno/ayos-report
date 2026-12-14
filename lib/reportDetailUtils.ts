@@ -55,7 +55,7 @@ export function buildReportMediaSlides(report: UrbanReport): MediaSlide[] {
       imageUrl: proof.imageUrl,
       isAuthored: Boolean(proof.userAuthored),
       submittedAt: proof.submittedAt,
-      notes: proof.notes?.trim() || undefined,
+      notes: undefined,
     });
   });
 

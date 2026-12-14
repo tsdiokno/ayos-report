@@ -105,10 +105,27 @@ export interface FixProofRecord {
   imageBytes?: number;
   submittedAt: string;
   contributorAlias: string;
-  notes?: string;
   isDemo?: boolean;
   compactedAt?: string | null;
   archivedAt?: string | null;
+}
+
+/**
+ * Client-supplied provenance for a fix photo. The server re-derives the deterministic
+ * evidence tier from these raw facts; tier definitions, weights and radii are server-only.
+ */
+export interface FixPhotoMeta {
+  exifGps?: GeoCoordinates;
+  capturedAt?: string;
+  exifReadable?: boolean;
+  captureSource?: 'camera' | 'upload';
+}
+
+/** The location the fix was reported at (EXIF, device fix, or manual pin). */
+export interface FixLocationInput {
+  coordinates: GeoCoordinates;
+  source?: ReportLocationSource;
+  accuracyMeters?: number;
 }
 
 /**
@@ -314,7 +331,6 @@ export interface FixProof {
   submittedAt: string;
   contributorAlias: string;
   userAuthored?: boolean;
-  notes?: string;
 }
 
 /**
@@ -346,10 +362,8 @@ export interface UrbanReport {
   fixVotesCount: number; // Regular votes (+1 point)
   fixPhotosCount: number; // Votes with photo proof (+5 points each, heavier!)
   fixProofs: FixProof[];
-  fixScore: number; // Weighted points: (fixVotesCount * 1) + (fixPhotosCount * 5)
-  fixThreshold: number; // Deterministic points required for resolution
-  fixPercentage: number; // Progress percentage (0 - 100%)
-  isLikelyFixed: boolean; // Flagged when fixScore >= fixThreshold or strong photo quorum
+  /** Final server-derived resolution state; scoring internals are never exposed. */
+  isLikelyFixed: boolean;
   userVotedFixed?: boolean;
 
   status: ReportStatus;

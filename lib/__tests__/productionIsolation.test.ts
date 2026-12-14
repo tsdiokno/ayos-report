@@ -301,7 +301,18 @@ describe('production data isolation & persistence parity', () => {
         expect(valid.report.status).toBe('reported');
       }
 
-      await fixFn({ reportId: '9C5D8E', clientId: 'dev-voter-1', hasPhoto: false });
+      await fixFn({
+        reportId: '9C5D8E',
+        clientId: 'dev-voter-1',
+        hasPhoto: true,
+        photoDataUrl: 'data:image/webp;base64,PROOFZERO',
+        proofId: 'proof-zero-1',
+        fixLocation: { coordinates: { lat: 14.6091, lng: 120.9903 }, source: 'exif' },
+        photoMeta: {
+          exifGps: { lat: 14.6091, lng: 120.9903 },
+          capturedAt: new Date().toISOString(),
+        },
+      });
       const photoFix = await fixFn({
         reportId: '9C5D8E',
         clientId: 'dev-fixer-2',
@@ -309,6 +320,11 @@ describe('production data isolation & persistence parity', () => {
         photoDataUrl: 'data:image/webp;base64,PROOFONE',
         lockedUsername: 'VerifiedFixer',
         proofId: 'proof-first-1',
+        fixLocation: { coordinates: { lat: 14.6091, lng: 120.9903 }, source: 'exif' },
+        photoMeta: {
+          exifGps: { lat: 14.6091, lng: 120.9903 },
+          capturedAt: new Date().toISOString(),
+        },
       });
       expect(photoFix?.report.status).toBe('resolved');
 

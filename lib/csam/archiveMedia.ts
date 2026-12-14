@@ -4,7 +4,11 @@
 import { isValidStaticR2Key } from '@/lib/assetUrl';
 import { loadStateFromDisk, persistStateToDisk, withDbLock } from '@/lib/db/serverLocalIo';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/db/supabaseMappers';
-import { computeResolutionStatus } from '@/lib/resolutionLogic';
+import { computeFixResolution } from '@/lib/fixEvidence';
+import {
+  backfillLocalEvidenceRows,
+  removeEvidenceForProof,
+} from '@/lib/serverFixLedger';
 
 function matchesMediaKey(rawUrl: string | null | undefined, mediaKey: string): boolean {
   if (!rawUrl || !mediaKey) return false;
@@ -183,22 +187,47 @@ export async function archiveEntriesByMediaKey(params: {
       const affectedParentIds = Array.from(
         new Set(proofCandidateIds.map((p) => p.report_id).filter((rid) => !archivedReportIds.includes(rid)))
       );
+
+      // Archived proofs must deduct from the deterministic evidence ledger.
+      if (archivedProofIds.length > 0) {
+        await supabase.from('report_fix_votes').delete().in('proof_id', archivedProofIds);
+        await supabase
+          .from('report_fix_votes')
+          .delete()
+          .in(
+            'client_id',
+            archivedProofIds.map((id) => `legacy-proof:${id}`)
+          );
+      }
+
       for (const parentId of affectedParentIds) {
-        const [{ data: parent }, { count: remainingProofs }] = await Promise.all([
+        const [{ data: parent }, { data: evidenceRows }] = await Promise.all([
           supabase.from('reports').select('verifications_count, fix_votes_count, status').eq('id', parentId).maybeSingle(),
-          supabase.from('fix_proofs').select('id', { count: 'exact', head: true }).eq('report_id', parentId).is('archived_at', null),
+          supabase
+            .from('report_fix_votes')
+            .select('tier, weight_points, has_photo, proof_id')
+            .eq('report_id', parentId),
         ]);
         if (parent) {
-          const nextPhotosCount = remainingProofs ?? 0;
-          const res = computeResolutionStatus({
+          const res = computeFixResolution({
             verificationsCount: parent.verifications_count || 1,
-            fixVotesCount: parent.fix_votes_count || 0,
-            fixPhotosCount: nextPhotosCount,
+            rows: ((evidenceRows || []) as Array<{
+              tier: number | null;
+              weight_points: number | null;
+              has_photo: boolean | null;
+              proof_id: string | null;
+            }>).map((row) => ({
+              tier: row.tier,
+              weightPoints: row.weight_points,
+              hasPhoto: row.has_photo,
+              proofId: row.proof_id,
+            })),
           });
           await supabase
             .from('reports')
             .update({
-              fix_photos_count: nextPhotosCount,
+              fix_votes_count: res.fixVotesCount,
+              fix_photos_count: res.fixPhotosCount,
               status: res.isLikelyFixed ? 'resolved' : parent.status === 'resolved' ? 'reported' : parent.status,
               updated_at: now,
             })
@@ -256,16 +285,23 @@ export async function archiveEntriesByMediaKey(params: {
     for (const parentId of touchedParents) {
       const parent = state.reports[parentId];
       if (!parent || parent.archivedAt) continue;
-      const activeProofs = Object.values(state.fixProofs).filter(
-        (p) => !p.archivedAt && p.reportId === parentId
-      ).length;
-      parent.fixPhotosCount = activeProofs;
-      parent.updatedAt = now;
-      const res = computeResolutionStatus({
+
+      const evidenceRows = backfillLocalEvidenceRows(state, parentId);
+      if (!state.fixEvidenceByReport) state.fixEvidenceByReport = {};
+      state.fixEvidenceByReport[parentId] = evidenceRows;
+      for (const proof of Object.values(state.fixProofs)) {
+        if (proof.reportId === parentId && proof.archivedAt) {
+          removeEvidenceForProof(evidenceRows, proof.id);
+        }
+      }
+
+      const res = computeFixResolution({
         verificationsCount: parent.verificationsCount || 1,
-        fixVotesCount: parent.fixVotesCount || 0,
-        fixPhotosCount: activeProofs,
+        rows: Object.values(evidenceRows),
       });
+      parent.fixVotesCount = res.fixVotesCount;
+      parent.fixPhotosCount = res.fixPhotosCount;
+      parent.updatedAt = now;
       if (!res.isLikelyFixed && parent.status === 'resolved') {
         parent.status = 'reported';
         parent.resolvedAt = null;

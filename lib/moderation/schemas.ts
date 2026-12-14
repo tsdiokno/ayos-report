@@ -86,6 +86,25 @@ export const FixReportRequestSchema = z.object({
   csamProbeToken: BoundedTokenSchema.optional(),
   photoClearanceToken: BoundedTokenSchema.optional(),
   draftDeleteToken: BoundedTokenSchema.optional(),
+  /** Raw photo provenance; the server derives the deterministic evidence tier privately. */
+  photoMeta: z
+    .object({
+      exifGps: z
+        .object({ lat: z.number().finite(), lng: z.number().finite() })
+        .optional(),
+      capturedAt: z.string().trim().max(64).optional(),
+      exifReadable: z.boolean().optional(),
+      captureSource: z.enum(['camera', 'upload']).optional(),
+    })
+    .optional(),
+  fixLocation: z
+    .object({
+      coordinates: z.object({ lat: z.number().finite(), lng: z.number().finite() }),
+      source: z.enum(REPORT_LOCATION_SOURCES).optional(),
+      accuracyMeters: z.number().int().nonnegative().max(100_000).optional(),
+    })
+    .optional(),
+  /** Deprecated free-text note: never stored or returned; still moderated when a legacy client sends it. */
   notes: z.string().trim().max(400).optional(),
   contributorAlias: z.string().trim().max(64).optional(),
   registeredUsername: z.string().trim().max(64).optional(),

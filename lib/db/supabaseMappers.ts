@@ -48,7 +48,7 @@ export interface DbFixProofRow {
   report_id: string;
   image_url: string;
   image_bytes?: number;
-  notes: string | null;
+  notes?: string | null;
   contributor_alias: string;
   submitted_at: string;
   is_demo?: boolean;
@@ -240,7 +240,6 @@ export function toDbProofRow(proof: FixProofRecord, includeExtendedCols = true):
     schema_version: proof.schemaVersion,
     report_id: proof.reportId,
     image_url: proof.imageUrl,
-    notes: proof.notes || null,
     contributor_alias: proof.contributorAlias,
     submitted_at: proof.submittedAt,
     archived_at: proof.archivedAt || null,
@@ -260,7 +259,6 @@ export function fromDbProofRow(row: DbFixProofRow): FixProofRecord | null {
     reportId: row.report_id,
     imageUrl: row.image_url,
     imageBytes: row.image_bytes ?? undefined,
-    notes: row.notes ?? undefined,
     contributorAlias: row.contributor_alias,
     submittedAt: row.submitted_at,
     isDemo: Boolean(row.is_demo),

@@ -233,11 +233,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                       ? 'Zero people have seen this fixed.'
                       : `${fixedCount} ${fixedCount === 1 ? 'person has' : 'people have'} seen this fixed.`}
                   </p>
-                  {report.fixScore > 0 && (
-                    <p className="text-[11px] text-positive font-semibold tabular-nums">
-                      {report.fixPercentage}% fix progress
-                    </p>
-                  )}
                 </div>
 
                 {mediaItems.length > 1 && safeMediaIndex === 0 && (

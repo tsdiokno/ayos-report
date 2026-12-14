@@ -1,4 +1,11 @@
-import { ClientInteractionState, NormalizedDatabaseState, ReportRecord, UrbanReport } from '../types';
+import {
+  ClientInteractionState,
+  FixLocationInput,
+  FixPhotoMeta,
+  NormalizedDatabaseState,
+  ReportRecord,
+  UrbanReport,
+} from '../types';
 import { hydrateUrbanReport, normalizeFixProofRecord, normalizeReportRecord } from '../db/migrations';
 import {
   bindDeviceUsernameOnSubmit,
@@ -18,6 +25,7 @@ import {
   resolveFixedVote,
 } from '../reportVoting';
 import { markSystemQuotaReached } from '@/hooks/useSystemStatus';
+import { deleteUnsubmittedDraftPhoto } from '../r2ClientUpload';
 import {
   appendActivityEvent,
   buildCompactReportLocation,
@@ -302,12 +310,12 @@ export async function voteReportFixed(params: {
   csamProbeToken?: string;
   photoClearanceToken?: string;
   draftDeleteToken?: string;
-  notes?: string;
+  photoMeta?: FixPhotoMeta;
+  fixLocation?: FixLocationInput;
   contributorAlias?: string;
 }): Promise<{
   success: boolean;
   isLikelyFixed: boolean;
-  newScore: number;
   error?: string;
   field?: ModerationField;
   code?: ModerationErrorCode;
@@ -323,7 +331,8 @@ export async function voteReportFixed(params: {
     csamProbeToken,
     photoClearanceToken,
     draftDeleteToken,
-    notes,
+    photoMeta,
+    fixLocation,
     contributorAlias,
   } = params;
   const db = getNormalizedDatabase();
@@ -331,7 +340,7 @@ export async function voteReportFixed(params: {
   const target = db.reports[reportId];
 
   if (!target) {
-    return { success: false, isLikelyFixed: false, newScore: 0, error: 'Report not found.' };
+    return { success: false, isLikelyFixed: false, error: 'Report not found.' };
   }
 
   // The author's own report accepts exactly one, irrevocable "Fixed" vote.
@@ -343,7 +352,6 @@ export async function voteReportFixed(params: {
     return {
       success: false,
       isLikelyFixed: false,
-      newScore: 0,
       error: OWN_REPORT_ALREADY_FIXED_MESSAGE,
     };
   }
@@ -375,7 +383,6 @@ export async function voteReportFixed(params: {
         imageUrl: photoDataUrl,
         submittedAt: now,
         contributorAlias: effectiveAlias,
-        notes: notes?.trim() || 'Katibayan na naayos na ang problema.',
       },
       reportId
     );
@@ -440,7 +447,8 @@ export async function voteReportFixed(params: {
         csamProbeToken: addedPhoto ? csamProbeToken : undefined,
         photoClearanceToken: addedPhoto ? photoClearanceToken : undefined,
         draftDeleteToken: addedPhoto ? draftDeleteToken : undefined,
-        notes: notes?.trim() || undefined,
+        photoMeta,
+        fixLocation,
         contributorAlias: effectiveAlias,
         registeredUsername: !devSnap?.isLocked && cleanUser ? cleanUser : undefined,
         proofId: addedPhoto ? proofId : undefined,
@@ -451,12 +459,46 @@ export async function voteReportFixed(params: {
       devSnap,
       candidateCleanUser: cleanUser,
       logLabel: 'Background fix vote sync',
+      onSuccessData: (data) => {
+        // Reconcile the optimistic write with the server-confirmed state. A silent no-op
+        // (equal/lower evidence) returns no proof, so the optimistic proof is dropped.
+        const serverReport = (data as { report?: ReportRecord }).report;
+        const serverProof = (data as { proof?: Parameters<typeof normalizeFixProofRecord>[0] }).proof;
+        const latestDb = getNormalizedDatabase();
+        const latestClient = getClientInteractionState();
+        const nextFixProofs = { ...latestDb.fixProofs };
+        if (createdProofId && !serverProof) {
+          delete nextFixProofs[createdProofId];
+          if (r2Key && draftDeleteToken) {
+            void deleteUnsubmittedDraftPhoto({ r2Key, draftDeleteToken });
+          }
+        }
+        const normalizedProof = serverProof ? normalizeFixProofRecord(serverProof) : null;
+        if (normalizedProof) {
+          nextFixProofs[normalizedProof.id] = normalizedProof;
+        }
+        const normalizedReport = serverReport ? normalizeReportRecord(serverReport) : null;
+        saveNormalizedDatabase({
+          ...latestDb,
+          reports: normalizedReport
+            ? { ...latestDb.reports, [reportId]: normalizedReport }
+            : latestDb.reports,
+          fixProofs: nextFixProofs,
+        });
+        if (createdProofId && !serverProof) {
+          saveClientInteractionState({
+            ...latestClient,
+            authoredProofIds: (latestClient.authoredProofIds || []).filter(
+              (id) => id !== createdProofId
+            ),
+          });
+        }
+      },
     });
     if (rejected) {
       return {
         success: false,
         isLikelyFixed: false,
-        newScore: 0,
         ...rejected,
       };
     }
@@ -465,7 +507,6 @@ export async function voteReportFixed(params: {
   return {
     success: true,
     isLikelyFixed: hydrated.isLikelyFixed,
-    newScore: hydrated.fixScore,
   };
 }
 

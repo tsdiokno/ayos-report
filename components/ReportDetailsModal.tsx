@@ -154,11 +154,6 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
                   ? 'Zero people have seen this fixed.'
                   : `${fixedCount} ${fixedCount === 1 ? 'person has' : 'people have'} seen this fixed.`}
               </p>
-              {report.fixScore > 0 && (
-                <p className="text-[11px] text-positive font-semibold tabular-nums">
-                  {report.fixPercentage}% fix progress
-                </p>
-              )}
             </div>
 
             <div className="flex items-center gap-2 shrink-0 flex-wrap">

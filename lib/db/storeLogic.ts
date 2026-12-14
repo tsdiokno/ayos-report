@@ -14,7 +14,6 @@ import {
 } from '../demoConfig';
 import { buildHandleProbeSequence, deriveHandleCandidate } from '../pseudonymHandle';
 import { normalizeReportIdInput } from '../reportId';
-import { computeResolutionStatus } from '../resolutionLogic';
 import {
   isValidSafeId,
   normalizeUsernameKey,
@@ -182,18 +181,6 @@ export function normalizeMutationReportAndClient(
   return { canonicalId, clientId: clientId.trim(), isProd };
 }
 
-export function isVerificationLockedByQuorum(
-  report: Pick<ReportRecord, 'verificationsCount' | 'fixVotesCount' | 'fixPhotosCount'>,
-  actualProofsCount: number
-): boolean {
-  const { isLikelyFixed } = computeResolutionStatus({
-    verificationsCount: report.verificationsCount || 0,
-    fixVotesCount: report.fixVotesCount || 0,
-    fixPhotosCount: Math.max(report.fixPhotosCount || 0, actualProofsCount),
-  });
-  return isLikelyFixed;
-}
-
 export function computeDerivedVerificationCount(
   verifierSetCount: number | null | undefined,
   fallbackCount = 1
@@ -201,11 +188,39 @@ export function computeDerivedVerificationCount(
   return Math.max(1, verifierSetCount ?? fallbackCount);
 }
 
-export function prepareFixProofCandidate(params: {
+export interface RecordServerFixParams {
+  reportId: string;
+  clientId: string;
+  hasPhoto: boolean;
+  photoDataUrl?: string;
+  imageBytes?: number;
+  photoMeta?: import('../types').FixPhotoMeta | null;
+  fixLocation?: import('../types').FixLocationInput | null;
+  contributorAlias?: string;
+  lockedUsername?: string | null;
+  proofId?: string;
+}
+
+export function prepareFixProofFromRequest(
+  params: RecordServerFixParams,
+  ctx: { reportId: string; isProd: boolean; now: string }
+) {
+  return prepareFixProofCandidate({
+    reportId: ctx.reportId,
+    photoDataUrl: params.photoDataUrl,
+    imageBytes: params.imageBytes,
+    contributorAlias: params.contributorAlias,
+    lockedUsername: params.lockedUsername,
+    proofId: params.proofId,
+    now: ctx.now,
+    isProd: ctx.isProd,
+  });
+}
+
+function prepareFixProofCandidate(params: {
   reportId: string;
   photoDataUrl?: string;
   imageBytes?: number;
-  notes?: string;
   contributorAlias?: string;
   lockedUsername?: string | null;
   proofId?: string;
@@ -237,31 +252,12 @@ export function prepareFixProofCandidate(params: {
       imageBytes: params.imageBytes,
       submittedAt: params.now,
       contributorAlias: effectiveAlias,
-      notes: params.notes,
       isDemo: !params.isProd,
     },
     params.reportId
   );
 
   return { valid: true, proof };
-}
-
-export function computeFixResolutionPatch(params: {
-  verificationsCount: number;
-  fixVotesCount: number;
-  fixPhotosCount: number;
-  existingResolvedAt?: string | null;
-  now: string;
-}): { isLikelyFixed: boolean; resolvedAt?: string } {
-  const { isLikelyFixed } = computeResolutionStatus({
-    verificationsCount: params.verificationsCount || 1,
-    fixVotesCount: params.fixVotesCount,
-    fixPhotosCount: params.fixPhotosCount,
-  });
-  return {
-    isLikelyFixed,
-    resolvedAt: isLikelyFixed ? params.existingResolvedAt || params.now : undefined,
-  };
 }
 
 export function prepareDeviceIdentityContext(

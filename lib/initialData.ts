@@ -1,13 +1,9 @@
 import { UrbanReport } from './types';
-import { applyResolutionToReport } from './resolutionLogic';
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { deriveReportDisplayTitle } from './reportTitle';
 import { PRIVATE_AUTHOR_LABEL } from './reportAuthorPrivacy';
 
-const RAW_REPORTS: Omit<
-  UrbanReport,
-  'displayTitle' | 'fixScore' | 'fixThreshold' | 'fixPercentage' | 'isLikelyFixed'
->[] = [
+const RAW_REPORTS: Omit<UrbanReport, 'displayTitle' | 'isLikelyFixed'>[] = [
   {
     id: '7K4M9P',
     description: 'Deep unpaved asphalt crater measuring approximately 1.2 meters across right along the motorcycle lane near Fairview Center Mall.',
@@ -153,7 +149,6 @@ const RAW_REPORTS: Omit<
         imageUrl: '/images/ph_road_pothole_1793237331296.jpg',
         submittedAt: '2026-10-28T09:30:00Z',
         contributorAlias: PRIVATE_AUTHOR_LABEL,
-        notes: 'A Maynilad contractor arrived at 8am and poured initial cold mix asphalt.',
       },
     ],
     status: 'in_progress',
@@ -190,14 +185,12 @@ const RAW_REPORTS: Omit<
         imageUrl: '/images/ph_flooded_street_1793237331597.jpg',
         submittedAt: '2026-10-28T19:00:00Z',
         contributorAlias: PRIVATE_AUTHOR_LABEL,
-        notes: 'Pasig City Engineering replaced all bulbs with bright new LED lights yesterday!',
       },
       {
         id: 'proof-003',
         imageUrl: '/images/ph_flooded_street_1793237331597.jpg',
         submittedAt: '2026-10-28T21:15:00Z',
         contributorAlias: PRIVATE_AUTHOR_LABEL,
-        notes: 'The entire street corner is well-lit now, safe for students walking home at night.',
       },
     ],
     status: 'resolved',
@@ -208,15 +201,17 @@ const RAW_REPORTS: Omit<
 ];
 
 export const INITIAL_REPORTS: UrbanReport[] = IS_DUMMY_MODE_ENABLED
-  ? RAW_REPORTS.map((r) =>
-      applyResolutionToReport({
-        ...r,
-        displayTitle: deriveReportDisplayTitle({
-          category: r.category,
-          location: r.location,
-          primaryAgency: r.primaryAgency,
-          severity: r.severity,
-        }),
-      } as UrbanReport)
+  ? RAW_REPORTS.map(
+      (r) =>
+        ({
+          ...r,
+          displayTitle: deriveReportDisplayTitle({
+            category: r.category,
+            location: r.location,
+            primaryAgency: r.primaryAgency,
+            severity: r.severity,
+          }),
+          isLikelyFixed: r.status === 'resolved',
+        }) as UrbanReport
     )
   : [];
