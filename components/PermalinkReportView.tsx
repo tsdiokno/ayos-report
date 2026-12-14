@@ -33,7 +33,6 @@ import {
   voteReportFixed,
 } from '@/lib/storage';
 import { initDeviceAuth } from '@/lib/deviceAuth';
-import { pickNativePhoto } from '@/lib/photoPicker';
 import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { FixedStatusPill } from './FixedStatusPill';
 import { AgencyContactActions } from './AgencyContactActions';
@@ -90,8 +89,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
   );
   const [isBeenHereOpen, setIsBeenHereOpen] = useState(false);
   const [isMarkFixedOpen, setIsMarkFixedOpen] = useState(false);
-  // The proof photo chosen through the native picker before the fix sheet mounts.
-  const [initialFixPhotoFile, setInitialFixPhotoFile] = useState<File | null>(null);
   const [isRemoveBookmarkOpen, setIsRemoveBookmarkOpen] = useState(false);
   const topContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -119,21 +116,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
       return;
     }
     toggleSaveReport(report.id);
-  };
-
-  /**
-   * Picker-first fix entry (`lib/photoPicker.ts`): native sheet first, fix sheet second. A
-   * cancelled sheet still opens it empty because the proof photo is optional.
-   */
-  const openMarkFixed = async () => {
-    const file = await pickNativePhoto();
-    setInitialFixPhotoFile(file);
-    setIsMarkFixedOpen(true);
-  };
-
-  const closeMarkFixed = () => {
-    setIsMarkFixedOpen(false);
-    setInitialFixPhotoFile(null);
   };
 
   return (
@@ -310,7 +292,7 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                       <Button
                         variant="default"
                         size="md"
-                        onClick={() => void openMarkFixed()}
+                        onClick={() => setIsMarkFixedOpen(true)}
                         className="flex-1 px-3.5 text-xs text-stone-800"
                       >
                         <Wrench className="w-3.5 h-3.5 shrink-0" />
@@ -353,10 +335,9 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
       {isMarkFixedOpen && (
         <MarkFixedModal
           isOpen={isMarkFixedOpen}
-          onClose={closeMarkFixed}
+          onClose={() => setIsMarkFixedOpen(false)}
           report={report}
           onVoteFixed={voteReportFixed}
-          initialPhotoFile={initialFixPhotoFile}
         />
       )}
 

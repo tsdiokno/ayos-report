@@ -28,12 +28,6 @@ interface MarkFixedModalProps {
   onClose: () => void;
   report: UrbanReport;
   onVoteFixed: (params: VoteFixedPayload) => Promise<VoteFixedResult> | VoteFixedResult;
-  /**
-   * Proof photo chosen through the native picker before this sheet opened (`lib/photoPicker.ts`).
-   * Staged once, after the submission gate is ready; reset by the caller on close. `null` keeps
-   * the optional-photo state the sheet opens with when the picker was cancelled.
-   */
-  initialPhotoFile?: File | null;
 }
 
 export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
@@ -41,18 +35,11 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
   onClose,
   report,
   onVoteFixed,
-  initialPhotoFile = null,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const form = useMarkFixedForm({ report, onClose, onVoteFixed });
   const gate = useSubmissionGate({ action: 'submit_fix' });
-  const form = useMarkFixedForm({
-    report,
-    onClose,
-    onVoteFixed,
-    // Stage 2 is verify-gated, so the auto-staged proof waits for the device to be verified.
-    initialPhotoFile: gate.isReady ? initialPhotoFile : null,
-  });
   /** The photo-step error already renders inside the preview overlay, so skip the banner. */
   const isPhotoErrorShownInOverlay = form.photoOverlay?.kind === 'error';
 
