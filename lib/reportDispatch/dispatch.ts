@@ -1,6 +1,7 @@
-import { DISPATCH_CARD_MAX_BYTES } from '../constants';
+import { DISPATCH_CARD_MAX_BYTES, DISPATCH_MAX_REPORT_AGE_MS } from '../constants';
 import type { ReportRecord } from '../types';
 import { resolveAgencyDispatchConfig } from './config';
+import { claimDispatch } from './ledger';
 import { resolveDispatchRecipient, type DispatchTier } from './recipients';
 import { buildAgencyDispatchEmail } from './template';
 import { sendAgencyDispatchEmail, type DispatchAttachment } from './transport';
@@ -48,14 +49,15 @@ function logDispatch(params: {
   tier?: DispatchTier;
   outcome: string;
   reason?: string;
+  ledger?: string;
   startedAt: number;
 }): void {
   console.info(
     `[dispatch] report=${params.reportId} agency=${params.agencyCode || '-'} tier=${
       params.tier || '-'
-    } outcome=${params.outcome}${params.reason ? ` reason=${params.reason}` : ''} ms=${
-      Date.now() - params.startedAt
-    }`
+    } outcome=${params.outcome}${params.reason ? ` reason=${params.reason}` : ''}${
+      params.ledger ? ` ledger=${params.ledger}` : ''
+    } ms=${Date.now() - params.startedAt}`
   );
 }
 
@@ -79,6 +81,14 @@ export async function dispatchReportEmail(params: {
     return { status: 'skipped', reason: 'demo' };
   }
 
+  // Dispatch runs immediately after the create flow; a report old enough that the create-flow
+  // caller is gone must never be mailed by a later, unattended request.
+  const createdMs = new Date(params.report.createdAt).getTime();
+  if (Number.isFinite(createdMs) && Date.now() - createdMs > DISPATCH_MAX_REPORT_AGE_MS) {
+    logDispatch({ reportId, outcome: 'skipped', reason: 'stale', startedAt });
+    return { status: 'skipped', reason: 'stale' };
+  }
+
   const attachment = parseCardDataUrl(params.cardDataUrl, reportId);
   if (!attachment) {
     logDispatch({ reportId, outcome: 'skipped', reason: 'no_card', startedAt });
@@ -86,6 +96,23 @@ export async function dispatchReportEmail(params: {
   }
 
   const target = resolveDispatchRecipient(params.report);
+  const claim = await claimDispatch({
+    reportId,
+    agencyEmail: target.to[0] || '',
+    tier: target.tier,
+  });
+  if (claim.decision === 'skipped') {
+    logDispatch({
+      reportId,
+      agencyCode: target.agencyCode,
+      tier: target.tier,
+      outcome: 'skipped',
+      reason: claim.reason,
+      startedAt,
+    });
+    return { status: 'skipped', reason: claim.reason, tier: target.tier };
+  }
+
   const email = buildAgencyDispatchEmail({
     report: params.report,
     target,
@@ -110,6 +137,7 @@ export async function dispatchReportEmail(params: {
       agencyCode: target.agencyCode,
       tier: target.tier,
       outcome: 'sent',
+      ledger: claim.degraded,
       startedAt,
     });
     return { status: 'sent', tier: target.tier, providerId: result.providerId };
@@ -121,6 +149,7 @@ export async function dispatchReportEmail(params: {
     tier: target.tier,
     outcome: 'failed',
     reason: result.reason,
+    ledger: claim.degraded,
     startedAt,
   });
   return {

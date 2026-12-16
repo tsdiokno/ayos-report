@@ -1,5 +1,6 @@
 import {
   DB_SCHEMA_VERSION,
+  DispatchLedgerEntry,
   FixProofRecord,
   HandleStateRecord,
   ISSUE_CATEGORIES,
@@ -10,7 +11,7 @@ import {
   type VisualRoadEnvironment,
 } from '../types';
 import { INITIAL_REPORTS } from '../initialData';
-import { PHOTO_CHECK_LEDGER_RETENTION_MS } from '../constants';
+import { DISPATCH_LEDGER_RETENTION_MS, PHOTO_CHECK_LEDGER_RETENTION_MS } from '../constants';
 import { AnalyzePhotoVisualEnvironments } from '../moderation/schemas';
 import {
   isDummyProofId,
@@ -340,6 +341,34 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     return entries.slice(-5000);
   };
 
+  const sanitizeDispatchLedger = (input: unknown): DispatchLedgerEntry[] => {
+    if (!Array.isArray(input)) return [];
+    const cutoffMs = Date.now() - DISPATCH_LEDGER_RETENTION_MS;
+    const entries: DispatchLedgerEntry[] = [];
+    const seen = new Set<string>();
+    for (const raw of input) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const rec = raw as Record<string, unknown>;
+      if (typeof rec.reportId !== 'string' || typeof rec.agencyEmail !== 'string') continue;
+      const reportId = sanitizeText(rec.reportId, 32);
+      const agencyEmail = sanitizeText(rec.agencyEmail, 320).toLowerCase();
+      const createdAt = toSafeIsoString(rec.createdAt);
+      const createdMs = new Date(createdAt).getTime();
+      if (!reportId || !agencyEmail || !Number.isFinite(createdMs) || createdMs < cutoffMs) continue;
+      if (seen.has(reportId)) continue;
+      seen.add(reportId);
+      entries.push({
+        reportId,
+        agencyEmail,
+        ...(typeof rec.tier === 'string' && rec.tier.trim()
+          ? { tier: sanitizeText(rec.tier, 32) }
+          : {}),
+        createdAt,
+      });
+    }
+    return entries.slice(-5000);
+  };
+
   const sanitizeHandleStates = (input: unknown) => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
     const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
@@ -385,6 +414,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     systemConfig,
     ipSubmissions,
     photoChecks: sanitizePhotoChecks(candidate.photoChecks),
+    dispatchLedger: sanitizeDispatchLedger(candidate.dispatchLedger),
   };
 }
 
@@ -402,6 +432,7 @@ function createEmptyDatabaseState(): NormalizedDatabaseState {
     systemConfig: {},
     ipSubmissions: [],
     photoChecks: [],
+    dispatchLedger: [],
   };
 }
 

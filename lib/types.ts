@@ -285,6 +285,18 @@ export interface PhotoCheckLedgerEntry {
 }
 
 /**
+ * One outbound agency e-mail claim (`lib/reportDispatch/ledger.ts`): the unique report id is the
+ * once-per-report lock and the timestamps feed the per-agency and app-wide send caps.
+ * Local-store mirror of the hosted `dispatch_ledger` table.
+ */
+export interface DispatchLedgerEntry {
+  reportId: string;
+  agencyEmail: string;
+  tier?: string;
+  createdAt: string;
+}
+
+/**
  * Normalized multi-collection database snapshot (used by server store & versioned local cache).
  */
 export interface NormalizedDatabaseState {
@@ -302,6 +314,8 @@ export interface NormalizedDatabaseState {
   ipSubmissions?: IpSubmissionEntry[];
   /** Per-device photo-check ledger (`lib/photoCheckBudget.ts`), pruned to its retention. */
   photoChecks?: PhotoCheckLedgerEntry[];
+  /** Outbound agency-dispatch claims (`lib/reportDispatch/ledger.ts`), pruned to retention. */
+  dispatchLedger?: DispatchLedgerEntry[];
 }
 
 /**

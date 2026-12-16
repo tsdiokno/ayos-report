@@ -351,6 +351,14 @@ export const DISPATCH_CARD_MAX_DATA_URL_CHARS =
   Math.ceil((DISPATCH_CARD_MAX_BYTES * 4) / 3) + 128;
 export const DISPATCH_SEND_TIMEOUT_MS = 8_000;
 export const DISPATCH_CLIENT_TIMEOUT_MS = 15_000;
+// Delivery safety: one ledger claim per report, plus caps on how much one inbox (and the whole
+// account) can receive, staying safely under the provider's daily quota.
+export const DISPATCH_AGENCY_HOURLY_CAP = 3;
+export const DISPATCH_AGENCY_DAILY_CAP = 15;
+export const DISPATCH_GLOBAL_DAILY_CAP = 80;
+export const DISPATCH_LEDGER_RETENTION_MS = 48 * 60 * 60 * 1000;
+// Dispatch runs immediately after the create flow; a stale report is never mailed.
+export const DISPATCH_MAX_REPORT_AGE_MS = 60 * 60 * 1000;
 // Short social-friendly summary; long enough for `#id title — N neighbors confirmed it.`
 export const SHARE_TEXT_MAX_CHARS = 180;
 export const SHARE_STATUS_RESET_MS = 2_500;

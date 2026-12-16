@@ -1041,7 +1041,7 @@ export function useUploadReportForm({
       if (result?.report) {
         void dispatchAgencyEmailForReport({
           report: result.report,
-          imageBlob: primaryBlob,
+          imageBlob: compressedArtifactRef.current?.blob ?? null,
         }).then((outcome) => {
           if (outcome.status !== 'sent') {
             console.info(
