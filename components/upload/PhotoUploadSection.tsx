@@ -44,6 +44,8 @@ interface PhotoUploadSectionProps {
   showSamples?: boolean;
   /** Optional remove affordance for an optional single-photo slot. */
   onRemove?: () => void;
+  /** Optional parenthetical hint after "Photo" (e.g. `(optional)` in the fix slot). */
+  labelHint?: string;
 }
 
 export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
@@ -56,6 +58,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
   onPresetSelect,
   showSamples = true,
   onRemove,
+  labelHint,
 }) => {
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const isBusy = overlay?.kind === 'busy';
@@ -73,7 +76,8 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <label className="block text-xs font-bold text-stone-950">
-          Photo <span className="text-stone-500 font-semibold">(1 max, WebP)</span>
+          Photo
+          {labelHint && <span className="text-stone-500 font-semibold"> {labelHint}</span>}
         </label>
         <div className="flex items-center gap-2">
           {imageSizeKb > 0 && !isBusy && (

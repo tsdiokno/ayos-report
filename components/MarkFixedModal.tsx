@@ -92,6 +92,7 @@ export const MarkFixedModal: React.FC<MarkFixedModalProps> = ({
                 onPresetSelect={() => {}}
                 showSamples={false}
                 onRemove={form.photoDataUrl ? form.handleRemovePhoto : undefined}
+                labelHint="(optional)"
               />
 
               {form.requiresExplicitFixPin && (
