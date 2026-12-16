@@ -53,7 +53,7 @@ interface PsgcManifestRegion {
   bbox: BBox;
 }
 
-interface PsgcManifestCity {
+export interface PsgcManifestCity {
   code: string;
   name: string;
   province: string;
@@ -62,7 +62,7 @@ interface PsgcManifestCity {
   bbox: BBox;
 }
 
-interface PsgcManifest {
+export interface PsgcManifest {
   version: number;
   source: string;
   adm3ToleranceDeg: number;
@@ -99,8 +99,14 @@ export function clearPsgcCachesForTests() {
 /**
  * One bounded read per document. The caller's abort (a closed modal, a new photo) wins, and the
  * timeout guarantees the pin is never held hostage by an asset request the host may never finish.
+ *
+ * Exported for `lib/geo/psgcCatalog.ts` so the filter cascades share this cache: the manifest the
+ * pin resolver already fetched is the same document the dropdowns read.
  */
-async function fetchPsgcDocument<T>(url: string, callerSignal?: AbortSignal): Promise<T | null> {
+export async function fetchPsgcDocument<T>(
+  url: string,
+  callerSignal?: AbortSignal
+): Promise<T | null> {
   const cached = documentCache.get(url);
   if (cached) return cached as T;
 

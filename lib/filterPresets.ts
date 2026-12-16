@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
-import { PH_REGIONS } from '@/lib/phLocations';
+import {
+  getLoadedPsgcCatalog,
+  provinceNameFromKey,
+} from '@/lib/geo/psgcCatalog';
 import { HANDLE_STATE_MAX_PRESETS } from '@/lib/constants';
 import { STORAGE_KEY_FILTER_PRESETS_V1 } from '@/lib/storage/localCache';
 import {
@@ -14,6 +17,8 @@ const FILTER_PRESET_STORE_VERSION = 1;
 
 export const filterPresetFiltersSchema = z.object({
   selectedRegion: z.string().max(120),
+  /** Composite province key (`REGION_4A:Rizal`); `'all'` when the cascade is at region level. */
+  selectedProvince: z.string().max(120).default('all'),
   selectedCity: z.string().max(120),
   selectedBarangay: z.string().max(120),
   selectedCategory: z.string().max(120),
@@ -100,9 +105,15 @@ export function buildFilterPresetLabel(filters: FilterPresetFilters): string {
   if (filters.selectedBarangay !== 'all') {
     parts.push(`Brgy. ${filters.selectedBarangay}`);
   } else if (filters.selectedCity !== 'all') {
-    parts.push(filters.selectedCity);
+    const cityLabel =
+      getLoadedPsgcCatalog()?.cityByCode[filters.selectedCity]?.name ?? filters.selectedCity;
+    parts.push(cityLabel);
+  } else if (filters.selectedProvince !== 'all') {
+    parts.push(provinceNameFromKey(filters.selectedProvince));
   } else if (filters.selectedRegion !== 'all') {
-    parts.push(PH_REGIONS.find((r) => r.id === filters.selectedRegion)?.name ?? filters.selectedRegion);
+    const regionLabel =
+      getLoadedPsgcCatalog()?.regionById[filters.selectedRegion]?.name ?? filters.selectedRegion;
+    parts.push(regionLabel);
   }
 
   if (filters.statusFilter !== 'all') {

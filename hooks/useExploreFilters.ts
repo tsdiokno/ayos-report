@@ -10,13 +10,37 @@ import {
   StatusFilter,
   UrbanReport,
 } from '@/lib/types';
-import { getCityByName } from '@/lib/phLocations';
+import {
+  cityNameMatchKey,
+  findCatalogCityByName,
+  getLoadedPsgcCatalog,
+  normalizePlaceName,
+  provinceNameFromKey,
+  type PsgcCatalog,
+  type PsgcCatalogCity,
+} from '@/lib/geo/psgcCatalog';
 import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
 import { getCoordinatesForReport, getDistanceKm } from '@/lib/photoMetadata';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import type { FilterPresetFilters } from '@/lib/filterPresets';
 
 export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
+
+/**
+ * The catalog entry a report belongs to, resolving by PSGC city code first and by name for
+ * legacy/demo reports that never stored a code. `null` before the filter catalog has loaded.
+ */
+function resolveReportCity(
+  report: UrbanReport,
+  catalog: PsgcCatalog | null
+): PsgcCatalogCity | undefined {
+  if (!catalog) return undefined;
+  if (report.location.cityCode) {
+    const byCode = catalog.cityByCode[report.location.cityCode];
+    if (byCode) return byCode;
+  }
+  return findCatalogCityByName(catalog, report.location.city);
+}
 
 export function useExploreFilters(reports: UrbanReport[]) {
   const [isNearMeConsentOpen, setIsNearMeConsentOpen] = useState(false);
@@ -28,6 +52,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRegion, setSelectedRegion] = useState('all');
+  const [selectedProvince, setSelectedProvince] = useState('all');
   const [selectedCity, setSelectedCity] = useState('all');
   const [selectedBarangay, setSelectedBarangay] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -47,6 +72,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
 
   const clearAdministrativeGeography = useCallback(() => {
     setSelectedRegion('all');
+    setSelectedProvince('all');
     setSelectedCity('all');
     setSelectedBarangay('all');
   }, []);
@@ -74,9 +100,22 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const handleSelectRegion = useCallback(
     (newRegion: string) => {
       setSelectedRegion(newRegion);
+      setSelectedProvince('all');
       setSelectedCity('all');
       setSelectedBarangay('all');
       if (newRegion !== 'all') {
+        clearGeoAndSwitchFromNearMe();
+      }
+    },
+    [clearGeoAndSwitchFromNearMe]
+  );
+
+  const handleSelectProvince = useCallback(
+    (newProvince: string) => {
+      setSelectedProvince(newProvince);
+      setSelectedCity('all');
+      setSelectedBarangay('all');
+      if (newProvince !== 'all') {
         clearGeoAndSwitchFromNearMe();
       }
     },
@@ -181,6 +220,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const handleClearAllFilters = useCallback(() => {
     setSearchQuery('');
     setSelectedRegion('all');
+    setSelectedProvince('all');
     setSelectedCity('all');
     setSelectedBarangay('all');
     setSelectedCategory('all');
@@ -200,6 +240,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const applyFilterPreset = useCallback((filters: FilterPresetFilters) => {
     setSearchQuery('');
     setSelectedRegion(filters.selectedRegion);
+    setSelectedProvince(filters.selectedProvince || 'all');
     setSelectedCity(filters.selectedCity);
     setSelectedBarangay(filters.selectedBarangay);
     setSelectedCategory(filters.selectedCategory);
@@ -228,6 +269,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const currentFilters = useMemo<FilterPresetFilters>(
     () => ({
       selectedRegion,
+      selectedProvince,
       selectedCity,
       selectedBarangay,
       selectedCategory,
@@ -240,6 +282,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     }),
     [
       selectedRegion,
+      selectedProvince,
       selectedCity,
       selectedBarangay,
       selectedCategory,
@@ -316,14 +359,33 @@ export function useExploreFilters(reports: UrbanReport[]) {
         distanceKm = getDistanceKm(geoFilter.lat, geoFilter.lng, coords.lat, coords.lng);
         if (distanceKm > geoFilter.radiusKm) continue;
       } else {
+        const catalog = getLoadedPsgcCatalog();
         if (selectedRegion !== 'all') {
-          const cityInfo = getCityByName(item.location.city);
+          const reportCity = resolveReportCity(item, catalog);
           const matchesRegion =
-            item.location.region === selectedRegion ||
-            (cityInfo && cityInfo.regionId === selectedRegion);
+            item.location.regionId === selectedRegion ||
+            (reportCity !== undefined && reportCity.regionId === selectedRegion) ||
+            // Legacy/demo reports with neither a region id nor a catalogued city could only have
+            // stored the region short name (NCR), so that stays the last fallback.
+            item.location.region === selectedRegion;
           if (!matchesRegion) continue;
         }
-        if (selectedCity !== 'all' && item.location.city !== selectedCity) continue;
+        if (selectedProvince !== 'all') {
+          const provinceName = provinceNameFromKey(selectedProvince);
+          const reportProvince =
+            item.location.province ||
+            resolveReportCity(item, catalog)?.province ||
+            '';
+          if (normalizePlaceName(reportProvince) !== normalizePlaceName(provinceName)) continue;
+        }
+        if (selectedCity !== 'all') {
+          const selectedCityName = catalog?.cityByCode[selectedCity]?.name || '';
+          const matchesCity =
+            item.location.cityCode === selectedCity ||
+            (selectedCityName !== '' &&
+              cityNameMatchKey(item.location.city) === cityNameMatchKey(selectedCityName));
+          if (!matchesCity) continue;
+        }
         if (selectedBarangay !== 'all' && item.location.barangay !== selectedBarangay) continue;
       }
 
@@ -362,6 +424,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     geoFilter,
     searchQuery,
     selectedRegion,
+    selectedProvince,
     selectedCity,
     selectedBarangay,
     selectedCategory,
@@ -387,6 +450,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     searchQuery,
     setSearchQuery,
     selectedRegion,
+    selectedProvince,
     selectedCity,
     selectedBarangay,
     selectedCategory,
@@ -410,6 +474,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     triggerNativeGeolocation,
     handleSelectPreset,
     handleSelectRegion,
+    handleSelectProvince,
     handleSelectCity,
     handleSelectBarangay,
     handleClearGeoFilter,

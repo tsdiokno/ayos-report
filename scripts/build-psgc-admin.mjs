@@ -11,6 +11,11 @@
  *   public/psgc/manifest.json                  every LGU bbox + region table (~1,643 rows)
  *   public/psgc/adm3/<regionId>.json           LGU polygons of one region (geometry + code)
  *   public/psgc/adm4/<adm3PsgcCode>.json       one LGU's barangay polygons (code + name)
+ *   public/psgc/names/<adm3PsgcCode>.json      one LGU's barangay names (code + name, no geometry)
+ *
+ * The `names/` index exists because the filter cascades (`hooks/useJurisdictionOptions.ts`) need
+ * every barangay of one LGU without downloading that LGU's polygons: a few KB instead of the
+ * 65-400 KB `adm4` feature collection the resolver reads.
  *
  * Size discipline: the browser only ever fetches the manifest, one region file and one LGU file,
  * so the caps are per file, not per country. If a cap is exceeded the tolerance escalates.
@@ -37,6 +42,7 @@ const CAPS = {
   adm3FileBytes: 900 * 1024,
   adm4FileBytes: 400 * 1024,
   adm4TotalBytes: 24 * 1024 * 1024,
+  namesFileBytes: 64 * 1024,
   manifestBytes: 400 * 1024,
 };
 
@@ -334,6 +340,7 @@ function build(tolerance) {
   rmSync(OUT_DIR, { recursive: true, force: true });
   mkdirSync(path.join(OUT_DIR, 'adm3'), { recursive: true });
   mkdirSync(path.join(OUT_DIR, 'adm4'), { recursive: true });
+  mkdirSync(path.join(OUT_DIR, 'names'), { recursive: true });
 
   let maxAdm3Bytes = 0;
   for (let index = 0; index < regions.length; index += 1) {
@@ -351,6 +358,7 @@ function build(tolerance) {
 
   let maxAdm4Bytes = 0;
   let adm4TotalBytes = 0;
+  let maxNamesBytes = 0;
   let barangayCount = 0;
   for (const [cityCode, features] of barangayGroups) {
     features.sort((a, b) => a.properties.code.localeCompare(b.properties.code));
@@ -359,7 +367,15 @@ function build(tolerance) {
       type: 'FeatureCollection',
       features,
     });
+    const namesBytes = writeJson(
+      path.join(OUT_DIR, 'names', `${cityCode}.json`),
+      features.map((feature) => ({
+        code: feature.properties.code,
+        name: feature.properties.name,
+      }))
+    );
     maxAdm4Bytes = Math.max(maxAdm4Bytes, bytes);
+    maxNamesBytes = Math.max(maxNamesBytes, namesBytes);
     adm4TotalBytes += bytes;
   }
 
@@ -386,11 +402,13 @@ function build(tolerance) {
     adm4Files: barangayGroups.size,
     maxAdm3Bytes,
     maxAdm4Bytes,
+    maxNamesBytes,
     adm4TotalBytes,
     manifestBytes,
     ok:
       maxAdm3Bytes <= CAPS.adm3FileBytes &&
       maxAdm4Bytes <= CAPS.adm4FileBytes &&
+      maxNamesBytes <= CAPS.namesFileBytes &&
       adm4TotalBytes <= CAPS.adm4TotalBytes &&
       manifestBytes <= CAPS.manifestBytes,
   };
@@ -409,6 +427,7 @@ for (const tolerance of TOLERANCES_DEG) {
     `[psgc] tolerance=${tolerance} cities=${finalReport.cities} barangays=${finalReport.barangays} ` +
       `regionFiles=${finalReport.adm3Files} (max ${kb(finalReport.maxAdm3Bytes)}) ` +
       `barangayFiles=${finalReport.adm4Files} (max ${kb(finalReport.maxAdm4Bytes)}, ` +
+      `names max ${kb(finalReport.maxNamesBytes)}, ` +
       `total ${(finalReport.adm4TotalBytes / (1024 * 1024)).toFixed(1)} MB) ` +
       `manifest=${kb(finalReport.manifestBytes)}\n`
   );

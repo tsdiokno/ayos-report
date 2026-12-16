@@ -239,6 +239,8 @@ export default function HomePage() {
               setSearchQuery={explore.setSearchQuery}
               selectedRegion={explore.selectedRegion}
               onSelectRegion={explore.handleSelectRegion}
+              selectedProvince={explore.selectedProvince}
+              onSelectProvince={explore.handleSelectProvince}
               selectedCity={explore.selectedCity}
               onSelectCity={explore.handleSelectCity}
               selectedBarangay={explore.selectedBarangay}

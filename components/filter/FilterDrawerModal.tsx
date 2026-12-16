@@ -16,6 +16,7 @@ import {
   SortMode,
   StatusFilter,
 } from '@/lib/types';
+import type { JurisdictionOption } from '@/hooks/useJurisdictionOptions';
 import { ModalShell } from '../ModalShell';
 import { ModalHeader, ModalBody, ModalFooter, ModalTitle } from '../ModalPrimitives';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
@@ -39,12 +40,19 @@ interface FilterDrawerModalProps {
   setCustomDateTo: (val: string) => void;
   selectedRegion: string;
   selectedRegionName: string | null;
+  regions: JurisdictionOption[];
   onSelectRegion: (region: string) => void;
+  selectedProvince: string;
+  selectedProvinceName: string | null;
+  provinces: JurisdictionOption[];
+  hasProvinceTier: boolean;
+  onSelectProvince: (province: string) => void;
   selectedCity: string;
-  citiesForRegion: { id: string; name: string }[];
+  cities: JurisdictionOption[];
   onSelectCity: (city: string) => void;
   selectedBarangay: string;
-  barangaysForCity: string[];
+  barangays: JurisdictionOption[];
+  isLoadingBarangays: boolean;
   onSelectBarangay: (barangay: string) => void;
   selectedCategory: string;
   setSelectedCategory: (cat: string) => void;
@@ -71,12 +79,19 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
   setCustomDateTo,
   selectedRegion,
   selectedRegionName,
+  regions,
   onSelectRegion,
+  selectedProvince,
+  selectedProvinceName,
+  provinces,
+  hasProvinceTier,
+  onSelectProvince,
   selectedCity,
-  citiesForRegion,
+  cities,
   onSelectCity,
   selectedBarangay,
-  barangaysForCity,
+  barangays,
+  isLoadingBarangays,
   onSelectBarangay,
   selectedCategory,
   setSelectedCategory,
@@ -255,12 +270,19 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
             geoFilter={geoFilter}
             selectedRegion={selectedRegion}
             selectedRegionName={selectedRegionName}
+            regions={regions}
             onSelectRegion={onSelectRegion}
+            selectedProvince={selectedProvince}
+            selectedProvinceName={selectedProvinceName}
+            provinces={provinces}
+            hasProvinceTier={hasProvinceTier}
+            onSelectProvince={onSelectProvince}
             selectedCity={selectedCity}
-            citiesForRegion={citiesForRegion}
+            cities={cities}
             onSelectCity={onSelectCity}
             selectedBarangay={selectedBarangay}
-            barangaysForCity={barangaysForCity}
+            barangays={barangays}
+            isLoadingBarangays={isLoadingBarangays}
             onSelectBarangay={onSelectBarangay}
           />
 

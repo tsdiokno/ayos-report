@@ -20,7 +20,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CATEGORY_LABELS, AGENCIES } from '@/lib/agencies';
-import { PH_REGIONS, getBarangaysForCity } from '@/lib/phLocations';
+import { useJurisdictionOptions } from '@/hooks/useJurisdictionOptions';
 import {
   DateRangePreset,
   ExplorePreset,
@@ -65,6 +65,8 @@ interface FilterBarProps {
   setSearchQuery: (query: string) => void;
   selectedRegion: string;
   onSelectRegion: (region: string) => void;
+  selectedProvince: string;
+  onSelectProvince: (province: string) => void;
   selectedCity: string;
   onSelectCity: (city: string) => void;
   selectedBarangay: string;
@@ -105,6 +107,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   setSearchQuery,
   selectedRegion,
   onSelectRegion,
+  selectedProvince,
+  onSelectProvince,
   selectedCity,
   onSelectCity,
   selectedBarangay,
@@ -138,20 +142,15 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const [isDeletePresetOpen, setIsDeletePresetOpen] = useState(false);
   const [isDraftVisible, setIsDraftVisible] = useState(false);
 
-  const citiesForRegion = React.useMemo(() => {
-    if (selectedRegion === 'all') {
-      return PH_REGIONS.flatMap((r) => r.cities);
-    }
-    const found = PH_REGIONS.find((r) => r.id === selectedRegion);
-    return found ? found.cities : [];
-  }, [selectedRegion]);
-
-  const barangaysForCity = React.useMemo(() => {
-    if (selectedCity === 'all') {
-      return [];
-    }
-    return getBarangaysForCity(selectedCity);
-  }, [selectedCity]);
+  // Cascading Region → Province → City → Barangay options from the PSGC catalog (the same
+  // dataset the pin resolver reads). Loaded when the drawer opens, or earlier when a saved view
+  // needs place labels.
+  const jurisdiction = useJurisdictionOptions({
+    enabled: isDrawerOpen || savedPresets.length > 0,
+    selectedRegion,
+    selectedProvince,
+    selectedCity,
+  });
 
   // A pinned/Near Me view defaults to nearest-to-furthest; every other view defaults to newest.
   const defaultSortMode: SortMode = geoFilter ? 'nearest' : 'recent';
@@ -161,6 +160,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     statusFilter !== 'all',
     !isDefaultSort,
     selectedRegion !== 'all',
+    selectedProvince !== 'all',
     selectedCity !== 'all',
     selectedBarangay !== 'all',
     selectedCategory !== 'all',
@@ -206,10 +206,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     onSelectPreset(value as ExplorePreset);
   };
 
-  const selectedRegionName =
-    selectedRegion !== 'all'
-      ? PH_REGIONS.find((r) => r.id === selectedRegion)?.name || selectedRegion
-      : null;
+  const selectedRegionName = jurisdiction.selectedRegionLabel;
 
   const selectedCategoryLabel =
     selectedCategory !== 'all'
@@ -458,11 +455,23 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               />
             )}
 
+            {selectedProvince !== 'all' && (
+              <FilterChip
+                label={jurisdiction.selectedProvinceLabel || selectedProvince}
+                onRemove={() => onSelectProvince('all')}
+                removeAriaLabel={`Remove province filter ${
+                  jurisdiction.selectedProvinceLabel || selectedProvince
+                }`}
+              />
+            )}
+
             {selectedCity !== 'all' && (
               <FilterChip
-                label={selectedCity}
+                label={jurisdiction.selectedCityLabel || selectedCity}
                 onRemove={() => onSelectCity('all')}
-                removeAriaLabel={`Remove city filter ${selectedCity}`}
+                removeAriaLabel={`Remove city filter ${
+                  jurisdiction.selectedCityLabel || selectedCity
+                }`}
               />
             )}
 
@@ -573,12 +582,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           setCustomDateTo={setCustomDateTo}
           selectedRegion={selectedRegion}
           selectedRegionName={selectedRegionName}
+          regions={jurisdiction.regions}
           onSelectRegion={onSelectRegion}
+          selectedProvince={selectedProvince}
+          selectedProvinceName={jurisdiction.selectedProvinceLabel}
+          provinces={jurisdiction.provinces}
+          hasProvinceTier={jurisdiction.hasProvinceTier}
+          onSelectProvince={onSelectProvince}
           selectedCity={selectedCity}
-          citiesForRegion={citiesForRegion}
+          cities={jurisdiction.cities}
           onSelectCity={onSelectCity}
           selectedBarangay={selectedBarangay}
-          barangaysForCity={barangaysForCity}
+          barangays={jurisdiction.barangays}
+          isLoadingBarangays={jurisdiction.isLoadingBarangays}
           onSelectBarangay={onSelectBarangay}
           selectedCategory={selectedCategory}
           setSelectedCategory={setSelectedCategory}
