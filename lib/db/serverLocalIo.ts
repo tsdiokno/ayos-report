@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
-import { DB_SCHEMA_VERSION, NormalizedDatabaseState } from '../types';
+import { DB_SCHEMA_VERSION } from '../types';
+import type { ServerDatabaseState } from '../serverFixLedger';
 import {
   APPLIED_MIGRATIONS,
   createSeedDatabaseState,
@@ -18,7 +19,7 @@ const DB_FILE = path.join(DB_DIR, 'database.json');
 const LEGACY_DB_FILE = path.join(process.cwd(), '.ayusin-db', 'database.json');
 
 const globalForDb = globalThis as unknown as {
-  __civicReporterDbState?: NormalizedDatabaseState;
+  __civicReporterDbState?: ServerDatabaseState;
   __civicReporterDbLock?: Promise<void>;
   __civicReporterFsReadOnly?: boolean;
 };
@@ -28,7 +29,7 @@ export function resetServerStoreMemoryCache(): void {
 }
 
 function scrubDemoArtifactsIfProd(
-  state: NormalizedDatabaseState,
+  state: ServerDatabaseState,
   skipDeviceId?: string
 ): boolean {
   if (!isProductionModeRuntime()) return false;
@@ -39,6 +40,7 @@ function scrubDemoArtifactsIfProd(
       delete state.reports[reportId];
       delete state.verificationsByReport[reportId];
       delete state.fixVotesByReport[reportId];
+      if (state.fixEvidenceByReport) delete state.fixEvidenceByReport[reportId];
       stripped = true;
     }
   }
@@ -82,7 +84,7 @@ export async function withDbLock<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function persistStateToDisk(state: NormalizedDatabaseState): Promise<void> {
+export async function persistStateToDisk(state: ServerDatabaseState): Promise<void> {
   globalForDb.__civicReporterDbState = state;
   if (globalForDb.__civicReporterFsReadOnly) return;
 
@@ -97,7 +99,7 @@ export async function persistStateToDisk(state: NormalizedDatabaseState): Promis
   }
 }
 
-export async function loadStateFromDisk(skipDeviceId?: string): Promise<NormalizedDatabaseState> {
+export async function loadStateFromDisk(skipDeviceId?: string): Promise<ServerDatabaseState> {
   if (globalForDb.__civicReporterDbState) {
     const cached = globalForDb.__civicReporterDbState;
     if (scrubDemoArtifactsIfProd(cached, skipDeviceId)) {
@@ -123,7 +125,13 @@ export async function loadStateFromDisk(skipDeviceId?: string): Promise<Normaliz
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      const upgraded = upgradeDatabaseSnapshot(parsed);
+      const upgradedBase = upgradeDatabaseSnapshot(parsed);
+      const upgraded: ServerDatabaseState = {
+        ...upgradedBase,
+        ...(parsed && typeof parsed === 'object' && parsed.fixEvidenceByReport
+          ? { fixEvidenceByReport: parsed.fixEvidenceByReport }
+          : {}),
+      };
 
       const strippedDummy = scrubDemoArtifactsIfProd(upgraded, skipDeviceId);
       globalForDb.__civicReporterDbState = upgraded;

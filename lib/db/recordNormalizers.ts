@@ -255,7 +255,6 @@ export function normalizeFixProofRecord(
     imageBytes: toNonNegativeInt(src.imageBytes, 0, 1_000_000),
     submittedAt: toSafeIsoString(src.submittedAt),
     contributorAlias: sanitizeText(src.contributorAlias, 60) || 'Anonymous Resident',
-    notes: sanitizeText(src.notes, 280) || 'Katibayan na naayos na ang problema.',
     isDemo: Boolean(src.isDemo),
     compactedAt: typeof src.compactedAt === 'string' ? toSafeIsoString(src.compactedAt) : null,
     archivedAt: typeof src.archivedAt === 'string' ? toSafeIsoString(src.archivedAt) : null,

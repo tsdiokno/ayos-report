@@ -3,8 +3,7 @@ import { PHOTO_PICKER_CANCEL_SETTLE_MS, PHOTO_PICKER_MAX_WAIT_MS } from './const
 /**
  * The native photo entry: one `<input type="file">` without `capture`, so a phone shows the OS
  * sheet ("Take Photo / Photo Library") and a desktop shows the file dialog. It runs BEFORE any
- * sheet is mounted — the composer/fix sheet opens only once a file comes back (or, for a
- * cancelled fix pick, empty).
+ * sheet is mounted — the composer opens only once a file comes back.
  *
  * Deliberately no `capture` attribute: a single input cannot know whether the file came from the
  * camera or the gallery, so the caller treats every pick as `captureSource: 'upload'`. A photo

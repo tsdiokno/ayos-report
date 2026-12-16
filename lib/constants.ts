@@ -376,7 +376,6 @@ export const DEFAULT_SPIKE_PROTECTION_CONFIG = {
 
 export const REPORT_DESCRIPTION_MAX_LENGTH = 280;
 export const NEAR_ME_RADIUS_KM = 8;
-export const DEFAULT_FIX_QUORUM = 6;
 
 export const API_BODY_LIMITS = {
   REPORT_BYTES: 384 * 1024, // 384 KB (single compressed photo + metadata)

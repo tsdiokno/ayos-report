@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { RefreshCw, Check } from 'lucide-react';
-import { IssueCategory, AgencyId, UrbanReport } from '@/lib/types';
+import { IssueCategory, UrbanReport } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { SubmissionGate } from './SubmissionGate';
@@ -15,7 +15,6 @@ import { LocationPermissionModal } from './upload/LocationPermissionModal';
 import { ModalShell } from './ModalShell';
 import { AlertBanner, ModalHeader, TerminalBlockCard } from './ModalPrimitives';
 import { FailureReferenceLine } from './FailureReferenceLine';
-import { REPORT_DESCRIPTION_MAX_LENGTH } from '@/lib/constants';
 import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
@@ -71,12 +70,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const hasStagedPhoto = form.isPhotoVerified;
   const canResetDescription =
     hasStagedPhoto &&
-    Boolean(form.aiSuggestedDescription) &&
-    form.description.trim() !== form.aiSuggestedDescription.trim();
-  const canResetCategory =
-    hasStagedPhoto &&
     Boolean(form.aiSuggestedCategory) &&
-    form.category !== form.aiSuggestedCategory;
+    (form.category !== form.aiSuggestedCategory ||
+      form.description.trim() !== form.aiSuggestedDescription.trim());
 
   const agencyLocationContext = {
     city: form.selectedCityName,
@@ -200,32 +196,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             </div>
 
             {form.isEditingDescription ? (
-              <div className="space-y-1 pt-0.5">
-                <div className="flex justify-end">
-                  <span
-                    className={`text-[10px] font-mono font-bold tabular-nums transition-colors ${
-                      form.description.length >= REPORT_DESCRIPTION_MAX_LENGTH
-                        ? 'text-danger font-black'
-                        : form.description.length >= REPORT_DESCRIPTION_MAX_LENGTH - 40
-                        ? 'text-yellow-600'
-                        : 'text-stone-500'
-                    }`}
-                  >
-                    {REPORT_DESCRIPTION_MAX_LENGTH - form.description.length} left
-                  </span>
-                </div>
-                <textarea
-                  rows={2}
-                  maxLength={REPORT_DESCRIPTION_MAX_LENGTH}
-                  value={form.description}
-                  onChange={(e) => form.handleDescriptionChange(e.target.value)}
-                  placeholder="Describe what is physically visible in the photo..."
-                  aria-label="Issue description"
-                  aria-invalid={Boolean(form.fieldErrors.description)}
-                  className="w-full p-2.5 text-xs sm:text-sm rounded-lg bg-stone-50 border border-stone-200 focus:border-yellow-400 focus:outline-none text-stone-950 placeholder-stone-400 font-medium resize-none"
-                  required
-                />
-              </div>
+              <select
+                value={form.category}
+                onChange={(e) => form.handleCategoryChange(e.target.value as IssueCategory)}
+                aria-label="Select category"
+                className="w-full h-9 px-2 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-950 font-medium mt-1"
+              >
+                {Object.entries(CATEGORY_LABELS).map(([catKey, val]) => (
+                  <option key={catKey} value={catKey}>
+                    {val.label}
+                  </option>
+                ))}
+              </select>
             ) : (
               <p
                 className={`text-xs font-bold leading-snug ${
@@ -236,7 +218,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                   ? 'Detecting visible issue from photo...'
                   : form.description ||
                     (form.imageDataUrl
-                      ? 'Tap Change to describe what is visible in the photo'
+                      ? 'Tap Change to choose a category for this issue'
                       : 'Upload a photo above to auto-fill description')}
               </p>
             )}
@@ -258,119 +240,32 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             />
           )}
 
-          {/* 2. Category Summary Card (pre-filled by AI, unlocked only via Change) */}
+          {/* 2. Category Summary Card (derived from the AI result or the Description override) */}
           {hasStagedPhoto && (
           <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
-                <span>Category</span>
-                {form.isAnalyzingPhoto && (
-                  <RefreshCw className="w-2.5 h-2.5 animate-spin text-stone-600" />
-                )}
-              </span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
+              <span>Category</span>
+              {form.isAnalyzingPhoto && (
+                <RefreshCw className="w-2.5 h-2.5 animate-spin text-stone-600" />
+              )}
+            </span>
 
-              <div className="flex items-center gap-3 shrink-0">
-                {canResetCategory && (
-                  <Button
-                    variant="link"
-                    size="inline"
-                    onClick={form.handleResetCategoryToAi}
-                    className="text-[11px] text-stone-500 underline font-medium"
-                  >
-                    Auto
-                  </Button>
-                )}
-                {hasStagedPhoto && (
-                  <Button
-                    variant="link"
-                    size="inline"
-                    onClick={form.handleToggleCategoryEdit}
-                    className="text-[11px] text-stone-500 underline font-medium"
-                  >
-                    {form.isEditingCategory ? 'Done' : 'Change'}
-                  </Button>
-                )}
-              </div>
+            <div className="text-xs font-bold leading-snug text-stone-950">
+              {CATEGORY_LABELS[form.category]?.label}
             </div>
-
-            <div
-              className={`text-xs font-bold leading-snug ${
-                hasStagedPhoto ? 'text-stone-950' : 'text-stone-400 font-medium'
-              }`}
-            >
-              {hasStagedPhoto
-                ? CATEGORY_LABELS[form.category]?.label
-                : 'Upload a photo above to auto-fill category'}
-            </div>
-
-            {hasStagedPhoto && form.isEditingCategory && (
-              <select
-                value={form.category}
-                onChange={(e) => form.handleCategoryChange(e.target.value as IssueCategory)}
-                aria-label="Select category"
-                className="w-full h-9 px-2 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-950 font-medium mt-1"
-              >
-                {Object.entries(CATEGORY_LABELS).map(([catKey, val]) => (
-                  <option key={catKey} value={catKey}>
-                    {val.label}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
           )}
 
-          {/* 3. Responsible Agency Summary Card (deterministic Category + Map Jurisdiction + Photo Contradiction Auto-Switch) */}
+          {/* 3. Responsible Agency Summary Card (derived deterministically from category + map jurisdiction + photo setting) */}
           {hasStagedPhoto && (
           <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                Responsible Agency
-              </span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              Responsible Agency
+            </span>
 
-              <div className="flex items-center gap-3 shrink-0">
-                {hasStagedPhoto && (
-                  <Button
-                    variant="link"
-                    size="inline"
-                    onClick={form.handleToggleManualAgency}
-                    className="text-[11px] text-stone-500 underline font-medium shrink-0"
-                  >
-                    {form.isManualOverride ? 'Auto' : 'Change'}
-                  </Button>
-                )}
-              </div>
+            <div className="text-xs font-bold leading-snug text-stone-950">
+              {resolvedAgency.code} · {resolvedAgency.fullName}
             </div>
-
-            <div
-              className={`text-xs font-bold leading-snug ${
-                hasStagedPhoto ? 'text-stone-950' : 'text-stone-400 font-medium'
-              }`}
-            >
-              {hasStagedPhoto
-                ? `${resolvedAgency.code} · ${resolvedAgency.fullName}`
-                : 'Upload a photo above to determine responsible agency'}
-            </div>
-
-            {hasStagedPhoto && form.isManualOverride && (
-              <select
-                value={form.assignedAgency}
-                onChange={(e) => {
-                  form.setAssignedAgency(e.target.value as AgencyId);
-                }}
-                aria-label="Select responsible agency"
-                className="w-full h-9 px-2 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-950 font-medium mt-1"
-              >
-                {Object.entries(AGENCIES).map(([key, ag]) => {
-                  const localized = resolveRegionalAgencyInfo(ag, agencyLocationContext);
-                  return (
-                    <option key={key} value={key}>
-                      {localized.code} - {localized.fullName}
-                    </option>
-                  );
-                })}
-              </select>
-            )}
           </div>
           )}
 

@@ -71,6 +71,7 @@ export async function POST(
 
     const validated = schemaCheck.data;
 
+    // Legacy clients may still send the deprecated note; moderate it but never persist it.
     if (validated.notes) {
       const notesGate = moderateText({ field: 'comment', value: validated.notes });
       if (!notesGate.ok) {
@@ -161,7 +162,6 @@ export async function POST(
       if (photoGate) return photoGate;
     }
 
-    const notes = typeof validated.notes === 'string' ? validated.notes : undefined;
     const proofId = isValidSafeId(validated.proofId) ? validated.proofId : undefined;
 
     const result = await recordServerFix({
@@ -170,7 +170,8 @@ export async function POST(
       hasPhoto,
       photoDataUrl,
       imageBytes: incomingBytes,
-      notes,
+      photoMeta: validated.photoMeta,
+      fixLocation: validated.fixLocation,
       contributorAlias,
       lockedUsername: identityRes.identity.username,
       proofId,

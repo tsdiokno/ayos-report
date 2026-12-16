@@ -1,67 +1,37 @@
 'use client';
 
 import React from 'react';
-import { MapPin } from 'lucide-react';
-import { FixLikelihoodAssessment } from '@/lib/fixVerification';
+import { Camera } from 'lucide-react';
 import { ToneStatusCard } from '../ToneStatusCard';
-import { StatusPill } from '../StatusPill';
 
 interface FixLikelihoodBannerProps {
-  isInferringGeo: boolean;
-  assessment: FixLikelihoodAssessment;
+  /** True while the photo's location metadata is being read. */
+  isInferringGeo?: boolean;
 }
 
+/**
+ * Static instructional hint for the fix photo slot.
+ *
+ * Deliberately carries no confidence score, tier, percentage or downgrade notice: the
+ * evidence mechanism is opaque and the server returns only a uniform confirmation.
+ */
 export const FixLikelihoodBanner: React.FC<FixLikelihoodBannerProps> = ({
-  isInferringGeo,
-  assessment,
+  isInferringGeo = false,
 }) => {
-  const likelihoodTone =
-    assessment.level === 'high'
-      ? {
-          container: 'bg-positive-50 border-positive-200 text-positive-800',
-          pillTone: 'positive' as const,
-          icon: 'text-positive',
-        }
-      : assessment.level === 'moderate'
-      ? {
-          container: 'bg-yellow-50 border-yellow-200 text-yellow-900',
-          pillTone: 'attention' as const,
-          icon: 'text-yellow-700',
-        }
-      : {
-          container: 'bg-danger-50 border-danger-200 text-danger-800',
-          pillTone: 'danger' as const,
-          icon: 'text-danger',
-        };
-
   return (
     <ToneStatusCard
-      toneClassName={likelihoodTone.container}
+      toneClassName="bg-stone-50 border-stone-200 text-stone-700"
+      space="tight"
       className="transition-colors"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-bold min-w-0">
-          <MapPin className={`w-3.5 h-3.5 shrink-0 ${likelihoodTone.icon}`} />
-          <span className="truncate">
-            {isInferringGeo ? 'Checking photo geotag...' : assessment.locationSummary}
-          </span>
-        </div>
-        {!isInferringGeo && (
-          <StatusPill
-            tone={likelihoodTone.pillTone}
-            size="sm"
-            radius="md"
-            weight="black"
-            className="shrink-0 tabular-nums"
-          >
-            {assessment.likelihoodPercent}% · {assessment.label}
-          </StatusPill>
-        )}
+      <div className="flex items-center gap-1.5 font-bold min-w-0">
+        <Camera className="w-3.5 h-3.5 shrink-0 text-stone-600" />
+        <span className="truncate">
+          {isInferringGeo
+            ? 'Reading photo location...'
+            : 'A clear photo of the repaired spot helps confirm the fix.'}
+        </span>
       </div>
-
-      {!isInferringGeo && assessment.reasons.length > 0 && (
-        <div className="text-[11px] opacity-90">{assessment.reasons.join(' · ')}</div>
-      )}
     </ToneStatusCard>
   );
 };

@@ -14,15 +14,21 @@ import { ensureSeededInSupabase, purgeDemoRowsInSupabaseIfProd } from './supabas
 import {
   buildAuthoritativeReportRecord,
   computeDerivedVerificationCount,
-  computeFixResolutionPatch,
   isActiveReportRecord,
   isNormalizedReportInvalidForProd,
-  isVerificationLockedByQuorum,
   normalizeMutationReportAndClient,
-  prepareFixProofCandidate,
+  prepareFixProofFromRequest,
   rejectIfRawDemoReportInProd,
   resolveInitialVerifierId,
+  type RecordServerFixParams,
 } from './storeLogic';
+import {
+  assessFixEvidence,
+  computeFixResolution,
+  isFixEvidenceUpgrade,
+} from '../fixEvidence';
+import { buildNextFixEvidenceRecord } from '../serverFixLedger';
+import { loadSupabaseFixEvidenceRows } from './supabaseFixEvidence';
 
 export async function insertSupabaseReport(
   rawInput: unknown,
@@ -152,13 +158,7 @@ export async function toggleSupabaseVerification(params: {
   const typedReportRow = loaded.row;
   const parsedReport = loaded.report;
 
-  const { count: proofsCount } = await supabase
-    .from('fix_proofs')
-    .select('id', { count: 'exact', head: true })
-    .eq('report_id', parsed.canonicalId)
-    .is('archived_at', null);
-
-  if (isVerificationLockedByQuorum(parsedReport, proofsCount ?? 0)) {
+  if (parsedReport.status === 'resolved') {
     return parsedReport;
   }
 
@@ -223,17 +223,9 @@ export async function toggleSupabaseVerification(params: {
   return parsedReport;
 }
 
-export async function recordSupabaseFix(params: {
-  reportId: string;
-  clientId: string;
-  hasPhoto: boolean;
-  photoDataUrl?: string;
-  imageBytes?: number;
-  notes?: string;
-  contributorAlias?: string;
-  lockedUsername?: string | null;
-  proofId?: string;
-}): Promise<{ report: ReportRecord; proof: FixProofRecord | null } | null> {
+export async function recordSupabaseFix(
+  params: RecordServerFixParams
+): Promise<{ report: ReportRecord; proof: FixProofRecord | null } | null> {
   const parsed = normalizeMutationReportAndClient(params.reportId, params.clientId);
   if (!parsed) return null;
 
@@ -245,20 +237,27 @@ export async function recordSupabaseFix(params: {
 
   const now = new Date().toISOString();
   let createdProof: FixProofRecord | null = null;
-  let nextVotesCount = typedReport.fix_votes_count;
-  let nextPhotosCount = typedReport.fix_photos_count;
+
+  const assessment = assessFixEvidence({
+    report: parsedReport,
+    kind: params.hasPhoto ? 'photo' : 'vote',
+    photoMeta: params.photoMeta,
+    fixLocation: params.fixLocation,
+  });
+
+  const evidenceRows = await loadSupabaseFixEvidenceRows(supabase, parsed.canonicalId);
+  const existingRow = evidenceRows[parsed.clientId] || null;
+
+  // Equal or lower evidence is a silent no-op (upgrades only).
+  if (existingRow && !isFixEvidenceUpgrade(existingRow.weightPoints, assessment.weightPoints)) {
+    return { report: parsedReport, proof: null };
+  }
 
   if (params.hasPhoto) {
-    const candidate = prepareFixProofCandidate({
+    const candidate = prepareFixProofFromRequest(params, {
       reportId: parsed.canonicalId,
-      photoDataUrl: params.photoDataUrl,
-      imageBytes: params.imageBytes,
-      notes: params.notes,
-      contributorAlias: params.contributorAlias,
-      lockedUsername: params.lockedUsername,
-      proofId: params.proofId,
-      now,
       isProd: parsed.isProd,
+      now,
     });
     if (!candidate.valid) return null;
 
@@ -275,52 +274,66 @@ export async function recordSupabaseFix(params: {
         return { report: parsedReport, proof: null };
       }
       createdProof = candidate.proof;
-      nextPhotosCount += 1;
-    }
-  } else {
-    const { data: existingVote } = await supabase
-      .from('report_fix_votes')
-      .select('client_id')
-      .eq('report_id', parsed.canonicalId)
-      .eq('client_id', parsed.clientId)
-      .maybeSingle();
 
-    if (!existingVote) {
-      let { error: insErr } = await supabase.from('report_fix_votes').insert({
-        report_id: parsed.canonicalId,
-        client_id: parsed.clientId,
-        has_photo: false,
-        is_demo: !parsed.isProd,
-      });
-      if (insErr && isUndefinedColumnError(insErr)) {
-        ({ error: insErr } = await supabase.from('report_fix_votes').insert({
-          report_id: parsed.canonicalId,
-          client_id: parsed.clientId,
-          has_photo: false,
-        }));
-      }
-      if (!insErr) {
-        nextVotesCount += 1;
+      if (existingRow?.proofId && existingRow.proofId !== candidate.proof.id) {
+        await supabase
+          .from('fix_proofs')
+          .update({ archived_at: now })
+          .eq('id', existingRow.proofId)
+          .is('archived_at', null);
       }
     }
   }
 
-  const resolution = computeFixResolutionPatch({
-    verificationsCount: typedReport.verifications_count || 1,
-    fixVotesCount: nextVotesCount,
-    fixPhotosCount: nextPhotosCount,
-    existingResolvedAt: typedReport.resolved_at,
+  const nextRow = buildNextFixEvidenceRecord({
+    clientId: parsed.clientId,
+    assessment,
+    existingRow,
+    proofId: createdProof?.id ?? null,
     now,
+    isDemo: !parsed.isProd,
+  });
+  evidenceRows[parsed.clientId] = nextRow;
+
+  const evidencePayload: Record<string, unknown> = {
+    report_id: parsed.canonicalId,
+    client_id: parsed.clientId,
+    has_photo: nextRow.hasPhoto,
+    tier: nextRow.tier,
+    weight_points: nextRow.weightPoints,
+    distance_m: nextRow.distanceMeters,
+    proof_id: nextRow.proofId,
+    updated_at: now,
+    is_demo: !parsed.isProd,
+  };
+
+  let { error: evErr } = await supabase
+    .from('report_fix_votes')
+    .upsert(evidencePayload, { onConflict: 'report_id,client_id' });
+  if (evErr && isUndefinedColumnError(evErr)) {
+    const { is_demo: _omitDemo, ...fallbackPayload } = evidencePayload;
+    void _omitDemo;
+    ({ error: evErr } = await supabase
+      .from('report_fix_votes')
+      .upsert(fallbackPayload, { onConflict: 'report_id,client_id' }));
+  }
+  if (evErr) {
+    return { report: parsedReport, proof: null };
+  }
+
+  const resolution = computeFixResolution({
+    verificationsCount: typedReport.verifications_count || 1,
+    rows: Object.values(evidenceRows),
   });
 
   const updatePayload: Record<string, unknown> = {
-    fix_votes_count: nextVotesCount,
-    fix_photos_count: nextPhotosCount,
+    fix_votes_count: resolution.fixVotesCount,
+    fix_photos_count: resolution.fixPhotosCount,
     updated_at: now,
     ...(resolution.isLikelyFixed
       ? {
           status: 'resolved',
-          resolved_at: resolution.resolvedAt,
+          resolved_at: typedReport.resolved_at || now,
         }
       : {}),
   };

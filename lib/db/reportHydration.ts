@@ -5,8 +5,6 @@ import {
   ReportRecord,
   UrbanReport,
 } from '../types';
-import { DEFAULT_FIX_QUORUM } from '../constants';
-import { applyResolutionToReport } from '../resolutionLogic';
 import { deriveReportDisplayTitle } from '../reportTitle';
 import { resolvePublicAssetUrl } from '../assetUrl';
 import { PRIVATE_AUTHOR_LABEL } from '../reportAuthorPrivacy';
@@ -37,7 +35,6 @@ export function hydrateUrbanReport(
       // boolean so the UI can say "You" for this device and "Someone" for everyone else.
       contributorAlias: PRIVATE_AUTHOR_LABEL,
       userAuthored: authoredProofIds.includes(p.id),
-      notes: p.notes,
     }));
 
   const effectivePhotosCount = Math.max(record.fixPhotosCount || 0, activeProofs.length);
@@ -80,10 +77,7 @@ export function hydrateUrbanReport(
     fixVotesCount: record.fixVotesCount,
     fixPhotosCount: effectivePhotosCount,
     fixProofs: activeProofs,
-    fixScore: 0,
-    fixThreshold: DEFAULT_FIX_QUORUM,
-    fixPercentage: 0,
-    isLikelyFixed: false,
+    isLikelyFixed: record.status === 'resolved',
     userVotedFixed: interactions ? interactions.fixedVoteReportIds.includes(record.id) : false,
     status: record.status,
     createdAt: record.createdAt,
@@ -95,5 +89,5 @@ export function hydrateUrbanReport(
     userAuthored: interactions?.authoredReportIds?.includes(record.id) ?? false,
   };
 
-  return applyResolutionToReport(draft);
+  return draft;
 }

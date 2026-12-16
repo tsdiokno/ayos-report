@@ -33,7 +33,6 @@ import {
   voteReportFixed,
 } from '@/lib/storage';
 import { initDeviceAuth } from '@/lib/deviceAuth';
-import { pickNativePhoto } from '@/lib/photoPicker';
 import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { FixedStatusPill } from './FixedStatusPill';
 import { AgencyContactActions } from './AgencyContactActions';
@@ -90,8 +89,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
   );
   const [isBeenHereOpen, setIsBeenHereOpen] = useState(false);
   const [isMarkFixedOpen, setIsMarkFixedOpen] = useState(false);
-  // The proof photo chosen through the native picker before the fix sheet mounts.
-  const [initialFixPhotoFile, setInitialFixPhotoFile] = useState<File | null>(null);
   const [isRemoveBookmarkOpen, setIsRemoveBookmarkOpen] = useState(false);
   const topContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -119,21 +116,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
       return;
     }
     toggleSaveReport(report.id);
-  };
-
-  /**
-   * Picker-first fix entry (`lib/photoPicker.ts`): native sheet first, fix sheet second. A
-   * cancelled sheet still opens it empty because the proof photo is optional.
-   */
-  const openMarkFixed = async () => {
-    const file = await pickNativePhoto();
-    setInitialFixPhotoFile(file);
-    setIsMarkFixedOpen(true);
-  };
-
-  const closeMarkFixed = () => {
-    setIsMarkFixedOpen(false);
-    setInitialFixPhotoFile(null);
   };
 
   return (
@@ -251,11 +233,6 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                       ? 'Zero people have seen this fixed.'
                       : `${fixedCount} ${fixedCount === 1 ? 'person has' : 'people have'} seen this fixed.`}
                   </p>
-                  {report.fixScore > 0 && (
-                    <p className="text-[11px] text-positive font-semibold tabular-nums">
-                      {report.fixPercentage}% fix progress
-                    </p>
-                  )}
                 </div>
 
                 {mediaItems.length > 1 && safeMediaIndex === 0 && (
@@ -281,8 +258,9 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                   </div>
                 ) : (
                   <>
-                    {/* Witness vote only: the author filed it, so they cannot confirm it. */}
-                    {beenHereVote.allowed && (
+                    {/* Witness vote only: the author filed it, so they cannot confirm it. On the
+                        author's own report the count stays visible as plain text. */}
+                    {beenHereVote.allowed ? (
                       <Button
                         variant="default"
                         size="md"
@@ -298,13 +276,18 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
                         )}
                         <span>I saw this too ({report.verificationsCount})</span>
                       </Button>
-                    )}
+                    ) : beenHereVote.reason === 'own_report' ? (
+                      <div className="min-h-[44px] flex-1 min-w-0 flex items-center gap-1.5 px-1 text-xs font-semibold text-stone-700">
+                        <Eye className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                        <span className="truncate">I saw this too ({report.verificationsCount})</span>
+                      </div>
+                    ) : null}
 
                     {fixedVote.allowed ? (
                       <Button
                         variant="default"
                         size="md"
-                        onClick={() => void openMarkFixed()}
+                        onClick={() => setIsMarkFixedOpen(true)}
                         className="flex-1 px-3.5 text-xs text-stone-800"
                       >
                         <Wrench className="w-3.5 h-3.5 shrink-0" />
@@ -347,10 +330,9 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
       {isMarkFixedOpen && (
         <MarkFixedModal
           isOpen={isMarkFixedOpen}
-          onClose={closeMarkFixed}
+          onClose={() => setIsMarkFixedOpen(false)}
           report={report}
           onVoteFixed={voteReportFixed}
-          initialPhotoFile={initialFixPhotoFile}
         />
       )}
 
