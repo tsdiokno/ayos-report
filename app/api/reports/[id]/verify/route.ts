@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PersistenceConfigError, toggleServerVerification } from '@/lib/db/serverStore';
 import { checkReportIpDeviceBurst } from '@/lib/serverDeviceAuth';
-import { getClientIp } from '@/lib/serverSecurity';
+import { getClientIp, hashClientIpPrefix } from '@/lib/serverSecurity';
+import { scheduleFollowUpDispatch } from '@/lib/reportDispatch/followup';
 import { VerifyReportRequestSchema } from '@/lib/moderation/schemas';
 import { moderateText } from '@/lib/moderation/text';
 import {
@@ -116,14 +117,22 @@ export async function POST(
       }
     }
 
+    const ipPrefixHash = await hashClientIpPrefix(ip);
     const updated = await toggleServerVerification({
       reportId: id,
       clientId: identityRes.identity.deviceId,
       verified,
+      ipPrefixHash,
     });
 
     if (!updated) {
       return NextResponse.json({ error: 'Report not found.' }, { status: 404 });
+    }
+
+    // A confirmation vote is the only follow-up trigger. The scheduler registers the bounded
+    // mail task with the Worker's execution context, so the voter's response is not delayed.
+    if (verified !== false && updated.status !== 'resolved') {
+      await scheduleFollowUpDispatch({ report: updated, origin: req.nextUrl.origin });
     }
 
     void syncReportsFeedToR2();

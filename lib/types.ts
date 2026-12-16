@@ -293,7 +293,21 @@ export interface DispatchLedgerEntry {
   reportId: string;
   agencyEmail: string;
   tier?: string;
+  /** 0 = initial dispatch; 5 / 15 / 45 = confirmation-milestone follow-up. */
+  milestone?: number;
+  kind?: 'initial' | 'followup';
   createdAt: string;
+}
+
+/**
+ * One server-only confirmation record's scoring metadata (`lib/reportDispatch/followupScore.ts`).
+ * `ipPrefixHash` is a salted hash of the network prefix, never a raw IP. Local-store mirror of
+ * the hosted `report_verifications` columns.
+ */
+export interface VerificationEventEntry {
+  clientId: string;
+  createdAt: string;
+  ipPrefixHash?: string;
 }
 
 /**
@@ -314,8 +328,10 @@ export interface NormalizedDatabaseState {
   ipSubmissions?: IpSubmissionEntry[];
   /** Per-device photo-check ledger (`lib/photoCheckBudget.ts`), pruned to its retention. */
   photoChecks?: PhotoCheckLedgerEntry[];
-  /** Outbound agency-dispatch claims (`lib/reportDispatch/ledger.ts`), pruned to retention. */
+  /** Outbound agency-dispatch claims (`lib/reportDispatch/ledger.ts`). */
   dispatchLedger?: DispatchLedgerEntry[];
+  /** Local mirror of hosted `report_verifications` scoring metadata (never public). */
+  verificationEventsByReport?: Record<string, VerificationEventEntry[]>;
 }
 
 /**

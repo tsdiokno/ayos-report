@@ -50,6 +50,7 @@ export {
   readServerHandleState,
   writeServerHandleState,
 } from './serverHandleState';
+export { listServerVerificationEvents } from './serverVerificationEvents';
 
 export async function getServerDatabaseSnapshot(): Promise<{
   schemaVersion: number;

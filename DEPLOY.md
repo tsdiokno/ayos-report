@@ -59,6 +59,10 @@ Both are server-only random strings. Generate each one separately, never reuse v
    10. `supabase/migrations/0010_handle_state.sql` *(creates the RLS-locked `handle_states` JSONB snapshot that carries filter presets, activity, and interaction sets for a pseudonym handle)*
    11. `supabase/migrations/0011_authored_proof_ids.sql` *(adds `authoredProofIds` to the handle-state snapshot)*
    12. `supabase/migrations/0012_photo_check_ledger.sql` *(creates the RLS-locked `photo_check_ledger` that meters each device's paid photo checks and stores their answers so a re-picked photo costs no provider call)*
+   13. `supabase/migrations/0013_report_city_code.sql` *(adds the nullable `city_code` PSGC routing key to `reports`, used by agency dispatch)*
+   14. `supabase/migrations/0013_fix_evidence.sql` *(extends `report_fix_votes` with the deterministic fix-evidence ledger columns)*
+   15. `supabase/migrations/0014_dispatch_ledger.sql` *(creates the RLS-locked `dispatch_ledger` that claims each outbound agency e-mail and enforces the delivery caps)*
+   16. `supabase/migrations/0015_followup_dispatch.sql` *(adds `ip_prefix_hash` to `report_verifications` and upgrades `dispatch_ledger` to one claim per `(report_id, milestone)` for confirmation-milestone follow-ups — run after 0014)*
 3. Copy your credentials from **Project Settings → API**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose with `NEXT_PUBLIC_`)*
@@ -195,6 +199,83 @@ pnpm exec wrangler secret put OPENAI_API_KEY
 
 ---
 
+## Step 3.2: Configure Automated Agency Dispatch & Confirmation Follow-Ups (Resend)
+
+When enabled, AyosReport sends **one initial e-mail** to the responsible agency office as soon as a report is stored, plus **confirmation-milestone follow-ups** when the server-only effective confirmation score crosses **5 → 15 → 45** after **24 h → 72 h → 7 d** from report creation. Follow-ups are triggered **only** by a new “I saw this too” confirmation (`POST /api/reports/[id]/verify`), never by fix votes, reads or a timer. The feature is **off by default**, has exactly one provider (`resend`, no cross-provider fallback), skips rather than queues when a delivery cap is reached, and never blocks or fails a citizen’s submission or vote.
+
+Required schema: migrations **`0014_dispatch_ledger.sql`** and **`0015_followup_dispatch.sql`** from Step 1 must be applied before turning the flag on.
+
+### 1. Verify a sending domain in Resend
+1. Create a [Resend](https://resend.com) account and open **Domains → Add Domain**.
+2. Enter a domain or subdomain you can DNS-edit (for example `reports.yourdomain.ph` or `oneayos.0828.studio`).
+3. Add the DNS records Resend shows at your DNS provider (SPF `TXT`, DKIM `TXT`, and the `MX` record if you also want to receive mail on that subdomain). Wait until Resend shows the domain as **Verified**.
+4. Add a DMARC record so Philippine government mail filters trust the sender: a `TXT` record named `_dmarc.<your-sending-subdomain>` (or `_dmarc`) with a value such as `v=DMARC1; p=quarantine; rua=mailto:dmarc@yourdomain.ph`.
+5. Create an API key under **API Keys → Create API Key** with sending access (ideally restricted to the verified domain).
+
+### 2. Set a monitored reply inbox
+1. Decide where agencies land when they reply (for example a Cloudflare Email Routing address forwarding to your team inbox, or any monitored mailbox).
+2. Set that address as `AGENCY_DISPATCH_REPLY_TO`. Replies are not parsed by the app — this is simply a monitored human inbox. The CSAM alert Email Worker (`workers/csam-email-worker`) is unrelated and does not need to change.
+
+### 3. Set the Worker secret and variables
+1. Store the Resend key as a Worker secret (never in `wrangler.jsonc` `vars`, never with `NEXT_PUBLIC_`):
+   ```bash
+   pnpm exec wrangler secret put RESEND_API_KEY
+   ```
+2. Set the non-secret runtime variables on the Worker (dashboard **Workers & Pages → ayos-report → Settings → Variables and Secrets**, `wrangler.jsonc` `vars`, or your deployment tooling; `keep_vars: true` keeps dashboard-set values through `wrangler deploy`):
+   ```
+   AGENCY_DISPATCH_ENABLED="true"
+   AGENCY_DISPATCH_PROVIDER="resend"
+   AGENCY_DISPATCH_FROM="AyosReport Civic Dispatch <dispatch@reports.yourdomain.ph>"
+   AGENCY_DISPATCH_REPLY_TO="dispatch-replies@yourdomain.ph"
+   ```
+   - `AGENCY_DISPATCH_ENABLED` must be exactly `"true"`; any other value reports `skipped reason=disabled`.
+   - `AGENCY_DISPATCH_FROM` must include a recognizable display name and an address on the **verified** Resend domain; the sender parses the bare address inside `<...>`.
+   - `AGENCY_DISPATCH_PROVIDER` accepts only `"resend"`. A typo or a missing key/from/reply configuration is reported as `skipped reason=provider` / `reason=missing_env` in the `[dispatch]` log line — nothing is silently sent from another vendor.
+   - **GitHub Actions deploys (Step 4, Option B):** `supabase db push` applies migrations `0014`/`0015` automatically, but the workflow does **not** sync `RESEND_API_KEY` or the `AGENCY_DISPATCH_*` variables. Set them once directly on the Worker (dashboard or `pnpm exec wrangler secret put`) after the first deploy; `keep_vars: true` preserves the variables on later deploys, and the secret persists.
+
+### 4. Local development
+1. Add the same values to `.env.local` (copy the names from `.env.example`).
+2. With `SUPABASE_URL` blank, the dispatch ledger lives in `.civicreporter-db/database.json` (`dispatchLedger`). Demo/seed reports are always skipped (`reason=demo`), so local testing needs a real (non-demo) report.
+
+### 5. Verify dispatch after deploy
+1. Start a live log tail: `pnpm exec wrangler tail`.
+2. Submit a test report with a real photo. Expect exactly one server line like:
+   ```
+   [dispatch] report=<ID> agency=... tier=... outcome=sent ms=...
+   ```
+   and one row in Supabase:
+   ```sql
+   select report_id, agency_email, milestone, kind, created_at
+   from public.dispatch_ledger
+   order by created_at desc limit 20;
+   ```
+   The initial row has `milestone = 0` and `kind = 'initial'`. The agency inbox should receive one plain-text e-mail with the report summary, map/permalink links, and the evidence-card image attached.
+3. Outcome values you might see and what they mean:
+   - `skipped reason=disabled` (flag off), or `reason=missing_env` / `reason=provider` (key, sender address, or provider name misconfigured).
+   - `skipped reason=stale` — the report is older than the 1-hour initial-dispatch window.
+   - `skipped reason=no_card` — the client could not rasterise an evidence card within the byte cap (`DISPATCH_CARD_MAX_BYTES`).
+   - `skipped reason=agency_rate_limited` / `global_rate_limited` — delivery caps: 3/hour and 15/day per recipient address, 80/day app-wide (constants in `lib/constants.ts`; stays under Resend Free’s 100 e-mails/day). Capped reports are still live; they are skipped, never queued.
+   - `skipped reason=already_dispatched` — the ledger already holds that `(report, milestone)` claim (retries are harmless).
+   - `ledger=fail_open:<Cause>` — the ledger was unreachable; the initial mail is still sent (fail-open), while a follow-up is skipped (`reason=ledger_unavailable`) so it can never send unclaimed.
+4. Check the confirmation-vote path for follow-ups:
+   - Follow-ups require the report to be at least 24 h old and to have at least 5 stored confirmations before the first check even runs; each confirmation contributes at most `Δt / 180 s` against the previous row, and each salted network prefix (`/24` IPv4, `/48` IPv6) contributes at most 2 effective confirmations. Milestones are 5 / 15 / 45 with floors 24 h / 72 h / 7 d from report creation.
+   - On a qualifying confirmation vote, the verify route schedules the send with the Worker’s `ctx.waitUntil` so the voter is not delayed; the log shows `[dispatch] report=... kind=followup milestone=<5|15|45> outcome=sent`, and `dispatch_ledger` gains a row with that `milestone` and `kind = 'followup'`. Confirmations are stored in `report_verifications` (with `ip_prefix_hash`); you can inspect them with:
+     ```sql
+     select report_id, client_id, created_at, ip_prefix_hash
+     from public.report_verifications
+     where report_id = '<REPORT_ID>'
+     order by created_at;
+     ```
+   - Undoing a confirmation never sends a follow-up, and an already-claimed milestone never re-sends. Missing the initial dispatch (for example because it was rate-capped) does not block a later follow-up — the follow-up e-mail is self-contained.
+
+### 6. Troubleshooting
+- **`http_403` / `http_422`** in `[dispatch] ... outcome=failed` — Resend rejected the request; usually the domain is not verified or the `From` address is not on the verified domain. Check the bounded `detail` in the Resend dashboard / Worker logs.
+- **`timeout` / `network`** — the provider did not answer inside `DISPATCH_SEND_TIMEOUT_MS` (8 s); the report is already saved and the outcome is logged only.
+- **No `[dispatch]` line at all** — the client could not build or send the evidence card; check the browser console for `[dispatch] client outcome=...` and confirm the dispatch route is reachable.
+- **Follow-up never sends** — verify `report_verifications` has rows with timestamps and (after migration 0015) `ip_prefix_hash` values, that the effective score can actually reach 5 (spaced confirmations from at least 3 distinct prefixes, not a same-minute burst), and that 24 h have elapsed since `reports.created_at`.
+
+---
+
 ## Step 4: Deploy Frontend & API to Cloudflare Workers (OpenNext)
 
 The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `ayos-report` (`wrangler.jsonc`). Workers are on the Free plan (`100,000` requests/day, `10 ms` CPU per request, `50` subrequests per request). There is no Pages project to create.
@@ -211,8 +292,9 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
    - `pnpm exec wrangler secret put R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
    - Optional: `OPENAI_API_KEY`, `CSAM_*` variables (Step 3)
    - Optional: `pnpm exec wrangler secret put OPENROUTER_API_KEY` — only when `IMAGE_VISION_PROVIDER="openrouter"` (Step 3.1)
+   - Optional: `pnpm exec wrangler secret put RESEND_API_KEY` — only when automated agency dispatch is enabled (Step 3.2)
    - Workers AI needs **no secret**; it uses the `AI` binding declared in `wrangler.jsonc` (Step 3.1)
-4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`, `HANDLE_RESTORE_ENABLED` (default `false`; flip to `true` only when the handle-recovery screen ships).
+4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`, `HANDLE_RESTORE_ENABLED` (default `false`; flip to `true` only when the handle-recovery screen ships), and — when enabling automated agency dispatch (Step 3.2) — `AGENCY_DISPATCH_ENABLED`, `AGENCY_DISPATCH_PROVIDER`, `AGENCY_DISPATCH_FROM`, `AGENCY_DISPATCH_REPLY_TO`.
 5. Build and deploy: `pnpm run deploy` (runs `opennextjs-cloudflare build` then `opennextjs-cloudflare deploy`).
 6. Preview the Workers runtime locally before deploying: `pnpm run preview`.
 
@@ -221,7 +303,7 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
 ### Option B: Automated GitHub Actions (`.github/workflows/ci-deploy.yml`)
 Add repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `DEVICE_AUTH_SECRET`, `CRON_SECRET`. The `CLOUDFLARE_API_TOKEN` needs **Workers Scripts: Edit** permission. Add repository **variables** `APP_URL` and `NEXT_PUBLIC_CARTO_API_KEY` (the deploy job hard-fails without either). `SUPABASE_URL` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` are accepted from **either** context (secret or variable) because neither is actually secret; everything else must be a repository secret. Everything must be **repository-level, not environment-scoped**: the deploy job declares no `environment:`, so environment secrets are invisible to it. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, and runs `opennextjs-cloudflare build && opennextjs-cloudflare deploy`. Pull requests to `main` run only the quality gate (no migrations or deploy). Migration `0010_handle_state` ships with that push automatically; it must land before the Worker deploy that writes `handle_states`, which the existing ordering already guarantees.
 
-> The workflow syncs `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY` as optional secrets (skipped when empty). `SUPABASE_URL` is required too, but it is not written as a secret: a Worker cannot bind a var and a secret under one name, so if `SUPABASE_URL` is already a Worker variable (the layout Step 4 asks for) the sync step logs `SUPABASE_URL is already bound on the Worker as a variable; keeping it` and continues instead of failing with `code: 10053`. It is only pushed as a secret on a Worker that has no such variable yet. Each secret write creates and deploys a new Worker version, so a write that arrives while the previous version is still rolling out is refused with `code: 10215` (`… the latest version of your Worker isn't currently deployed`); the step waits 10 s and retries that write up to four attempts instead of failing the run on a settling race. It then checks `/api/health` and fails unless `ok` is `true` **and** the reported `build` equals the pushed commit short-SHA, so a skipped or half-finished deploy cannot report success. A skipped deploy names its cause in the job's annotations (every empty runtime secret, Cloudflare credential and the three Supabase migration values get one annotation each); after adding a secret, re-run the deploy with `workflow_dispatch` rather than pushing an empty commit — a dispatch deploys and migrates exactly like a push to `main`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
+> The workflow syncs `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY` as optional secrets (skipped when empty). It does **not** sync `RESEND_API_KEY`; when automated agency dispatch is enabled (Step 3.2), add that Worker secret directly once (dashboard or `wrangler secret put RESEND_API_KEY`) along with the `AGENCY_DISPATCH_*` Worker variables — they survive later deploys. `SUPABASE_URL` is required too, but it is not written as a secret: a Worker cannot bind a var and a secret under one name, so if `SUPABASE_URL` is already a Worker variable (the layout Step 4 asks for) the sync step logs `SUPABASE_URL is already bound on the Worker as a variable; keeping it` and continues instead of failing with `code: 10053`. It is only pushed as a secret on a Worker that has no such variable yet. Each secret write creates and deploys a new Worker version, so a write that arrives while the previous version is still rolling out is refused with `code: 10215` (`… the latest version of your Worker isn't currently deployed`); the step waits 10 s and retries that write up to four attempts instead of failing the run on a settling race. It then checks `/api/health` and fails unless `ok` is `true` **and** the reported `build` equals the pushed commit short-SHA, so a skipped or half-finished deploy cannot report success. A skipped deploy names its cause in the job's annotations (every empty runtime secret, Cloudflare credential and the three Supabase migration values get one annotation each); after adding a secret, re-run the deploy with `workflow_dispatch` rather than pushing an empty commit — a dispatch deploys and migrates exactly like a push to `main`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
 
 ### Pages Retirement
 If an earlier `ayos-report` Cloudflare Pages project exists, delete it after the Worker is live so there is one deployment to manage. Delete any `*.pages.dev` Turnstile hostnames and R2 CORS origins once you have confirmed the Worker URL.
@@ -273,6 +355,7 @@ Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly fr
 6. Submit once and confirm **no alias prompt appears**: the report is attributed to the derived handle (`word-nnnnnn`, e.g. `bayani-482913`) shown in **Activity**.
 7. In DevTools, delete only the `civicreporter_dev_token` cookie and reload: the device stays verified (the cookie is re-attached by `GET /api/device/session`, seeded from the `localStorage` + IndexedDB mirror) and no new Turnstile impression is required.
 8. In DevTools → Network, confirm `GET /api/device/handle-state` returns your saved filter presets/activity after a submission, and that `POST` round-trips them.
+9. If `AGENCY_DISPATCH_ENABLED="true"`: submit a test report while running `pnpm exec wrangler tail`, confirm one `[dispatch] ... outcome=sent` line and one `dispatch_ledger` row with `milestone = 0`, and verify the agency inbox received the single evidence-card e-mail. Follow-ups only appear on a later confirmation vote after the 24 h / 5-confirmation gate — see **Step 3.2, Verify dispatch after deploy** for the exact checks, caps and troubleshooting.
 
 ---
 

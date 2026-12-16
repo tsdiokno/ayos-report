@@ -2,19 +2,21 @@ import {
   DISPATCH_AGENCY_DAILY_CAP,
   DISPATCH_AGENCY_HOURLY_CAP,
   DISPATCH_GLOBAL_DAILY_CAP,
-  DISPATCH_LEDGER_RETENTION_MS,
+  DISPATCH_LEDGER_MAX_LOCAL_ENTRIES,
 } from '../constants';
 import { loadStateFromDisk, persistStateToDisk, withDbLock } from '../db/serverLocalIo';
 import { getSupabaseClient, isSupabaseConfigured } from '../db/supabaseStore';
 import type { DispatchLedgerEntry } from '../types';
 
 /**
- * The one owner of the agency-dispatch claim and delivery caps.
+ * The one owner of every agency-dispatch claim and delivery cap.
  *
- * One ledger row per report id. The UNIQUE report id makes the insert the atomic
- * once-per-report lock across Workers isolates (`23505` means a concurrent claim won), while the
- * same rows feed the per-agency sliding window and the app-wide daily ceiling. The table is
- * self-trimming to `DISPATCH_LEDGER_RETENTION_MS`.
+ * One ledger row per `(report id, milestone)`: milestone 0 is the initial e-mail, 5 / 15 / 45 are
+ * confirmation-milestone follow-ups. The unique pair makes the insert the atomic once-per-claim
+ * lock across Workers isolates (`23505` means another request won), while the recent rows feed
+ * the per-agency sliding window and the app-wide daily ceiling. Rows are never pruned: the claim
+ * record is permanent and tiny (bounded by the daily ceiling); only the local JSON mirror keeps a
+ * count bound.
  *
  * Failure mode: **fail open**. Dispatch must never affect a submission that already succeeded, so
  * a storage error still claims the send and reports `degraded` for the orchestrator's single
@@ -23,6 +25,8 @@ import type { DispatchLedgerEntry } from '../types';
 const LEDGER_TABLE = 'dispatch_ledger';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+
+export type DispatchKind = 'initial' | 'followup';
 
 export type DispatchSkipReason =
   | 'already_dispatched'
@@ -41,6 +45,11 @@ interface LedgerRow {
 
 function normalizeEmail(value: string): string {
   return (value || '').trim().toLowerCase();
+}
+
+function normalizeMilestone(value: unknown): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? Math.floor(num) : 0;
 }
 
 function failureName(err: unknown): string {
@@ -76,12 +85,11 @@ function evaluateCaps(
   return { ok: true };
 }
 
-async function readSupabaseRows(
-  supabase: ReturnType<typeof getSupabaseClient>
+async function readRecentSupabaseRows(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  nowMs: number
 ): Promise<LedgerRow[]> {
-  const cutoff = new Date(Date.now() - DISPATCH_LEDGER_RETENTION_MS).toISOString();
-  // Mirrors `recordIpSubmission`/`photoCheckBudget`: prune on the way in, so the ledger trims itself.
-  await supabase.from(LEDGER_TABLE).delete().lt('created_at', cutoff);
+  const cutoff = new Date(nowMs - DAY_MS).toISOString();
   const { data, error } = await supabase
     .from(LEDGER_TABLE)
     .select('report_id, agency_email, created_at')
@@ -105,24 +113,25 @@ async function readSupabaseRows(
     .filter((row): row is LedgerRow => row !== null);
 }
 
-async function claimSupabase(
-  reportId: string,
-  agencyEmail: string,
-  tier?: string
-): Promise<DispatchClaim> {
+async function claimSupabase(params: {
+  reportId: string;
+  agencyEmail: string;
+  tier?: string;
+  milestone: number;
+  kind: DispatchKind;
+}): Promise<DispatchClaim> {
   const supabase = getSupabaseClient();
-  const rows = await readSupabaseRows(supabase);
-  if (rows.some((row) => row.reportId === reportId)) {
-    return { decision: 'skipped', reason: 'already_dispatched' };
-  }
-
-  const cap = evaluateCaps(rows, agencyEmail, Date.now());
+  const now = Date.now();
+  const rows = await readRecentSupabaseRows(supabase, now);
+  const cap = evaluateCaps(rows, params.agencyEmail, now);
   if (!cap.ok) return { decision: 'skipped', reason: cap.reason };
 
   const { error } = await supabase.from(LEDGER_TABLE).insert({
-    report_id: reportId,
-    agency_email: agencyEmail,
-    ...(tier ? { tier } : {}),
+    report_id: params.reportId,
+    agency_email: params.agencyEmail,
+    milestone: params.milestone,
+    kind: params.kind,
+    ...(params.tier ? { tier: params.tier } : {}),
   });
   if (error) {
     if (error.code === '23505') {
@@ -133,21 +142,25 @@ async function claimSupabase(
   return { decision: 'claimed' };
 }
 
-async function claimLocal(
-  reportId: string,
-  agencyEmail: string,
-  tier?: string
-): Promise<DispatchClaim> {
+async function claimLocal(params: {
+  reportId: string;
+  agencyEmail: string;
+  tier?: string;
+  milestone: number;
+  kind: DispatchKind;
+}): Promise<DispatchClaim> {
   return withDbLock<DispatchClaim>(async () => {
     const state = await loadStateFromDisk();
     const now = Date.now();
-    const cutoffMs = now - DISPATCH_LEDGER_RETENTION_MS;
-    const entries = (state.dispatchLedger || []).filter((entry) => {
-      const ts = new Date(entry.createdAt).getTime();
-      return Number.isFinite(ts) && ts >= cutoffMs;
-    });
+    const entries = state.dispatchLedger || [];
 
-    if (entries.some((entry) => entry.reportId === reportId)) {
+    if (
+      entries.some(
+        (entry) =>
+          entry.reportId === params.reportId &&
+          normalizeMilestone(entry.milestone) === params.milestone
+      )
+    ) {
       return { decision: 'skipped', reason: 'already_dispatched' };
     }
 
@@ -159,39 +172,76 @@ async function claimLocal(
       }))
       .filter((row) => Number.isFinite(row.createdAtMs));
 
-    const cap = evaluateCaps(rows, agencyEmail, now);
+    const cap = evaluateCaps(rows, params.agencyEmail, now);
     if (!cap.ok) return { decision: 'skipped', reason: cap.reason };
 
     const next: DispatchLedgerEntry = {
-      reportId,
-      agencyEmail,
-      ...(tier ? { tier } : {}),
+      reportId: params.reportId,
+      agencyEmail: params.agencyEmail,
+      ...(params.tier ? { tier: params.tier } : {}),
+      milestone: params.milestone,
+      kind: params.kind,
       createdAt: new Date(now).toISOString(),
     };
-    state.dispatchLedger = [...entries, next].slice(-5000);
+    state.dispatchLedger = [...entries, next].slice(-DISPATCH_LEDGER_MAX_LOCAL_ENTRIES);
     await persistStateToDisk(state);
     return { decision: 'claimed' };
   });
 }
 
+/** Milestones already claimed for a report (`0` = initial dispatch, `5/15/45` = follow-ups). */
+export async function listClaimedMilestones(reportId: string): Promise<number[]> {
+  const id = (reportId || '').trim();
+  if (!id) return [];
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from(LEDGER_TABLE)
+      .select('milestone')
+      .eq('report_id', id);
+    if (error) throw new Error(error.message || 'dispatch_ledger_read_failed');
+    return Array.from(
+      new Set(
+        (data ?? []).map((row) => normalizeMilestone((row as { milestone?: unknown }).milestone))
+      )
+    );
+  }
+
+  const state = await loadStateFromDisk();
+  return Array.from(
+    new Set(
+      (state.dispatchLedger || [])
+        .filter((entry) => entry.reportId === id)
+        .map((entry) => normalizeMilestone(entry.milestone))
+    )
+  );
+}
+
 /**
- * Atomically claims the single dispatch for `reportId` and checks the delivery caps first.
- * Returns `skipped` with a reason when the report was already claimed or a cap is reached; a
- * storage failure claims with `degraded` so the caller can surface it in its one log line.
+ * Atomically claims one dispatch (`milestone` 0 for the initial e-mail, 5/15/45 for follow-ups)
+ * after checking the shared delivery caps. A storage failure claims with `degraded` so the caller
+ * can surface it in its one log line.
  */
 export async function claimDispatch(params: {
   reportId: string;
   agencyEmail: string;
   tier?: string;
+  milestone?: number;
+  kind?: DispatchKind;
 }): Promise<DispatchClaim> {
   const reportId = (params.reportId || '').trim();
   const agencyEmail = normalizeEmail(params.agencyEmail);
   const tier = (params.tier || '').trim() || undefined;
+  const milestone = normalizeMilestone(params.milestone);
+  const kind: DispatchKind = params.kind === 'followup' ? 'followup' : 'initial';
   if (!reportId || !agencyEmail) return { decision: 'claimed' };
 
   try {
-    if (isSupabaseConfigured()) return await claimSupabase(reportId, agencyEmail, tier);
-    return await claimLocal(reportId, agencyEmail, tier);
+    if (isSupabaseConfigured()) {
+      return await claimSupabase({ reportId, agencyEmail, tier, milestone, kind });
+    }
+    return await claimLocal({ reportId, agencyEmail, tier, milestone, kind });
   } catch (err) {
     return { decision: 'claimed', degraded: `fail_open:${failureName(err)}` };
   }

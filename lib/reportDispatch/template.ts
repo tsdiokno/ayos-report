@@ -42,8 +42,10 @@ export function buildAgencyDispatchEmail(params: {
   report: ReportRecord;
   target: DispatchTarget;
   origin: string;
+  /** Present only for a confirmation-milestone follow-up mail. */
+  followUp?: { milestone: number } | null;
 }): AgencyDispatchEmail {
-  const { report, target } = params;
+  const { report, target, followUp } = params;
   const origin = params.origin.replace(/\/+$/, '');
   const categoryLabel = CATEGORY_LABELS[report.category]?.label || 'Infrastructure';
   const title = deriveReportDisplayTitle({ category: report.category, location: report.location });
@@ -63,7 +65,9 @@ export function buildAgencyDispatchEmail(params: {
       ? `${shortLocation}, ${city}`
       : shortLocation;
 
-  const subject = `[${APP_NAME} #${report.id}] ${categoryLabel} — ${subjectLocation}`;
+  const subject = followUp
+    ? `[${APP_NAME} #${report.id}] Update: ${followUp.milestone} neighbors confirmed — ${subjectLocation}`
+    : `[${APP_NAME} #${report.id}] ${categoryLabel} — ${subjectLocation}`;
 
   const text = [
     `To: ${target.officeName}`,
@@ -72,7 +76,10 @@ export function buildAgencyDispatchEmail(params: {
     `This is an automated citizen infrastructure report forwarded via ${APP_NAME} (${origin}), a`,
     'public civic-reporting platform that routes geo-tagged community issues to the local',
     'government office responsible for them. No account or portal login is required to receive',
-    'or respond to this report. It is sent once, when the report is first submitted.',
+    'or respond to this report.',
+    followUp
+      ? `This is a follow-up update: at least ${followUp.milestone} neighbors have now confirmed this issue.`
+      : 'It is sent once, when the report is first submitted; a follow-up update may follow if enough neighbors later confirm it.',
     '',
     '==================================================',
     'INCIDENT SUMMARY',
@@ -102,12 +109,16 @@ export function buildAgencyDispatchEmail(params: {
     '==================================================',
     'EVIDENCE',
     '==================================================',
-    `Attached:       ${APP_NAME} evidence card (the reported photo with report metadata).`,
+    followUp
+      ? 'Evidence:       the reported photo is linked below.'
+      : `Attached:       ${APP_NAME} evidence card (the reported photo with report metadata).`,
     `Report Link:    ${permalink}`,
     `Photo Link:     ${photoUrl || 'Not available'}`,
     '',
     '---',
-    `Sent automatically by ${APP_NAME} Dispatch on first submission only.`,
+    followUp
+      ? `Sent automatically by ${APP_NAME} Dispatch when a confirmation milestone was reached.`
+      : `Sent automatically by ${APP_NAME} Dispatch on first submission; a milestone update may follow if neighbors confirm this issue.`,
     'Reply to this message to reach the AyosReport team with a ticket number or status update.',
   ].join('\n');
 

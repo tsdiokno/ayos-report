@@ -1,6 +1,10 @@
 import { NextRequest } from 'next/server';
 import { stripForbiddenObjectKeys } from './security';
 import { isProductionModeRuntime } from './demoConfig';
+import {
+  DISPATCH_FOLLOWUP_PREFIX_V4_BITS,
+  DISPATCH_FOLLOWUP_PREFIX_V6_BITS,
+} from './constants';
 
 /**
  * Extracts best-effort client IP from reverse-proxy headers for rate limiting.
@@ -42,6 +46,40 @@ export async function hashClientIp(ip: string): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+/**
+ * Coarse network prefix of a client IP (`/24` for IPv4, `/48` for IPv6) used only to cap how
+ * much of a report's effective confirmation score one network can carry. Never persisted raw.
+ */
+export function ipPrefixOf(ip: string): string {
+  const trimmed = (ip || '').trim();
+  if (!trimmed || trimmed === 'unknown-ip') return 'unknown';
+
+  const normalized = trimmed.startsWith('::ffff:') ? trimmed.slice('::ffff:'.length) : trimmed;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized)) {
+    const parts = normalized.split('.').map(Number);
+    if (parts.some((part) => !Number.isFinite(part) || part < 0 || part > 255)) return 'unknown';
+    const keep = Math.max(1, Math.round(DISPATCH_FOLLOWUP_PREFIX_V4_BITS / 8));
+    return `${parts.slice(0, keep).join('.')}.0/${DISPATCH_FOLLOWUP_PREFIX_V4_BITS}`;
+  }
+
+  if (normalized.includes(':')) {
+    const head = normalized.split(':').slice(0, 3).join(':').toLowerCase();
+    return `${head}::/${DISPATCH_FOLLOWUP_PREFIX_V6_BITS}`;
+  }
+
+  return 'unknown';
+}
+
+/**
+ * Salted hash of the client's network prefix for follow-up scoring. Unknown addresses share one
+ * fixed bucket so they still count against the per-prefix cap.
+ */
+export async function hashClientIpPrefix(ip: string): Promise<string> {
+  const prefix = ipPrefixOf(ip);
+  if (prefix === 'unknown') return 'unknown';
+  return hashClientIp(`prefix:${prefix}`);
 }
 
 /**

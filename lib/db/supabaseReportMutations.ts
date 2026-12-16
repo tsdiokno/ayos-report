@@ -148,6 +148,8 @@ export async function toggleSupabaseVerification(params: {
   reportId: string;
   clientId: string;
   verified?: boolean;
+  /** Salted network-prefix hash for follow-up scoring; never a raw IP. */
+  ipPrefixHash?: string;
 }): Promise<ReportRecord | null> {
   const parsed = normalizeMutationReportAndClient(params.reportId, params.clientId);
   if (!parsed) return null;
@@ -176,9 +178,19 @@ export async function toggleSupabaseVerification(params: {
   if (nextVerified !== currentlyVerified) {
     let changed = false;
     if (nextVerified) {
-      let { error: insErr } = await supabase
-        .from('report_verifications')
-        .insert({ report_id: parsed.canonicalId, client_id: parsed.clientId, is_demo: !parsed.isProd });
+      let { error: insErr } = await supabase.from('report_verifications').insert({
+        report_id: parsed.canonicalId,
+        client_id: parsed.clientId,
+        is_demo: !parsed.isProd,
+        ...(params.ipPrefixHash ? { ip_prefix_hash: params.ipPrefixHash } : {}),
+      });
+      if (insErr && isUndefinedColumnError(insErr)) {
+        ({ error: insErr } = await supabase.from('report_verifications').insert({
+          report_id: parsed.canonicalId,
+          client_id: parsed.clientId,
+          is_demo: !parsed.isProd,
+        }));
+      }
       if (insErr && isUndefinedColumnError(insErr)) {
         ({ error: insErr } = await supabase
           .from('report_verifications')

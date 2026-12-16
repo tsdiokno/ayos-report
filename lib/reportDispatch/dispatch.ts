@@ -7,9 +7,10 @@ import { buildAgencyDispatchEmail } from './template';
 import { sendAgencyDispatchEmail, type DispatchAttachment } from './transport';
 
 /**
- * The one orchestrator for an automated agency e-mail. Called only by the dispatch route, which
- * is in turn called only by the successful create flow — so verifications and fix votes can
- * never produce a second mail. The provider idempotency key makes a client retry harmless.
+ * The one orchestrator for the initial automated agency e-mail. Called only by the dispatch
+ * route, which is in turn called only by the successful create flow; confirmation-milestone
+ * follow-ups live in `followup.ts` and fix votes never mail. The provider idempotency key makes a
+ * client retry harmless.
  *
  * Every outcome is fail-open: the report is already stored, so a skip or a send failure never
  * becomes the citizen's problem. One `[dispatch]` line names what happened without an address.

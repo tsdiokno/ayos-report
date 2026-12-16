@@ -107,6 +107,8 @@ export async function toggleServerVerification(params: {
   reportId: string;
   clientId: string;
   verified?: boolean;
+  /** Salted network-prefix hash for follow-up scoring; never a raw IP. */
+  ipPrefixHash?: string;
 }): Promise<ReportRecord | null> {
   const parsed = normalizeMutationReportAndClient(params.reportId, params.clientId);
   if (!parsed) return null;
@@ -131,13 +133,27 @@ export async function toggleServerVerification(params: {
       typeof params.verified === 'boolean' ? params.verified : !currentlyVerified;
 
     if (nextVerified !== currentlyVerified) {
+      const now = new Date().toISOString();
       const nextVoters = nextVerified
         ? [...voters, parsed.clientId]
         : voters.filter((v) => v !== parsed.clientId);
       state.verificationsByReport[parsed.canonicalId] = nextVoters;
-      report.verificationsCount = computeDerivedVerificationCount(nextVoters.length);
 
-      const now = new Date().toISOString();
+      const priorEvents = state.verificationEventsByReport?.[parsed.canonicalId] || [];
+      const withoutVoter = priorEvents.filter((entry) => entry.clientId !== parsed.clientId);
+      if (!state.verificationEventsByReport) state.verificationEventsByReport = {};
+      state.verificationEventsByReport[parsed.canonicalId] = nextVerified
+        ? [
+            ...withoutVoter,
+            {
+              clientId: parsed.clientId,
+              createdAt: now,
+              ...(params.ipPrefixHash ? { ipPrefixHash: params.ipPrefixHash } : {}),
+            },
+          ]
+        : withoutVoter;
+
+      report.verificationsCount = computeDerivedVerificationCount(nextVoters.length);
       report.updatedAt = now;
       state.updatedAt = now;
       await persistStateToDisk(state);

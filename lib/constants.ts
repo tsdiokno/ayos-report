@@ -356,9 +356,23 @@ export const DISPATCH_CLIENT_TIMEOUT_MS = 15_000;
 export const DISPATCH_AGENCY_HOURLY_CAP = 3;
 export const DISPATCH_AGENCY_DAILY_CAP = 15;
 export const DISPATCH_GLOBAL_DAILY_CAP = 80;
-export const DISPATCH_LEDGER_RETENTION_MS = 48 * 60 * 60 * 1000;
+// Ledger rows are the permanent claim record; only the local JSON mirror needs a count bound.
+export const DISPATCH_LEDGER_MAX_LOCAL_ENTRIES = 10_000;
 // Dispatch runs immediately after the create flow; a stale report is never mailed.
 export const DISPATCH_MAX_REPORT_AGE_MS = 60 * 60 * 1000;
+// Confirmation-milestone follow-ups (`lib/reportDispatch/followupScore.ts`). A new confirmation
+// weighs at most `Δt / 180s` against the previous one, and each salted IP-prefix bucket is
+// capped so one network cannot carry a report over a milestone. The time floors are measured
+// from the report's creation.
+export const DISPATCH_FOLLOWUP_VELOCITY_WINDOW_MS = 180_000;
+export const DISPATCH_FOLLOWUP_PREFIX_WEIGHT_CAP = 2;
+export const DISPATCH_FOLLOWUP_PREFIX_V4_BITS = 24;
+export const DISPATCH_FOLLOWUP_PREFIX_V6_BITS = 48;
+export const DISPATCH_FOLLOWUP_MILESTONES = [
+  { threshold: 5, floorMs: 24 * 60 * 60 * 1000 },
+  { threshold: 15, floorMs: 72 * 60 * 60 * 1000 },
+  { threshold: 45, floorMs: 7 * 24 * 60 * 60 * 1000 },
+] as const;
 // Short social-friendly summary; long enough for `#id title — N neighbors confirmed it.`
 export const SHARE_TEXT_MAX_CHARS = 180;
 export const SHARE_STATUS_RESET_MS = 2_500;

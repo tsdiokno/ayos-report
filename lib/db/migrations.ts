@@ -7,11 +7,12 @@ import {
   NormalizedDatabaseState,
   PhotoCheckLedgerEntry,
   ReportRecord,
+  VerificationEventEntry,
   type IssueCategory,
   type VisualRoadEnvironment,
 } from '../types';
 import { INITIAL_REPORTS } from '../initialData';
-import { DISPATCH_LEDGER_RETENTION_MS, PHOTO_CHECK_LEDGER_RETENTION_MS } from '../constants';
+import { DISPATCH_LEDGER_MAX_LOCAL_ENTRIES, PHOTO_CHECK_LEDGER_RETENTION_MS } from '../constants';
 import { AnalyzePhotoVisualEnvironments } from '../moderation/schemas';
 import {
   isDummyProofId,
@@ -343,7 +344,6 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
 
   const sanitizeDispatchLedger = (input: unknown): DispatchLedgerEntry[] => {
     if (!Array.isArray(input)) return [];
-    const cutoffMs = Date.now() - DISPATCH_LEDGER_RETENTION_MS;
     const entries: DispatchLedgerEntry[] = [];
     const seen = new Set<string>();
     for (const raw of input) {
@@ -353,20 +353,63 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
       const reportId = sanitizeText(rec.reportId, 32);
       const agencyEmail = sanitizeText(rec.agencyEmail, 320).toLowerCase();
       const createdAt = toSafeIsoString(rec.createdAt);
-      const createdMs = new Date(createdAt).getTime();
-      if (!reportId || !agencyEmail || !Number.isFinite(createdMs) || createdMs < cutoffMs) continue;
-      if (seen.has(reportId)) continue;
-      seen.add(reportId);
+      if (!reportId || !agencyEmail || !Number.isFinite(new Date(createdAt).getTime())) continue;
+      const milestoneRaw = Number(rec.milestone);
+      const milestone =
+        Number.isFinite(milestoneRaw) && milestoneRaw >= 0 ? Math.floor(milestoneRaw) : 0;
+      const dedupeKey = `${reportId}:${milestone}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
       entries.push({
         reportId,
         agencyEmail,
         ...(typeof rec.tier === 'string' && rec.tier.trim()
           ? { tier: sanitizeText(rec.tier, 32) }
           : {}),
+        milestone,
+        kind: rec.kind === 'followup' ? 'followup' : 'initial',
         createdAt,
       });
     }
-    return entries.slice(-5000);
+    return entries
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      .slice(-DISPATCH_LEDGER_MAX_LOCAL_ENTRIES);
+  };
+
+  const sanitizeVerificationEvents = (
+    input: unknown
+  ): Record<string, VerificationEventEntry[]> => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const out: Record<string, VerificationEventEntry[]> = {};
+    let reportCount = 0;
+    for (const [rawReportId, rawEvents] of Object.entries(
+      stripForbiddenObjectKeys(input as Record<string, unknown>)
+    )) {
+      if (reportCount >= 2000) break;
+      const reportId = sanitizeText(rawReportId, 32);
+      if (!reportId || !Array.isArray(rawEvents)) continue;
+      const events: VerificationEventEntry[] = [];
+      for (const raw of rawEvents) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        const rec = raw as Record<string, unknown>;
+        if (typeof rec.clientId !== 'string') continue;
+        const clientId = sanitizeText(rec.clientId, 128);
+        const createdAt = toSafeIsoString(rec.createdAt);
+        if (!clientId || !Number.isFinite(new Date(createdAt).getTime())) continue;
+        events.push({
+          clientId,
+          createdAt,
+          ...(typeof rec.ipPrefixHash === 'string' && rec.ipPrefixHash.trim()
+            ? { ipPrefixHash: sanitizeText(rec.ipPrefixHash, 80).toLowerCase() }
+            : {}),
+        });
+      }
+      if (events.length > 0) {
+        out[reportId] = events.slice(-2000);
+        reportCount += 1;
+      }
+    }
+    return out;
   };
 
   const sanitizeHandleStates = (input: unknown) => {
@@ -415,6 +458,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     ipSubmissions,
     photoChecks: sanitizePhotoChecks(candidate.photoChecks),
     dispatchLedger: sanitizeDispatchLedger(candidate.dispatchLedger),
+    verificationEventsByReport: sanitizeVerificationEvents(candidate.verificationEventsByReport),
   };
 }
 
@@ -433,6 +477,7 @@ function createEmptyDatabaseState(): NormalizedDatabaseState {
     ipSubmissions: [],
     photoChecks: [],
     dispatchLedger: [],
+    verificationEventsByReport: {},
   };
 }
 

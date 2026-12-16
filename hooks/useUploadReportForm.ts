@@ -1035,9 +1035,10 @@ export function useUploadReportForm({
       setSubmittedAsExisting(false);
       setSubmittedReport(result?.report || newReport);
 
-      // The report is already stored, so the agency dispatch runs after the success state and
-      // never blocks (or fails) the submission. It is the only call site: verifications and fix
-      // votes cannot produce a second e-mail.
+      // The report is already stored, so the initial agency dispatch runs after the success
+      // state and never blocks (or fails) the submission. It is the only initial-dispatch call
+      // site; confirmation-milestone follow-ups are triggered from the verify route, and fix
+      // votes never mail.
       if (result?.report) {
         void dispatchAgencyEmailForReport({
           report: result.report,

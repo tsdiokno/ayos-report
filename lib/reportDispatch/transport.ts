@@ -43,7 +43,7 @@ export async function sendAgencyDispatchEmail(params: {
   cc: string[];
   subject: string;
   text: string;
-  attachment: DispatchAttachment;
+  attachment?: DispatchAttachment | null;
   idempotencyKey: string;
 }): Promise<SendDispatchOutcome> {
   const to = normalizeEmails(params.to);
@@ -73,13 +73,17 @@ export async function sendAgencyDispatchEmail(params: {
         ...(params.replyTo ? { reply_to: params.replyTo } : {}),
         subject: params.subject,
         text: params.text,
-        attachments: [
-          {
-            filename: params.attachment.filename,
-            content: params.attachment.content,
-            content_type: params.attachment.contentType,
-          },
-        ],
+        ...(params.attachment
+          ? {
+              attachments: [
+                {
+                  filename: params.attachment.filename,
+                  content: params.attachment.content,
+                  content_type: params.attachment.contentType,
+                },
+              ],
+            }
+          : {}),
       }),
       signal: controller.signal,
     });
