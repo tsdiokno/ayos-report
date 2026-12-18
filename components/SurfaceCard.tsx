@@ -27,6 +27,12 @@ import { cn } from '@/lib/utils';
 const BASE_CLASS =
   'w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs border-y sm:border border-stone-200';
 
+/**
+ * Squircle corners (`@utility squircle` in `app/globals.css`), on by default: the report card
+ * is the one card that keeps the plain radius and opts out with `squircle={false}`.
+ */
+const SQUIRCLE_CLASS = 'squircle';
+
 const PADDING_CLASS = {
   none: '',
   sm: 'p-3.5 sm:p-4',
@@ -42,16 +48,18 @@ export interface SurfaceCardProps extends React.HTMLAttributes<HTMLElement> {
   as?: SurfaceCardTag;
   /** The shell's own padding, or `none` when the caller pads its rows. Default `none`. */
   padding?: SurfaceCardPadding;
+  /** Squircle corners. Default `true`; the report card passes `false` to keep the plain radius. */
+  squircle?: boolean;
   /** The site's own tail, merged last so it wins over the base shell. */
   className?: string;
 }
 
 export const SurfaceCard = React.forwardRef<HTMLDivElement, SurfaceCardProps>(
-  ({ as = 'div', padding = 'none', className, ...rest }, ref) => {
+  ({ as = 'div', padding = 'none', squircle = true, className, ...rest }, ref) => {
     const Tag = as as React.ElementType;
     return React.createElement(Tag, {
       ref,
-      className: cn(BASE_CLASS, PADDING_CLASS[padding], className),
+      className: cn(BASE_CLASS, squircle && SQUIRCLE_CLASS, PADDING_CLASS[padding], className),
       ...rest,
     });
   }

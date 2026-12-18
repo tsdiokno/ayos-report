@@ -40,7 +40,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
 
         {/* 4-KPI Metric Strip */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5 pt-4 border-t border-stone-200/70">
-          <div className="bg-stone-100 p-3.5 rounded-xl border border-stone-200">
+          <div className="bg-stone-100 p-3.5 rounded-xl squircle border border-stone-200">
             <div className="text-[11px] font-semibold text-stone-500 mb-0.5">Total Reports</div>
             <div className="text-xl sm:text-2xl font-black text-stone-950 tabular-nums" suppressHydrationWarning>
               {totalSubmissions.toLocaleString()}
@@ -48,7 +48,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
             <div className="text-[10px] text-stone-500 mt-0.5">submitted</div>
           </div>
 
-          <div className="bg-yellow-50/70 p-3.5 rounded-xl border border-yellow-200/80">
+          <div className="bg-yellow-50/70 p-3.5 rounded-xl squircle border border-yellow-200/80">
             <div className="text-[11px] font-semibold text-yellow-900 mb-0.5">Community Upvotes</div>
             <div className="text-xl sm:text-2xl font-black text-stone-950 tabular-nums flex items-center gap-1" suppressHydrationWarning>
               <ArrowUp className="w-4 h-4 inline stroke-[3] text-yellow-600" />
@@ -57,7 +57,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
             <div className="text-[10px] text-yellow-800 mt-0.5">recorded</div>
           </div>
 
-          <div className="bg-positive-50 p-3.5 rounded-xl border border-positive-200">
+          <div className="bg-positive-50 p-3.5 rounded-xl squircle border border-positive-200">
             <div className="text-[11px] font-semibold text-positive-700 mb-0.5">Issues Fixed</div>
             <div className="text-xl sm:text-2xl font-black text-stone-950 tabular-nums flex items-center gap-1" suppressHydrationWarning>
               <CheckCircle2 className="w-4 h-4 inline text-positive" />
@@ -66,7 +66,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
             <div className="text-[10px] text-positive-600 mt-0.5">verified by citizens</div>
           </div>
 
-          <div className="bg-danger-50 p-3.5 rounded-xl border border-danger-200">
+          <div className="bg-danger-50 p-3.5 rounded-xl squircle border border-danger-200">
             <div className="text-[11px] font-semibold text-danger-700 mb-0.5">Most Upvoted</div>
             <div className="text-base sm:text-lg font-black text-danger-800 truncate mt-0.5">
               {totalSubmissions > 0 && worstAgency ? worstAgency.agencyInfo.code : '—'}
@@ -251,7 +251,7 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
       </div>
 
       {/* Citizen Escalation Note */}
-      <div className="bg-yellow-50 rounded-none sm:rounded-xl p-4 text-xs text-stone-800 flex items-start gap-3 shadow-2xs border-0">
+      <div className="bg-yellow-50 rounded-none sm:rounded-xl squircle p-4 text-xs text-stone-800 flex items-start gap-3 shadow-2xs border-0">
         <ShieldCheck className="w-5 h-5 text-yellow-700 shrink-0 mt-0.5" />
         <div className="leading-relaxed">
           <strong className="text-stone-950 font-bold">8888 Hotline:</strong> Reference the Issue ID when escalating unresolved issues to the <strong className="text-stone-950 font-black">8888 Citizens Complaint Hotline</strong>.

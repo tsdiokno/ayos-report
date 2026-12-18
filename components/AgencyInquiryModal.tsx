@@ -32,7 +32,7 @@ export const AgencyInquiryModal: React.FC<AgencyInquiryModalProps> = ({
       </ModalHeader>
 
       <ModalBody padding="compact">
-        <div className="bg-stone-50 border border-stone-200 rounded-xl p-4 sm:p-5 space-y-3.5 shadow-2xs text-xs sm:text-[13px] text-stone-700 leading-relaxed">
+        <div className="bg-stone-50 border border-stone-200 rounded-modal-card squircle p-4 sm:p-5 space-y-3.5 shadow-2xs text-xs sm:text-[13px] text-stone-700 leading-relaxed">
           <p>
             Welcome. Thank you for looking at {APP_NAME}.
           </p>

@@ -159,7 +159,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           {/* 1. Description Summary Card (pre-filled by AI, unlocked only via Change) */}
           {hasStagedPhoto && (
           <div
-            className={`rounded-xl p-3 space-y-1.5 shadow-2xs border ${
+            className={`rounded-modal-card squircle p-3 space-y-1.5 shadow-2xs border ${
               form.fieldErrors.description
                 ? 'bg-danger-50/50 border-danger'
                 : 'bg-stone-100 border-stone-200'
@@ -242,7 +242,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
           {/* 2. Category Summary Card (derived from the AI result or the Description override) */}
           {hasStagedPhoto && (
-          <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
+          <div className="bg-stone-100 border border-stone-200 rounded-modal-card squircle p-3 space-y-1.5 shadow-2xs">
             <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
               <span>Category</span>
               {form.isAnalyzingPhoto && (
@@ -258,7 +258,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
           {/* 3. Responsible Agency Summary Card (derived deterministically from category + map jurisdiction + photo setting) */}
           {hasStagedPhoto && (
-          <div className="bg-stone-100 border border-stone-200 rounded-xl p-3 space-y-1.5 shadow-2xs">
+          <div className="bg-stone-100 border border-stone-200 rounded-modal-card squircle p-3 space-y-1.5 shadow-2xs">
             <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
               Responsible Agency
             </span>
@@ -272,7 +272,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           {hasStagedPhoto && (
           <div
             onClick={() => form.setIsSevere(!form.isSevere)}
-            className="flex items-center justify-between p-3 bg-stone-100 rounded-xl cursor-pointer shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
+            className="flex items-center justify-between p-3 bg-stone-100 rounded-modal-card squircle cursor-pointer shadow-[inset_2px_2px_5px_rgba(138,131,118,0.22),inset_-2px_-2px_5px_rgba(255,253,248,0.75)] select-none"
           >
             <div>
               <span className="text-xs font-bold text-stone-950 block">Severe or dangerous</span>

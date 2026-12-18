@@ -545,6 +545,9 @@ test.describe('cancel / confirm footer modals (mobile)', () => {
 const SURFACE_CARD_BASE =
   'w-full bg-stone-50 rounded-none sm:rounded-xl overflow-hidden shadow-2xs border-y sm:border border-stone-200';
 
+/** `SurfaceCard` defaults to squircle corners; the report card is the one shell that opts out. */
+const SURFACE_CARD_SQUIRCLE = `${SURFACE_CARD_BASE} squircle`;
+
 /**
  * `ReportCard` renders its photo at `aspect-[4/3]` until the image's `onLoad` measures it
  * and switches to `aspect-[3/4]` for a portrait capture. The photo is `loading="lazy"`, so
@@ -615,7 +618,7 @@ test.describe('surface cards', () => {
     // cannot quietly add it (adding it is a separate, pixel-neutral fix).
     await expectClassSet(
       card,
-      'w-full bg-stone-50 rounded-none sm:rounded-xl p-10 text-center space-y-2.5 shadow-2xs border-y sm:border border-stone-200'
+      'w-full bg-stone-50 rounded-none sm:rounded-xl squircle p-10 text-center space-y-2.5 shadow-2xs border-y sm:border border-stone-200'
     );
     // The action is a child of the card, not a sibling: the extraction must keep it there.
     const clear = card.getByRole('button', { name: 'Clear Filters' });
@@ -638,7 +641,7 @@ test.describe('surface cards (mobile)', () => {
   test('feed/list-shell@mobile', async ({ page }) => {
     await openExplore(page);
     const shell = page.getByRole('region', { name: 'Explore Reports Omnibar' });
-    await expectClassSet(shell, `${SURFACE_CARD_BASE} transition-all p-3.5 sm:p-4 space-y-3`);
+    await expectClassSet(shell, `${SURFACE_CARD_SQUIRCLE} transition-all p-3.5 sm:p-4 space-y-3`);
 
     // The edge-to-edge treatment no desktop screenshot can see: side borders and the
     // radius are gone, the top border stays.
@@ -670,7 +673,7 @@ test.describe('surface cards (mobile)', () => {
     const entry = page.getByRole('button', { name: /You saved a bookmark on/ });
     await expect(entry).toHaveCount(1);
     const logCard = entry.locator('..');
-    await expectClassSet(logCard, `${SURFACE_CARD_BASE} divide-y divide-stone-200/80`);
+    await expectClassSet(logCard, `${SURFACE_CARD_SQUIRCLE} divide-y divide-stone-200/80`);
     // The handle line above the list is a random `word-nnnnnn` per browser context, so it
     // can wrap to a different line count and leave the list on a fractional Y offset — the
     // clipped height then rounds to 83 or 84 px between runs. Align the row to the viewport
@@ -699,7 +702,7 @@ test.describe('surface cards (map)', () => {
     const mapContainer = page.locator('.leaflet-container');
     await expect(mapContainer).toBeVisible();
     const panel = mapContainer.locator('..');
-    await expectClassSet(panel, `relative ${SURFACE_CARD_BASE}`);
+    await expectClassSet(panel, `relative ${SURFACE_CARD_SQUIRCLE}`);
 
     // The map is the panel's direct child: the cooperative-gesture wrapper resolves the
     // panel by that relationship, so an extra wrapper would silently disable the hint.
@@ -736,7 +739,7 @@ test.describe('tone status cards', () => {
 
     await expectClassSet(
       card,
-      'p-3 rounded-xl border text-xs space-y-1 bg-stone-50 border-stone-200 text-stone-700 transition-colors'
+      'p-3 rounded-modal-card squircle border text-xs space-y-1 bg-stone-50 border-stone-200 text-stone-700 transition-colors'
     );
     const row = card.locator(':scope > div').first();
     await expectClassSet(row, 'flex items-center gap-1.5 font-bold min-w-0');

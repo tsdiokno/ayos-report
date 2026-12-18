@@ -56,7 +56,7 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({
           animate={{ opacity: 1, y: 0 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
           transition={{ duration: 0.18, ease: 'easeOut' }}
-          className="relative mb-3 sm:mb-4 bg-stone-50 border border-stone-200 rounded-xl shadow-2xs p-3.5 sm:p-4"
+          className="relative mb-3 sm:mb-4 bg-stone-50 border border-stone-200 rounded-xl squircle shadow-2xs p-3.5 sm:p-4"
         >
           <div className="flex items-start gap-3 pr-7">
             <div className="w-10 h-10 rounded-xl bg-yellow-400 text-white flex items-center justify-center shrink-0 shadow-xs">

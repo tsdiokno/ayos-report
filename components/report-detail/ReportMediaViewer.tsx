@@ -28,7 +28,7 @@ export const ReportMediaViewer: React.FC<ReportMediaViewerProps> = ({
   const isImageBroken = !activeMedia?.imageUrl || Boolean(failedImages[activeMedia.id]);
 
   return (
-    <div className="rounded-xl overflow-hidden border border-stone-200 bg-stone-50 shadow-2xs">
+    <div className="rounded-modal-card squircle overflow-hidden border border-stone-200 bg-stone-50 shadow-2xs">
       <div className="relative w-full aspect-[16/10] bg-stone-200/70 flex items-center justify-center overflow-hidden">
         {!isImageBroken ? (
           /* eslint-disable-next-line @next/next/no-img-element */

@@ -12,7 +12,7 @@ export const ReportActivityTimeline: React.FC<ReportActivityTimelineProps> = ({ 
   if (items.length === 0) return null;
 
   return (
-    <section className="bg-stone-50 rounded-xl border border-stone-200 shadow-2xs overflow-hidden">
+    <section className="bg-stone-50 rounded-modal-card squircle border border-stone-200 shadow-2xs overflow-hidden">
       <div className="px-4 py-2.5 border-b border-stone-200 text-xs font-bold text-stone-900">
         Activity History
       </div>

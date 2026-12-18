@@ -51,7 +51,7 @@ export const AgencyContactModal: React.FC<AgencyContactModalProps> = ({
         {/* Modal Scrollable Body */}
         <div className="overflow-y-auto p-4 sm:p-5 space-y-3.5 flex-1 bg-stone-100/70">
           {/* Agency Brief Banner */}
-          <div className="p-3 bg-stone-50 rounded-xl border border-stone-200 shadow-2xs">
+          <div className="p-3 bg-stone-50 rounded-modal-card squircle border border-stone-200 shadow-2xs">
             <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block mb-0.5">
               Jurisdiction & Scope
             </span>

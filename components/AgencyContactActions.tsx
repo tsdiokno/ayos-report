@@ -142,7 +142,7 @@ Logged via ${APP_NAME}`;
   const cleanPhone = agency.phoneCallNumber || agency.hotline.replace(/[^0-9]/g, '');
 
   return (
-    <div className="bg-stone-50 rounded-xl border border-stone-200 p-4 sm:p-5 shadow-2xs space-y-3">
+    <div className="bg-stone-50 rounded-modal-card squircle border border-stone-200 p-4 sm:p-5 shadow-2xs space-y-3">
       {/* Header */}
       <div className="border-b border-stone-200/70 pb-2.5">
         <h3 className="text-stone-950 font-black text-sm tracking-tight">

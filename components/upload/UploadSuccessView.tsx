@@ -31,7 +31,7 @@ export const UploadSuccessView: React.FC<UploadSuccessViewProps> = ({
   return (
     <div className="overflow-y-auto p-5 space-y-4 flex-1 bg-stone-100/70">
       {/* Success Summary Banner */}
-      <div className="bg-positive-100 border border-positive-300 rounded-xl p-4 flex items-start gap-3 shadow-2xs">
+      <div className="bg-positive-100 border border-positive-300 rounded-modal-card squircle p-4 flex items-start gap-3 shadow-2xs">
         <div className="w-10 h-10 rounded-full bg-positive border border-positive-600/50 flex items-center justify-center shrink-0 text-white">
           <Check className="w-5 h-5 stroke-[3]" />
         </div>

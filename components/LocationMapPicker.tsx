@@ -543,7 +543,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       {/* Interactive Map Container */}
       <div
         ref={wrapperRef}
-        className={`relative w-full aspect-square rounded-xl overflow-hidden border bg-stone-100 shadow-2xs transition-colors ${
+        className={`relative w-full aspect-square rounded-modal-card squircle overflow-hidden border bg-stone-100 shadow-2xs transition-colors ${
           !isPinInPh
             ? 'border-danger ring-1 ring-danger/40'
             : requiresExplicitPin && !hasUserPinned
@@ -628,7 +628,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       </div>
 
       {/* Readout Card: Detected Address & Coordinates */}
-      <div className="p-3 bg-stone-100 border border-stone-200 rounded-xl space-y-1.5 transition-all shadow-2xs">
+      <div className="p-3 bg-stone-100 border border-stone-200 rounded-modal-card squircle space-y-1.5 transition-all shadow-2xs">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5 flex-wrap">

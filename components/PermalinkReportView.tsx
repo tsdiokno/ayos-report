@@ -225,7 +225,7 @@ export const PermalinkReportView: React.FC<PermalinkReportViewProps> = ({ initia
             </div>
 
             {/* Actions & Resolution Status */}
-            <div className="p-3.5 sm:p-4 bg-stone-50 rounded-xl border border-stone-200 shadow-2xs space-y-3">
+            <div className="p-3.5 sm:p-4 bg-stone-50 rounded-xl squircle border border-stone-200 shadow-2xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <p className="text-xs sm:text-[13px] text-stone-900 font-medium">

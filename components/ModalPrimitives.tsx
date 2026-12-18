@@ -266,7 +266,7 @@ export const AlertBanner: React.FC<AlertBannerProps> = ({ message, compact = fal
       role="alert"
       className={`${
         compact ? 'p-2.5' : 'p-3'
-      } bg-stone-100 border border-stone-200 rounded-xl text-xs text-stone-800`}
+      } bg-stone-100 border border-stone-200 rounded-modal-card squircle text-xs text-stone-800`}
     >
       <p className="font-bold leading-snug">{message}</p>
     </div>

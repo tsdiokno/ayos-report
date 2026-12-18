@@ -198,7 +198,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
 
   return (
     <>
-      <SurfaceCard as="article" className={cn('transition-all flex flex-col justify-between', className)}>
+      <SurfaceCard as="article" squircle={false} className={cn('transition-all flex flex-col justify-between', className)}>
         <div>
 
           {/* Top Header: Canonical #ID & metadata + upper-right Bookmark toggle */}

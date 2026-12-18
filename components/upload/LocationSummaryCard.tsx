@@ -44,7 +44,7 @@ export const LocationSummaryCard: React.FC<LocationSummaryCardProps> = ({
 
   return (
     <div
-      className={`rounded-xl border p-3 shadow-2xs ${
+      className={`rounded-modal-card squircle border p-3 shadow-2xs ${
         isPinInPh ? 'border-stone-200 bg-stone-100' : 'border-danger bg-danger-50/50'
       }`}
     >

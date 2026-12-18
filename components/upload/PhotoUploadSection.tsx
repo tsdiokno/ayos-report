@@ -98,7 +98,7 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
         </div>
       </div>
 
-      <div className="border border-stone-200 rounded-xl bg-stone-100 p-2.5 space-y-2.5">
+      <div className="border border-stone-200 rounded-modal-card squircle bg-stone-100 p-2.5 space-y-2.5">
         <PhotoPreviewFrame
           previewUrl={previewUrl}
           overlay={overlay}

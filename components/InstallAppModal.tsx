@@ -91,7 +91,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
 
       <ModalBody space="sm">
         {canTriggerNativePrompt && (
-          <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
+          <div className="bg-yellow-50 border border-yellow-200 rounded-modal-card squircle p-3.5 flex items-center justify-between gap-3">
             <div className="space-y-0.5 min-w-0">
               <p className="text-xs font-black text-stone-950">One-tap install</p>
               <p className="text-[11px] text-stone-700 leading-snug">
@@ -121,7 +121,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
           {guide.steps.map((step, index) => (
             <li
               key={step.title}
-              className="bg-stone-50 border border-stone-200 rounded-xl p-3.5 flex items-start gap-3 shadow-2xs"
+              className="bg-stone-50 border border-stone-200 rounded-modal-card squircle p-3.5 flex items-start gap-3 shadow-2xs"
             >
               <span className="w-6 h-6 rounded-full bg-yellow-100 border border-yellow-300 text-yellow-800 text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
                 {index + 1}

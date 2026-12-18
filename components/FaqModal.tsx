@@ -70,7 +70,7 @@ export const FaqModal: React.FC<FaqModalProps> = ({ isOpen, onClose }) => {
         {FAQ_ITEMS.map((item) => (
           <section
             key={item.question}
-            className="bg-stone-50 border border-stone-200 rounded-xl p-4 space-y-1.5 shadow-2xs"
+            className="bg-stone-50 border border-stone-200 rounded-modal-card squircle p-4 space-y-1.5 shadow-2xs"
           >
             <h3 className="text-xs sm:text-sm font-black text-stone-950 leading-snug">
               {item.question}

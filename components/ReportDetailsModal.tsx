@@ -147,7 +147,7 @@ export const ReportDetailsModal: React.FC<ReportDetailsModalProps> = ({
           </div>
 
           {/* Resolution Status Card */}
-          <div className="p-3.5 sm:p-4 bg-stone-50 rounded-xl border border-stone-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+          <div className="p-3.5 sm:p-4 bg-stone-50 rounded-modal-card squircle border border-stone-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-xs sm:text-[13px] text-stone-900 font-medium">
                 {fixedCount === 0

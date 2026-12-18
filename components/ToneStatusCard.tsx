@@ -31,7 +31,7 @@ const TONE_STATUS_CARD_SPACING: Record<ToneStatusCardSpacing, string> = {
 };
 
 /**
- * The tinted status card: `p-3 rounded-xl border text-xs` plus the site's tone triple.
+ * The tinted status card: `p-3 rounded-modal-card squircle border text-xs` plus the site's tone triple.
  *
  * Only the shell lives here. Every site keeps its own shade step (see `toneClassName`), its own
  * rhythm (`space`), and its own tail (`className`), so adopting this card cannot change a pixel —
@@ -50,7 +50,7 @@ export const ToneStatusCard: React.FC<ToneStatusCardProps> = ({
   return (
     <div
       className={[
-        'p-3 rounded-xl border text-xs',
+        'p-3 rounded-modal-card squircle border text-xs',
         TONE_STATUS_CARD_SPACING[space],
         toneClassName,
         className,

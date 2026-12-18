@@ -23,7 +23,7 @@ export const DuplicateMatchBanner: React.FC<DuplicateMatchBannerProps> = ({
   if (!topMatch) return null;
 
   return (
-    <div className="bg-yellow-50/90 border-2 border-yellow-400 rounded-xl p-3 sm:p-3.5 space-y-2.5 transition-all">
+    <div className="bg-yellow-50/90 border-2 border-yellow-400 rounded-modal-card squircle p-3 sm:p-3.5 space-y-2.5 transition-all">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs sm:text-sm font-black text-stone-950 leading-tight">
           Is this the same issue?
@@ -46,7 +46,7 @@ export const DuplicateMatchBanner: React.FC<DuplicateMatchBannerProps> = ({
         report={topMatch.report}
         rankIndex={0}
         distanceKm={topMatch.breakdown.distanceKm}
-        className="rounded-xl border border-stone-200"
+        className="rounded-modal-card squircle border border-stone-200"
         customFooter={
           <div className="flex items-center gap-2.5 w-full">
             {onConfirmSameIssue && (

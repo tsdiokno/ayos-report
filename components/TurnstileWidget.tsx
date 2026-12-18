@@ -173,7 +173,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
   if (!SITE_KEY) {
     if (!IS_DUMMY_MODE_ENABLED) {
       return (
-        <div className="border border-stone-200 rounded-xl bg-stone-100 p-3 text-xs text-stone-800 space-y-0.5">
+        <div className="border border-stone-200 rounded-modal-card squircle bg-stone-100 p-3 text-xs text-stone-800 space-y-0.5">
           <div className="font-bold">Human Verification Unavailable</div>
           <p className="text-[11px] leading-snug opacity-90">
             Verification is not configured on this deployment. Submissions are temporarily disabled.
@@ -185,7 +185,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
   }
 
   return (
-    <div className="border border-stone-200 rounded-xl bg-stone-100 p-2.5 space-y-1.5">
+    <div className="border border-stone-200 rounded-modal-card squircle bg-stone-100 p-2.5 space-y-1.5">
       <div className="flex items-center gap-1.5 text-[11px] font-bold text-stone-600">
         <ShieldCheck className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
         <span>Human Verification</span>

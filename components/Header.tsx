@@ -99,7 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
               <div
                 role="menu"
                 aria-label="Header menu"
-                className="absolute right-0 mt-2 w-64 bg-stone-50 border border-stone-200 rounded-xl shadow-lg p-1.5 z-50 space-y-0.5"
+                className="absolute right-0 mt-2 w-64 bg-stone-50 border border-stone-200 rounded-modal squircle shadow-lg p-1.5 z-50 space-y-0.5"
               >
                 {onOpenAgencyLeaderboard && (
                   <Button

@@ -76,7 +76,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         }}
       >
         <div
-          className={`${bgClass} border-t border-x-0 border-b-0 sm:border border-stone-200 w-full ${maxWidthClass} rounded-t-modal sm:rounded-modal ${maxHeightClass} flex flex-col shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0 ${panelClassName}`}
+          className={`${bgClass} border-t border-x-0 border-b-0 sm:border border-stone-200 w-full ${maxWidthClass} rounded-t-modal squircle sm:rounded-modal ${maxHeightClass} flex flex-col shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0 ${panelClassName}`}
           onClick={(e) => e.stopPropagation()}
           role="dialog"
           aria-modal="true"

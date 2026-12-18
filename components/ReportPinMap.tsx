@@ -113,7 +113,7 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
   return (
     <div
       ref={wrapperRef}
-      className="w-full aspect-square rounded-xl overflow-hidden border border-stone-200 relative shadow-2xs bg-stone-100"
+      className="w-full aspect-square rounded-modal-card squircle overflow-hidden border border-stone-200 relative shadow-2xs bg-stone-100"
     >
       <div ref={mapContainerRef} className="w-full h-full z-0" />
 

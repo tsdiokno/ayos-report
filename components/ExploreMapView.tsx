@@ -204,7 +204,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       <MapGestureHint message={gestureHint.message} className="inset-x-2 top-2" />
 
       {selectedReport && (
-        <div className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:w-96 z-[500] bg-stone-50/95 backdrop-blur-sm border border-stone-200 rounded-xl p-3 shadow-xl flex items-start gap-3">
+        <div className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:w-96 z-[500] bg-stone-50/95 backdrop-blur-sm border border-stone-200 rounded-xl squircle p-3 shadow-xl flex items-start gap-3">
           {selectedReport.imageUrl ? (
             /* eslint-disable-next-line @next/next/no-img-element */
             <img

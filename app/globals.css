@@ -64,6 +64,24 @@
   --radius-3xl: 0.75rem;
   --radius-4xl: 1rem;
   --radius-modal: 1.75rem;
+  /* A card nested inside a sheet: the step between `rounded-xl` (page cards) and `rounded-modal`. */
+  --radius-modal-card: 1rem;
+}
+
+/*
+ * Squircle corners for the app's cards and modal panels.
+ *
+ * `corner-shape` turns each `border-radius` corner into a superellipse instead of a circular
+ * arc. There is deliberately one token: every surface shares the same curvature, while each
+ * keeps its own radius from the single `@theme` scale (`rounded-xl` for page cards,
+ * `rounded-modal-card` for cards inside a sheet, `rounded-modal` for sheets), so the corners
+ * stay proportional to each other as the radius scales.
+ *
+ * Progressive enhancement: a browser without `corner-shape` ignores the declaration and keeps
+ * the plain rounded corner. The report card is the one card that opts out of this token.
+ */
+@utility squircle {
+  corner-shape: squircle;
 }
 
 @layer base {

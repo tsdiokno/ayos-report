@@ -23,7 +23,7 @@ export const EmptyStateCard: React.FC<EmptyStateCardProps> = ({
 }) => {
   return (
     <div
-      className={`w-full bg-stone-50 rounded-none sm:rounded-xl ${paddingClass} text-center ${spaceClass} shadow-2xs border-y sm:border border-stone-200`}
+      className={`w-full bg-stone-50 rounded-none sm:rounded-xl squircle ${paddingClass} text-center ${spaceClass} shadow-2xs border-y sm:border border-stone-200`}
     >
       {icon}
       <div className="space-y-1">

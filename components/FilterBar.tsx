@@ -369,7 +369,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
         {/* Active Proximity Banner (GPS or Manual OSM Pin resolved identically into { lat, lng, radiusKm }) */}
         {geoFilter && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-100 border border-stone-200 rounded-xl filter-control-text">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-100 border border-stone-200 rounded-xl squircle filter-control-text">
             <div className="flex items-center gap-1.5 min-w-0">
               <MapPin className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
               <span className="text-stone-800 font-semibold truncate">
