@@ -26,14 +26,11 @@ export type ButtonSize =
   | 'fab'
   | 'inline';
 
-export type ButtonShape = 'rounded' | 'pill' | 'square';
-
 export type ButtonActiveTone = 'default' | 'positive' | 'danger';
 
 export interface ButtonVariantOptions {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  shape?: ButtonShape;
   active?: boolean;
   activeTone?: ButtonActiveTone;
   fullWidth?: boolean;
@@ -51,12 +48,6 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
   'icon-md': 'min-w-[44px] min-h-[44px] w-11 h-11 p-0',
   fab: 'w-16 h-16 p-0',
   inline: 'p-0',
-};
-
-const SHAPE_CLASSES: Record<ButtonShape, string> = {
-  rounded: 'rounded-xl',
-  pill: 'rounded-full',
-  square: 'rounded-lg',
 };
 
 function resolveSurfaceClasses(
@@ -110,7 +101,6 @@ function resolveSurfaceClasses(
 export function buttonVariants({
   variant = 'default',
   size = 'md',
-  shape = 'rounded',
   active = false,
   activeTone = 'default',
   fullWidth = false,
@@ -124,7 +114,7 @@ export function buttonVariants({
     'disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none',
     isStructuralBox && 'active:scale-[0.98]',
     SIZE_CLASSES[size],
-    variant !== 'link' && SHAPE_CLASSES[shape],
+    variant !== 'link' && 'rounded-full',
     resolveSurfaceClasses(variant, active, activeTone),
     fullWidth && 'w-full',
     className
@@ -134,7 +124,6 @@ export function buttonVariants({
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  shape?: ButtonShape;
   active?: boolean;
   activeTone?: ButtonActiveTone;
   fullWidth?: boolean;
@@ -149,7 +138,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       type = 'button',
       variant = 'default',
       size = 'md',
-      shape = 'rounded',
       active = false,
       activeTone = 'default',
       fullWidth = false,
@@ -171,7 +159,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={buttonVariants({
           variant,
           size,
-          shape,
           active,
           activeTone,
           fullWidth,

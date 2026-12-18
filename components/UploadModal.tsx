@@ -284,7 +284,6 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             <Button
               variant={form.isSevere ? 'danger' : 'ghost'}
               size="inline"
-              shape="pill"
               role="switch"
               aria-checked={form.isSevere}
               aria-label="Severe or dangerous"

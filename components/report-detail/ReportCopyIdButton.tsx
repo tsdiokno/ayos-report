@@ -16,7 +16,6 @@ export const ReportCopyIdButton: React.FC<ReportCopyIdButtonProps> = ({ reportId
     <Button
       variant="subtle"
       size="xs"
-      shape="square"
       onClick={() => void copy(reportId)}
       aria-label={`Copy report ID #${reportId}`}
       title={`Tap to copy #${reportId}`}

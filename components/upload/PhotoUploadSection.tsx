@@ -89,7 +89,6 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
             <Button
               variant="surface"
               size="inline"
-              shape="square"
               onClick={onRemove}
               className="text-[10px] px-2.5 py-1"
             >
@@ -159,7 +158,6 @@ export const PhotoUploadSection: React.FC<PhotoUploadSectionProps> = ({
                     key={p.name}
                     variant={isActive ? 'default' : 'surface'}
                     size="inline"
-                    shape="square"
                     aria-pressed={isActive}
                     onClick={() => onPresetSelect(p.url, p.sizeKb)}
                     className={`text-[10px] px-2.5 py-1 whitespace-nowrap shrink-0 ${

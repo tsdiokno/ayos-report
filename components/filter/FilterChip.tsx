@@ -34,7 +34,6 @@ export const FilterChip: React.FC<FilterChipProps> = ({
       <Button
         variant="ghost"
         size="inline"
-        shape="pill"
         onClick={onRemove}
         className="w-4 h-4 ml-0.5"
         aria-label={removeAriaLabel}

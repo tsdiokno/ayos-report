@@ -19,7 +19,6 @@ const ModalCloseButton: React.FC<ModalCloseButtonProps> = ({
     <Button
       variant="subtle"
       size="icon-sm"
-      shape="pill"
       onClick={onClick}
       className={`text-stone-700 shrink-0 ${className}`.trim()}
       aria-label={ariaLabel}

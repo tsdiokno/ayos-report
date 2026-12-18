@@ -117,11 +117,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
           {/* Status */}
           <div className="space-y-1.5">
             <FieldLabel tone="group">Status</FieldLabel>
-            <div className="flex items-center gap-1.5 p-1.5 neu-well rounded-xl">
+            <div className="flex items-center gap-1.5 p-1.5 neu-well rounded-full">
               <Button
                 variant="segment"
                 size="sm"
-                shape="square"
                 active={statusFilter === 'all'}
                 onClick={() => setStatusFilter('all')}
                 className="flex-1 min-h-[40px] px-3 filter-control-text whitespace-nowrap"
@@ -131,7 +130,6 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <Button
                 variant="segment"
                 size="sm"
-                shape="square"
                 active={statusFilter === 'active'}
                 onClick={() => setStatusFilter('active')}
                 className="flex-1 min-h-[40px] px-3 filter-control-text whitespace-nowrap"
@@ -141,7 +139,6 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <Button
                 variant="segment"
                 size="sm"
-                shape="square"
                 active={statusFilter === 'resolved'}
                 activeTone="positive"
                 onClick={() => setStatusFilter('resolved')}
@@ -158,11 +155,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
           {/* Sort Order */}
           <div className="space-y-1.5">
             <FieldLabel tone="group">Sort Order</FieldLabel>
-            <div className="flex items-center gap-1.5 p-1.5 neu-well rounded-xl overflow-x-auto">
+            <div className="flex items-center gap-1.5 p-1.5 neu-well rounded-full overflow-x-auto">
               <Button
                 variant="segment"
                 size="sm"
-                shape="square"
                 active={sortMode === 'recent'}
                 onClick={() => setSortMode('recent')}
                 className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
@@ -173,7 +169,6 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <Button
                 variant="segment"
                 size="sm"
-                shape="square"
                 active={sortMode === 'most_upvotes'}
                 onClick={() => setSortMode('most_upvotes')}
                 className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"
@@ -186,7 +181,6 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <Button
                 variant="segment"
                 size="sm"
-                shape="square"
                 active={sortMode === 'critical'}
                 activeTone="danger"
                 onClick={() => setSortMode('critical')}
@@ -201,7 +195,6 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
                 <Button
                   variant="segment"
                   size="sm"
-                  shape="square"
                   active={sortMode === 'nearest'}
                   onClick={() => setSortMode('nearest')}
                   className="flex-1 min-h-[40px] px-2.5 filter-control-text gap-1 whitespace-nowrap"

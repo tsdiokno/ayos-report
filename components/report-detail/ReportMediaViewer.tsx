@@ -63,7 +63,7 @@ export const ReportMediaViewer: React.FC<ReportMediaViewerProps> = ({
         <div
           role="tablist"
           aria-label="Switch between issue and fix proof photos"
-          className="flex items-center gap-1.5 p-1.5 neu-well overflow-x-auto"
+          className="flex items-center gap-1.5 p-1.5 neu-well rounded-full overflow-x-auto"
         >
           {mediaItems.map((slide, idx) => {
             const isActive = idx === safeMediaIndex;
@@ -72,7 +72,6 @@ export const ReportMediaViewer: React.FC<ReportMediaViewerProps> = ({
                 key={slide.id}
                 variant="segment"
                 size="sm"
-                shape="square"
                 role="tab"
                 aria-selected={isActive}
                 active={isActive}

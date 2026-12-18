@@ -170,7 +170,6 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
                     <Button
                       variant="default"
                       size="xs"
-                      shape="square"
                       onClick={() => onFilterByAgency(agg.agencyId)}
                       className="group px-3 py-1.5 mx-auto whitespace-nowrap"
                     >
@@ -227,7 +226,6 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
                   <Button
                     variant="default"
                     size="icon-sm"
-                    shape="square"
                     onClick={() => setSelectedAgencyForContact(agg.agencyInfo)}
                     title={`Contact ${agg.agencyInfo.code}`}
                     aria-label={`Contact ${agg.agencyInfo.code}`}
@@ -238,7 +236,6 @@ export const BlameDashboard: React.FC<BlameDashboardProps> = ({
                   <Button
                     variant="default"
                     size="icon-sm"
-                    shape="square"
                     onClick={() => onFilterByAgency(agg.agencyId)}
                     title={`View ${agg.totalReports} reports`}
                     aria-label={`View ${agg.totalReports} reports for ${agg.agencyInfo.code}`}

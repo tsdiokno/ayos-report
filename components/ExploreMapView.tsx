@@ -228,7 +228,6 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                shape="square"
                 onClick={() => setSelectedReport(null)}
                 aria-label="Close pin preview"
                 className="w-6 h-6 -mr-1 -mt-1 text-stone-500"

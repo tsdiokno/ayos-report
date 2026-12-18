@@ -105,7 +105,6 @@ export const InstallAppBanner: React.FC<InstallAppBannerProps> = ({
           <Button
             variant="ghost"
             size="icon-xs"
-            shape="pill"
             onClick={onDismiss}
             aria-label="Dismiss install banner"
             title="Dismiss"

@@ -38,7 +38,6 @@ export const FailureReferenceLine: React.FC<FailureReferenceLineProps> = ({ fact
       <Button
         variant="subtle"
         size="xs"
-        shape="square"
         onClick={() => void copy(buildFailureManifest(facts))}
         aria-label="Copy failure report for support"
         title="Copy failure report"

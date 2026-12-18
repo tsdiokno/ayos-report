@@ -32,7 +32,6 @@ export const DuplicateMatchBanner: React.FC<DuplicateMatchBannerProps> = ({
         <Button
           variant="subtle"
           size="icon-xs"
-          shape="pill"
           onClick={onDismiss}
           disabled={isConfirming}
           aria-label="Dismiss duplicate check"

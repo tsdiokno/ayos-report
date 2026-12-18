@@ -344,7 +344,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                shape="square"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-stone-400"
                 aria-label="Clear search"
@@ -393,7 +392,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                shape="square"
                 onClick={onClearGeoFilter}
                 className="w-6 h-6 text-stone-500"
                 aria-label="Clear location filter"
@@ -536,7 +534,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 active={viewMode === 'list'}
                 onClick={() => onChangeViewMode('list')}
                 aria-pressed={viewMode === 'list'}
-                className={`h-7 px-2.5 filter-control-text gap-1 rounded-md ${
+                className={`h-7 px-2.5 filter-control-text gap-1 ${
                   viewMode === 'list' ? 'text-stone-950' : 'text-stone-500'
                 }`}
               >
@@ -549,7 +547,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 active={viewMode === 'map'}
                 onClick={() => onChangeViewMode('map')}
                 aria-pressed={viewMode === 'map'}
-                className={`h-7 px-2.5 filter-control-text gap-1 rounded-md ${
+                className={`h-7 px-2.5 filter-control-text gap-1 ${
                   viewMode === 'map' ? 'text-stone-950' : 'text-stone-500'
                 }`}
               >

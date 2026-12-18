@@ -44,7 +44,6 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
         <Button
           variant="segment"
           size="md"
-          shape="pill"
           active={currentTab === 'explore'}
           onClick={() => handleSelectTab('explore')}
           className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
@@ -58,7 +57,6 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
         <Button
           variant="accent"
           size="fab"
-          shape="pill"
           onClick={onOpenReportModal}
           className={`shrink-0 mx-1 -my-4 z-10 ${isReadOnly ? 'opacity-75' : ''}`}
           title={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an Issue'}
@@ -71,7 +69,6 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
         <Button
           variant="segment"
           size="md"
-          shape="pill"
           active={currentTab === 'activity'}
           onClick={() => handleSelectTab('activity')}
           className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
