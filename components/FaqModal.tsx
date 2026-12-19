@@ -15,37 +15,42 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     question: `What is ${APP_NAME}?`,
     answer:
-      'A free, crowdsourced civic infrastructure reporting app for the Philippines. It encourages civic participation by letting citizens document local issues (like potholes, broken streetlights, or clogged drains) and easily reach the right government offices.',
+      `${APP_NAME} is a free app that lets people in the Philippines report problems with public infrastructure. Users can document local problems, such as potholes, broken streetlights, or blocked drains. The app also helps users contact the correct government offices.`,
+  },
+  {
+    question: `Why should I use ${APP_NAME}? Do local government units (LGUs) not already have this?`,
+    answer:
+      `${APP_NAME} is much easier to use than other systems. You do not need to fill in forms or write the report yourself. You upload an image, and the app completes the report details for you. The app works across different cities, agencies, and problem types, so you do not need to find the correct agency or email address. It also sends follow-ups and monitors progress by combining agency replies with updates from people at the location. The app is fast, secure, private, and easy to install.`,
   },
   {
     question: `Is ${APP_NAME} an official government app?`,
     answer:
-      `No. ${APP_NAME} is an independent, non-official tool built to support government agencies and communities—not replace them.`,
+      `No. ${APP_NAME} is an independent, non-official tool. It helps government agencies and local communities, but it does not replace them.`,
   },
   {
-    question: 'Will posting here get the issue fixed?',
+    question: 'Will a report in this app get the problem repaired?',
     answer:
-      `Logging a report builds public visibility, but calling the government directly is still the most effective action. ${APP_NAME} includes a built-in directory of relevant agency and LGU hotlines so you can follow up immediately. (For life-threatening emergencies, always call 911.)`,
+      `Yes, it is more likely. The app sends your report directly to the correct agency in the required format through their official channels. This gives the agency all the data it needs to do the repair. After you send a report, the app also lets you call or contact the agency immediately.`,
   },
   {
-    question: `Is ${APP_NAME} free? Are there usage limits?`,
+    question: `Is ${APP_NAME} free? Are there limits on use?`,
     answer:
-      `Yes, ${APP_NAME} is completely free to use. Because it is an independent project currently running on limited resources, usage may occasionally be capped to keep the service online and sustainable. If you want to see ${APP_NAME} grow and do more, participate actively and help spread the word!`,
+      `Yes, ${APP_NAME} is free to use. Because it is an independent project with limited resources, we can sometimes limit use to keep the service online. To help ${APP_NAME} grow and do more, use the app regularly and tell other people about it.`,
   },
   {
-    question: 'Do I need to create an account?',
+    question: 'Must I make an account?',
     answer:
-      `No. ${APP_NAME} respects your privacy—you can participate without signing up or sharing personal details.`,
+      `No. ${APP_NAME} protects your privacy. You can use the app without an account and without sharing personal data.`,
   },
   {
-    question: 'Is the information and report status always accurate?',
+    question: 'Are the data and report status always accurate?',
     answer:
-      'No. Because reports are crowdsourced, we cannot guarantee 100% accuracy. We use reasonable models to infer activity, progress, and resolution based on community updates—treat statuses as estimates, not official government records.',
+      'No. Because the reports come from the public, we cannot make sure that the data is 100% accurate. We use models to estimate activity, progress, and completion from user updates. Use these statuses as estimates only, not as official government records.',
   },
   {
-    question: 'Where can I send feedback, bug reports, or suggestions?',
+    question: 'Where can I send comments, problem reports, or suggestions?',
     answer:
-      `Head over to the ${APP_NAME} GitHub repository to open an issue or submit suggestions.`,
+      `Go to the ${APP_NAME} GitHub repository to open an issue or send suggestions.`,
   },
 ];
 
