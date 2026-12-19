@@ -180,9 +180,18 @@ export function useInstallBanner() {
     !state.isSessionDismissed &&
     !state.isPermanentlySuppressed;
 
+  // After "Don't show again" the banner stays suppressed for good, but the header icon
+  // is gated only by session-only install detection: it stays (or reappears) whenever
+  // this session does not detect an installed PWA.
+  const shouldShowInstallIcon =
+    state.isHydrated &&
+    !state.isStandalone &&
+    state.isPermanentlySuppressed;
+
   return {
     ...state,
     shouldShowBanner,
+    shouldShowInstallIcon,
     openModal,
     closeModal,
     dismissForSession,

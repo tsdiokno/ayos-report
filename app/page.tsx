@@ -202,7 +202,7 @@ export default function HomePage() {
         onOpenFromDevelopers={() => setIsFromDevelopersOpen(true)}
         onOpenAgencyInquiry={() => setIsAgencyInquiryOpen(true)}
         onOpenInstallGuide={
-          !installBanner.isStandalone ? installBanner.openModal : undefined
+          installBanner.shouldShowInstallIcon ? installBanner.openModal : undefined
         }
       />
 

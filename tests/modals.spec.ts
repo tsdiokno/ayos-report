@@ -268,7 +268,17 @@ test.describe('icon + title modals', () => {
 
   test('InstallAppModal', async ({ page }) => {
     await openExplore(page);
-    await openHeaderMenuItem(page, 'Install as App');
+    // "Don't show again" retires the banner for good and surfaces the icon-only install
+    // button beside the header menu button — the popup menu no longer carries the item.
+    const banner = page.getByRole('region', { name: 'Install AyosReport as an app' });
+    await banner.getByRole('button', { name: "Don't show again" }).click();
+    await expect(banner).toBeHidden();
+
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Install as App' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Install as App' }).click();
     await expect(page.getByRole('dialog', { name: 'Install AyosReport as an App' })).toBeVisible();
     await expectScrollBody(page, 'overflow-y-auto p-4 sm:p-5 flex-1 space-y-3');
     await expectFooterRow(
