@@ -263,7 +263,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               className="text-left block w-full"
               aria-label={`View details for #${report.id} ${categoryLabel} at ${fullLocationReadout}`}
             >
-              <h2 className="text-base sm:text-lg font-black text-stone-950 leading-snug text-balance">
+              <h2 className="text-base sm:text-lg font-black text-stone-950 leading-snug text-pretty">
                 {isQuorumReached && <FixedStatusPill tone="muted" />}
                 <span>{fullLocationReadout}</span>
                 <ArrowRight
