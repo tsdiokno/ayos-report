@@ -718,7 +718,7 @@ test.describe('surface cards (map)', () => {
 /**
  * Static fix-photo hint coverage.
  *
- * The fix evidence mechanism is server-only and opaque; the card carries no percentage,
+ * The fix evidence mechanism is server-only and opaque; the hint carries no percentage,
  * tier or downgrade copy. It renders as soon as the Mark Fixed sheet opens.
  */
 async function openMarkFixed(page: Page): Promise<void> {
@@ -730,26 +730,15 @@ async function openMarkFixed(page: Page): Promise<void> {
 test.describe('tone status cards', () => {
   test('mark-fixed/hint', async ({ page }) => {
     await openMarkFixed(page);
-    const title = dialog(page).getByText(
-      'A clear photo of the repaired spot helps confirm the fix.',
+    const hint = dialog(page).getByText(
+      'A photo is not necessary. Submit your vote to help confirm that the repair is complete.',
       { exact: true }
     );
-    await expect(title).toHaveCount(1);
-    const card = title.locator('..').locator('..');
-
-    await expectClassSet(
-      card,
-      'p-3 rounded-modal-card squircle border text-xs space-y-1 bg-stone-50 border-stone-200 text-stone-700 transition-colors'
-    );
-    const row = card.locator(':scope > div').first();
-    await expectClassSet(row, 'flex items-center gap-1.5 font-bold min-w-0');
-    await expect(row.locator('svg')).toHaveClass(/w-3\.5 h-3\.5 shrink-0 text-stone-600$/);
-    const label = row.locator('span').first();
-    await expectClassSet(label, 'truncate');
-    await expect(label).toHaveText('A clear photo of the repaired spot helps confirm the fix.');
+    await expect(hint).toHaveCount(1);
+    await expectClassSet(hint, 'text-[11px] text-stone-500 leading-snug');
     await expect(dialog(page).getByText(/%/)).toHaveCount(0);
 
-    await expectScreenshot(card, 'mark-fixed-hint.png');
+    await expectScreenshot(hint, 'mark-fixed-hint.png');
   });
 });
 
