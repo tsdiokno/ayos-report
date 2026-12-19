@@ -274,13 +274,10 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               </h2>
             </Button>
 
-            {/* Subtitle: Report age (unresolved / fixed) on its own line, issue category on the next */}
-            <div className="min-w-0 text-xs text-stone-500 mt-1.5 space-y-0.5">
+            {/* Subtitle: Report age (unresolved / fixed) — the issue category lives in the details modal */}
+            <div className="min-w-0 text-xs text-stone-500 mt-1.5">
               <div className="font-medium text-pretty" suppressHydrationWarning>
                 {ageLabel}
-              </div>
-              <div className="font-semibold text-stone-700 text-pretty">
-                {categoryLabel}
               </div>
             </div>
           </div>
