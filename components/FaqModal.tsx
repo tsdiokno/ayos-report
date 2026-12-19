@@ -20,7 +20,7 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     question: `Why should I use ${APP_NAME}? Do local government units (LGUs) not already have this?`,
     answer:
-      `${APP_NAME} is much easier to use than other systems. You do not need to fill in forms or write the report yourself. You upload an image, and the app completes the report details for you. The app works across different cities, agencies, and problem types, so you do not need to find the correct agency or email address. It also sends follow-ups and monitors progress by combining agency replies with updates from people at the location. The app is fast, secure, private, and easy to install.`,
+      `${APP_NAME} is much easier to use. Upload an image, and the app completes the report for you with no forms. It works for different cities, agencies, and problem types, so you do not need to find the correct office. It also sends follow-ups and monitors progress using agency replies and public updates. It is fast, secure, private, and easy to install.`,
   },
   {
     question: `Is ${APP_NAME} an official government app?`,
