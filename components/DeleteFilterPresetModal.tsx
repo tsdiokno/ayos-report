@@ -39,6 +39,8 @@ export const DeleteFilterPresetModal: React.FC<DeleteFilterPresetModalProps> = (
       onClose={onCancel}
       maxWidthClass="sm:max-w-sm"
       ariaLabelledBy="delete-filter-preset-title"
+      zIndexClass="z-[60]"
+      captureEscape
     >
       <ModalHeader onClose={onCancel}>
         <div className="flex items-center gap-2 text-xs font-bold text-stone-700">

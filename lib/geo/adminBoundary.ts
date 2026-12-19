@@ -71,12 +71,12 @@ export interface PsgcManifest {
   cities: PsgcManifestCity[];
 }
 
-interface PsgcFeature {
+export interface PsgcFeature {
   properties: { code?: string; name?: string };
   geometry: PolygonalGeometry | null;
 }
 
-interface PsgcFeatureCollection {
+export interface PsgcFeatureCollection {
   type: 'FeatureCollection';
   features: PsgcFeature[];
 }

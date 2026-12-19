@@ -28,6 +28,7 @@ import {
 import { hasLocationConsent, recordLocationConsent } from '@/lib/locationConsent';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import { reconcileAgencyForCategory } from '@/lib/agencies';
+import { useAreaBoundaryMatcher } from '@/hooks/useAreaBoundaryMatcher';
 import type { FilterPresetFilters } from '@/lib/filterPresets';
 
 export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
@@ -73,6 +74,17 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const [customDateTo, setCustomDateTo] = useState('');
   // Reverse chronological is the default feed order; other sorts are explicit opt-ins.
   const [sortMode, setSortMode] = useState<SortMode>('recent');
+
+  // Area filters decide membership from the report's stored coordinates against the PSGC
+  // boundary polygons (never the stored readout string) once this matcher has loaded; `null`
+  // (no area filter, still loading, or a boundary asset missing) keeps the stored-readout
+  // fallback in `filteredItems`.
+  const areaBoundaryMatcher = useAreaBoundaryMatcher({
+    selectedRegion,
+    selectedProvince,
+    selectedCity,
+    selectedBarangay,
+  });
 
   const handleSetDatePreset = useCallback((nextPreset: DateRangePreset) => {
     setDateReferenceNowMs(Date.now());
@@ -422,34 +434,48 @@ export function useExploreFilters(reports: UrbanReport[]) {
         distanceKm = getDistanceKm(geoFilter.lat, geoFilter.lng, coords.lat, coords.lng);
         if (distanceKm > geoFilter.radiusKm) continue;
       } else {
-        const catalog = getLoadedPsgcCatalog();
-        if (selectedRegion !== 'all') {
-          const reportCity = resolveReportCity(item, catalog);
-          const matchesRegion =
-            item.location.regionId === selectedRegion ||
-            (reportCity !== undefined && reportCity.regionId === selectedRegion) ||
-            // Legacy/demo reports with neither a region id nor a catalogued city could only have
-            // stored the region short name (NCR), so that stays the last fallback.
-            item.location.region === selectedRegion;
-          if (!matchesRegion) continue;
+        // The area filter's authoritative answer is the PSGC boundary polygon that contains the
+        // report's own stored coordinates — a mislabeled readout string is scoped to where the
+        // pin actually is. The stored readout is only the fallback while the boundary matcher
+        // loads, when its asset is unavailable, or for an older row without coordinates.
+        const coordinates = item.location.coordinates;
+        if (
+          areaBoundaryMatcher &&
+          coordinates &&
+          Number.isFinite(coordinates.lat) &&
+          Number.isFinite(coordinates.lng)
+        ) {
+          if (!areaBoundaryMatcher.matches(coordinates.lat, coordinates.lng)) continue;
+        } else {
+          const catalog = getLoadedPsgcCatalog();
+          if (selectedRegion !== 'all') {
+            const reportCity = resolveReportCity(item, catalog);
+            const matchesRegion =
+              item.location.regionId === selectedRegion ||
+              (reportCity !== undefined && reportCity.regionId === selectedRegion) ||
+              // Legacy/demo reports with neither a region id nor a catalogued city could only have
+              // stored the region short name (NCR), so that stays the last fallback.
+              item.location.region === selectedRegion;
+            if (!matchesRegion) continue;
+          }
+          if (selectedProvince !== 'all') {
+            const provinceName = provinceNameFromKey(selectedProvince);
+            const reportProvince =
+              item.location.province ||
+              resolveReportCity(item, catalog)?.province ||
+              '';
+            if (normalizePlaceName(reportProvince) !== normalizePlaceName(provinceName)) continue;
+          }
+          if (selectedCity !== 'all') {
+            const selectedCityName = catalog?.cityByCode[selectedCity]?.name || '';
+            const matchesCity =
+              item.location.cityCode === selectedCity ||
+              (selectedCityName !== '' &&
+                cityNameMatchKey(item.location.city) === cityNameMatchKey(selectedCityName));
+            if (!matchesCity) continue;
+          }
+          if (selectedBarangay !== 'all' && item.location.barangay !== selectedBarangay) continue;
         }
-        if (selectedProvince !== 'all') {
-          const provinceName = provinceNameFromKey(selectedProvince);
-          const reportProvince =
-            item.location.province ||
-            resolveReportCity(item, catalog)?.province ||
-            '';
-          if (normalizePlaceName(reportProvince) !== normalizePlaceName(provinceName)) continue;
-        }
-        if (selectedCity !== 'all') {
-          const selectedCityName = catalog?.cityByCode[selectedCity]?.name || '';
-          const matchesCity =
-            item.location.cityCode === selectedCity ||
-            (selectedCityName !== '' &&
-              cityNameMatchKey(item.location.city) === cityNameMatchKey(selectedCityName));
-          if (!matchesCity) continue;
-        }
-        if (selectedBarangay !== 'all' && item.location.barangay !== selectedBarangay) continue;
       }
 
       if (selectedCategory !== 'all' && item.category !== selectedCategory) continue;
@@ -486,6 +512,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     activePreset,
     geoFilter,
     searchQuery,
+    areaBoundaryMatcher,
     selectedRegion,
     selectedProvince,
     selectedCity,

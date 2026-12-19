@@ -10,7 +10,6 @@ import {
   Compass,
   ChevronDown,
   Map as MapIcon,
-  Trash2,
 } from 'lucide-react';
 import { useJurisdictionOptions } from '@/hooks/useJurisdictionOptions';
 import {
@@ -253,32 +252,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             />
           </div>
 
-          {canSaveCurrentView && (
-            <Button
-              variant="default"
-              size="md"
-              onClick={() => setIsSavePresetOpen(true)}
-              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap"
-              aria-label="Save current filters as a view"
-            >
-              <Bookmark className="w-3.5 h-3.5 shrink-0" />
-              <span>Save View</span>
-            </Button>
-          )}
-
-          {canDeleteCurrentView && (
-            <Button
-              variant="default"
-              size="md"
-              onClick={() => setIsDeletePresetOpen(true)}
-              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap text-red-700"
-              aria-label="Delete this saved view"
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Delete View</span>
-            </Button>
-          )}
-
           <Button
             variant="default"
             size="md"
@@ -381,6 +354,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           totalFilteredCount={totalFilteredCount}
           isAnyFilterActive={isAnyFilterActive}
           onClearAllFilters={onClearAllFilters}
+          canSaveCurrentView={canSaveCurrentView}
+          onRequestSavePreset={() => setIsSavePresetOpen(true)}
+          canDeleteCurrentView={canDeleteCurrentView}
+          onRequestDeletePreset={() => setIsDeletePresetOpen(true)}
         />
       )}
 

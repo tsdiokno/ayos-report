@@ -7,6 +7,12 @@ import {
   mergeLocationLayers,
   resolveAdminBoundary,
 } from '@/lib/geo/adminBoundary';
+import {
+  loadAreaBoundaryMatcher,
+  planAreaBoundaryFilter,
+  type AreaBoundarySelection,
+} from '@/lib/geo/psgcAreaFilter';
+import { loadPsgcCatalog } from '@/lib/geo/psgcCatalog';
 
 /**
  * Exercises the real generated assets in `public/psgc/`. The expectations below were confirmed
@@ -80,6 +86,91 @@ describe('resolveAdminBoundary against the PSGC assets', () => {
     const names = await listBarangaysForCity('PH1307404');
     expect(names.length).toBeGreaterThan(50);
     expect(names.map((entry) => entry.name)).toContain('Socorro');
+  });
+});
+
+describe('area boundary matcher against the PSGC assets', () => {
+  const areaSelection = (
+    overrides: Partial<AreaBoundarySelection>
+  ): AreaBoundarySelection => ({
+    selectedRegion: 'all',
+    selectedProvince: 'all',
+    selectedCity: 'all',
+    selectedBarangay: 'all',
+    ...overrides,
+  });
+
+  // The Cubao pin resolves to Socorro, Quezon City; the Greenhills pin to San Juan.
+  const CUBAO = { lat: 14.6196, lng: 121.0531 };
+  const GREENHILLS = { lat: 14.606, lng: 121.039 };
+  const MALOLOS = { lat: 14.8443, lng: 120.8114 };
+  const FAIRVIEW = { lat: 14.7073, lng: 121.0695 };
+
+  it('matches a point to the LGU polygon that actually contains it', async () => {
+    const catalog = await loadPsgcCatalog();
+    const quezonCity = await loadAreaBoundaryMatcher(
+      areaSelection({ selectedRegion: 'NCR', selectedCity: 'PH1307404' }),
+      catalog
+    );
+    expect(quezonCity).not.toBeNull();
+    expect(quezonCity!.matches(CUBAO.lat, CUBAO.lng)).toBe(true);
+    // The Greenhills pin is inside San Juan: a mislabeled readout naming Quezon City
+    // does not make it a Quezon City report.
+    expect(quezonCity!.matches(GREENHILLS.lat, GREENHILLS.lng)).toBe(false);
+  });
+
+  it('scopes a barangay selection to that barangay polygon inside the selected LGU', async () => {
+    const catalog = await loadPsgcCatalog();
+    const socorro = await loadAreaBoundaryMatcher(
+      areaSelection({
+        selectedRegion: 'NCR',
+        selectedCity: 'PH1307404',
+        selectedBarangay: 'Socorro',
+      }),
+      catalog
+    );
+    expect(socorro).not.toBeNull();
+    expect(socorro!.matches(CUBAO.lat, CUBAO.lng)).toBe(true);
+    // Fairview is still Quezon City, but not Socorro.
+    expect(socorro!.matches(FAIRVIEW.lat, FAIRVIEW.lng)).toBe(false);
+  });
+
+  it('matches a province selection against the union of its LGU polygons', async () => {
+    const catalog = await loadPsgcCatalog();
+    const bulacan = await loadAreaBoundaryMatcher(
+      areaSelection({ selectedRegion: 'REGION_3', selectedProvince: 'REGION_3:Bulacan' }),
+      catalog
+    );
+    expect(bulacan).not.toBeNull();
+    expect(bulacan!.matches(MALOLOS.lat, MALOLOS.lng)).toBe(true);
+    expect(bulacan!.matches(CUBAO.lat, CUBAO.lng)).toBe(false);
+  });
+
+  it('matches a region selection against every LGU polygon in the region', async () => {
+    const catalog = await loadPsgcCatalog();
+    const ncr = await loadAreaBoundaryMatcher(
+      areaSelection({ selectedRegion: 'NCR' }),
+      catalog
+    );
+    expect(ncr).not.toBeNull();
+    expect(ncr!.matches(CUBAO.lat, CUBAO.lng)).toBe(true);
+    expect(ncr!.matches(MALOLOS.lat, MALOLOS.lng)).toBe(false);
+  });
+
+  it('declines to plan a selection the catalog cannot place', async () => {
+    const catalog = await loadPsgcCatalog();
+    expect(planAreaBoundaryFilter(areaSelection({}), catalog)).toBeNull();
+    // A barangay without its parent city cannot name an adm4 document.
+    expect(
+      planAreaBoundaryFilter(
+        areaSelection({ selectedRegion: 'NCR', selectedBarangay: 'Socorro' }),
+        catalog
+      )
+    ).toBeNull();
+    expect(
+      planAreaBoundaryFilter(areaSelection({ selectedCity: 'PH0000000' }), catalog)
+    ).toBeNull();
+    expect(planAreaBoundaryFilter(areaSelection({ selectedRegion: 'NCR' }), null)).toBeNull();
   });
 });
 

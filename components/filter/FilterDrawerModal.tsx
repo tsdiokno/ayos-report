@@ -4,6 +4,7 @@ import React from 'react';
 import {
   AlertTriangle,
   ArrowUp,
+  Bookmark,
   Building2,
   Calendar,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Search,
   SlidersHorizontal,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import { AGENCIES, CATEGORY_LABELS, getConcernedAgencies } from '@/lib/agencies';
@@ -74,6 +76,12 @@ interface FilterDrawerModalProps {
   totalFilteredCount: number;
   isAnyFilterActive: boolean;
   onClearAllFilters: () => void;
+  /** The current filter set can be saved as a new view (active filters, no matching preset). */
+  canSaveCurrentView: boolean;
+  onRequestSavePreset: () => void;
+  /** A saved view matches the current filter set and can be deleted. */
+  canDeleteCurrentView: boolean;
+  onRequestDeletePreset: () => void;
 }
 
 export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
@@ -118,6 +126,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
   totalFilteredCount,
   isAnyFilterActive,
   onClearAllFilters,
+  canSaveCurrentView,
+  onRequestSavePreset,
+  canDeleteCurrentView,
+  onRequestDeletePreset,
 }) => {
   const categoryOptions = Object.entries(CATEGORY_LABELS).map(([catKey, val]) => ({
     value: catKey,
@@ -538,6 +550,43 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               />
             </div>
           </div>
+
+          {/* Saved Views — the current filter set can be saved as a view, or a matching saved
+              view can be deleted. Rendered inside the body so both actions live with the filters
+              they act on, not in the omnibar toolbar. */}
+          {(canSaveCurrentView || canDeleteCurrentView) && (
+            <div className="space-y-2.5 pt-1 border-t border-stone-200">
+              <div className="pt-2">
+                <FieldLabel tone="group">Saved Views</FieldLabel>
+                <div className="flex items-center gap-2 pt-1.5">
+                  {canSaveCurrentView && (
+                    <Button
+                      variant="default"
+                      size="md"
+                      onClick={onRequestSavePreset}
+                      className="flex-1 px-3.5 filter-control-text whitespace-nowrap"
+                      aria-label="Save current filters as a view"
+                    >
+                      <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                      <span>Save View</span>
+                    </Button>
+                  )}
+                  {canDeleteCurrentView && (
+                    <Button
+                      variant="default"
+                      size="md"
+                      onClick={onRequestDeletePreset}
+                      className="flex-1 px-3.5 filter-control-text whitespace-nowrap text-red-700"
+                      aria-label="Delete this saved view"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Delete View</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </ModalBody>
 
         {/* Drawer Footer */}

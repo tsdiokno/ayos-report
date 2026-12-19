@@ -90,11 +90,11 @@ async function expectFooterRow(page: Page, expectedClass: string): Promise<void>
  * spacing-only drift, and the computed `gap` / `padding-top` are read back so the tokens
  * are proven live, not strings Tailwind dropped.
  */
-const actionRow = (page: Page): Locator =>
-  dialog(page).getByRole('button', { name: 'Cancel', exact: true }).locator('..');
+const actionRow = (scope: Locator): Locator =>
+  scope.getByRole('button', { name: 'Cancel', exact: true }).locator('..');
 
-async function expectActionRow(page: Page): Promise<Locator> {
-  const row = actionRow(page);
+async function expectActionRow(scope: Locator): Promise<Locator> {
+  const row = actionRow(scope);
   await expectClassSet(row, 'flex items-center gap-2.5 pt-1');
   // Both halves stay direct children of the row: a wrapper that moved them out (or in
   // front of the copy) would keep the row's class set and still break the pair.
@@ -215,14 +215,31 @@ async function openNearMePinPrompt(page: Page): Promise<void> {
 }
 
 /**
- * A saved view needs one active filter, so turn on Status = Fixed and close the
- * drawer. The feed then offers "Save View" (and, once saved, "Delete View").
+ * A saved view needs one active filter, so open the filter drawer, turn on Status = Fixed,
+ * and tap "Save View" in the drawer's Saved Views section. The save sheet stacks over the
+ * still-mounted drawer, so the returned locator names its own dialog (a bare
+ * `getByRole('dialog')` would match both sheets).
  */
-async function createSavedView(page: Page): Promise<void> {
+async function openSaveViewSheet(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: /^Open filters/ }).click();
-  await dialog(page).getByRole('button', { name: 'Fixed', exact: true }).click();
-  await dialog(page).getByRole('button', { name: 'Close filters' }).click();
-  await expect(page.getByRole('button', { name: 'Save current filters as a view' })).toBeVisible();
+  const drawer = page.getByRole('dialog', { name: 'Refine Reports' });
+  await drawer.getByRole('button', { name: 'Fixed', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Save current filters as a view' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Save this view?' });
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+/** Saves the Fixed view from the drawer, then opens its delete sheet from the drawer body. */
+async function openDeleteViewSheet(page: Page): Promise<Locator> {
+  const saveSheet = await openSaveViewSheet(page);
+  await saveSheet.getByRole('button', { name: 'Save view' }).click();
+  await expect(saveSheet).toBeHidden();
+  const drawer = page.getByRole('dialog', { name: 'Refine Reports' });
+  await drawer.getByRole('button', { name: 'Delete this saved view' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Delete this view?' });
+  await expect(sheet).toBeVisible();
+  return sheet;
 }
 
 test.describe('icon + title modals', () => {
@@ -470,7 +487,7 @@ test.describe('cancel / confirm footer modals', () => {
     await openNearMeConsentSheet(page);
     await expectScreenshot(dialog(page), 'near-me-consent-modal.png');
 
-    const row = await expectActionRow(page);
+    const row = await expectActionRow(dialog(page));
     // Confirming closes the sheet before geolocation is touched, so the browser's
     // permission prompt never races the assertion, and the view stays on `near_me`.
     await row.getByRole('button', { name: 'Sure, I understand' }).click();
@@ -480,12 +497,11 @@ test.describe('cancel / confirm footer modals', () => {
 
   test('SaveFilterPresetModal', async ({ page }) => {
     await openExplore(page);
-    await createSavedView(page);
-    await page.getByRole('button', { name: 'Save current filters as a view' }).click();
-    await expect(dialog(page).getByRole('heading', { name: 'Save this view?' })).toBeVisible();
-    await expectScreenshot(dialog(page), 'save-filter-preset-modal.png');
+    const saveSheet = await openSaveViewSheet(page);
+    await expect(saveSheet.getByRole('heading', { name: 'Save this view?' })).toBeVisible();
+    await expectScreenshot(saveSheet, 'save-filter-preset-modal.png');
 
-    const row = await expectActionRow(page);
+    const row = await expectActionRow(saveSheet);
     // `Save view` submits the form the name field belongs to: a row that dropped
     // `type="submit"` — or detached the button from the `<form>` — would look identical
     // and never save, which is exactly what the screenshot cannot see.
@@ -504,27 +520,26 @@ test.describe('cancel / confirm footer modals', () => {
 
   test('DeleteFilterPresetModal', async ({ page }) => {
     await openExplore(page);
-    await createSavedView(page);
-    await page.getByRole('button', { name: 'Save current filters as a view' }).click();
-    await page.getByRole('button', { name: 'Save view' }).click();
-    await page.getByRole('button', { name: 'Delete this saved view' }).click();
+    const deleteSheet = await openDeleteViewSheet(page);
     // The confirm button counts down before it can be pressed; wait for the settled
     // label so the comparison never races the one-second tick.
     await expect(
-      dialog(page).getByRole('button', { name: 'Delete view', exact: true })
+      deleteSheet.getByRole('button', { name: 'Delete view', exact: true })
     ).toBeVisible({ timeout: 15_000 });
-    await expectScreenshot(dialog(page), 'delete-filter-preset-modal.png');
+    await expectScreenshot(deleteSheet, 'delete-filter-preset-modal.png');
 
-    const row = await expectActionRow(page);
+    const row = await expectActionRow(deleteSheet);
     // The pair is equal-width because each half carries `flex-1`: the row owns the
     // spacing, never the child widths (`MarkFixedModal`'s pair is deliberately
     // asymmetric), so the `flex-grow` readback happens here, on the symmetric pair.
     for (const name of ['Cancel', 'Delete view']) {
       await expect(row.getByRole('button', { name, exact: true })).toHaveCSS('flex-grow', '1');
     }
-    // The countdown button is the row's confirm half; `Cancel` still closes the sheet.
+    // The countdown button is the row's confirm half; `Cancel` closes only the stacked
+    // sheet and leaves the filter drawer open underneath.
     await row.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(dialog(page)).toBeHidden();
+    await expect(deleteSheet).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Refine Reports' })).toBeVisible();
   });
 
   test('MarkFixedModal', async ({ page }) => {
@@ -539,7 +554,7 @@ test.describe('cancel / confirm footer modals', () => {
       mask: [dialog(page).locator('p', { hasText: 'Verified as' }).locator('span')],
     });
 
-    const row = await expectActionRow(page);
+    const row = await expectActionRow(dialog(page));
     // The submit half stays a real form submit inside `SubmissionGate`'s column — the
     // label varies with the read-only status, the `type` never does — and `Cancel`
     // resets and closes the sheet.
@@ -557,7 +572,7 @@ test.describe('cancel / confirm footer modals', () => {
     await expect(dialog(page).getByRole('heading', { name: 'Remove from Saved?' })).toBeVisible();
     await expectScreenshot(dialog(page), 'remove-bookmark-modal.png');
 
-    const row = await expectActionRow(page);
+    const row = await expectActionRow(dialog(page));
     // Same symmetric pair as the delete sheet: both halves carry `flex-1`.
     for (const name of ['Cancel', 'Remove']) {
       await expect(row.getByRole('button', { name, exact: true })).toHaveCSS('flex-grow', '1');
@@ -602,7 +617,7 @@ test.describe('cancel / confirm footer modals (mobile)', () => {
     await openExplore(page);
     await openNearMeConsentSheet(page);
     await expect(dialog(page)).toBeVisible();
-    await expectActionRow(page);
+    await expectActionRow(dialog(page));
     await expectScreenshot(dialog(page), 'near-me-consent-modal-mobile.png');
   });
 });
