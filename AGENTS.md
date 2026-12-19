@@ -39,6 +39,7 @@ Use the narrowest command that answers the question.
 | Typecheck + lint | `pnpm check` | `tsc --noEmit && eslint .`, ESLint cached in `node_modules/.cache/eslint/` (~2 s warm vs ~16 s cold). Run after every feature, UI or preview edit. |
 | One test file | `pnpm exec vitest run <path>` | Only for code an existing test covers. |
 | Full suite | `pnpm check:ci` | Adds the Vitest run. Critical boundaries or explicit request only. |
+| Visual/Playwright suite | `pnpm test:visual` | **UI component refactors only** (class-audit extraction, a shared component's class string/props/anatomy); never for copy edits, single-site tweaks or non-UI changes. Pixel comparison is opt-in (`VISUAL_BASELINES=1`). |
 | Production build | `pnpm build` | Build-time/production-only behaviour only. Never two at once. |
 | Workers preview/deploy | `pnpm run preview` / `pnpm run deploy` | `opennextjs-cloudflare`. The build fails on Windows without Developer Mode (symlink `EPERM`): verify in CI or on Linux. CI deploys on push to `main` and fails unless `/api/health` is `ok: true`. |
 | Duplicate code | `pnpm dupes` | jscpd (<0.1 s, ~50 lines, ends in `Found N clones`). Read the clone list before the files it names. |
@@ -145,6 +146,12 @@ Reuse these; do not fork them.
 - Make one change at a time. No unrelated cleanup or formatting.
 - Don't write raw <button>, <input>, or modal titles with Tailwind
   classes. Use the shared components in /components.
-- Before finishing, run: pnpm check && pnpm test:visual
-- If screenshots change, fix the code. Never update the screenshots
-  unless I say the change is intentional.
+- Before finishing, run: pnpm check. (`pnpm exec vitest run <path>` only
+  when an existing test covers the code you changed.)
+- Run `pnpm test:visual` ONLY for a UI component refactor: a class-audit
+  extraction (moving existing call sites onto a shared component in
+  /components) or a change to a shared component's class string, props
+  or anatomy. Copy edits, single-site visual tweaks, and any non-UI
+  change stop at `pnpm check` — do not run Playwright for them.
+- When `pnpm test:visual` does run and screenshots change, fix the code.
+  Never update the screenshots unless I say the change is intentional.
