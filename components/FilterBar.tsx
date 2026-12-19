@@ -3,23 +3,15 @@
 import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  Search,
   X,
   SlidersHorizontal,
-  Building2,
-  Tag,
-  MapPin,
-  RotateCcw,
   Navigation,
   Bookmark,
   Compass,
-  Calendar,
   ChevronDown,
-  List,
   Map as MapIcon,
   Trash2,
 } from 'lucide-react';
-import { CATEGORY_LABELS, AGENCIES } from '@/lib/agencies';
 import { useJurisdictionOptions } from '@/hooks/useJurisdictionOptions';
 import {
   DateRangePreset,
@@ -34,7 +26,6 @@ import {
   type FilterPreset,
   type FilterPresetFilters,
 } from '@/lib/filterPresets';
-import { FilterChip } from './filter/FilterChip';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
 
@@ -208,28 +199,6 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
   const selectedRegionName = jurisdiction.selectedRegionLabel;
 
-  const selectedCategoryLabel =
-    selectedCategory !== 'all'
-      ? (CATEGORY_LABELS as Record<string, { label: string }>)[selectedCategory]?.label || selectedCategory
-      : null;
-
-  const selectedAgencyLabel =
-    selectedAgency !== 'all'
-      ? (AGENCIES as Record<string, { code: string }>)[selectedAgency]?.code || selectedAgency
-      : null;
-
-  const dateRangeChipLabel = React.useMemo(() => {
-    if (datePreset === 'week') return 'This week';
-    if (datePreset === 'month') return 'This month';
-    if (datePreset === 'custom') {
-      if (customDateFrom && customDateTo) return `${customDateFrom} → ${customDateTo}`;
-      if (customDateFrom) return `From ${customDateFrom}`;
-      if (customDateTo) return `Until ${customDateTo}`;
-      return 'Custom dates';
-    }
-    return null;
-  }, [datePreset, customDateFrom, customDateTo]);
-
   return (
     <>
       <SurfaceCard as="section" padding="sm" aria-label="Explore Reports Omnibar" className="transition-all space-y-3">
@@ -327,234 +296,40 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               </span>
             )}
           </Button>
-        </div>
 
-        {/* Row 2: Search Input & Quick Reset */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search ID (#7K4M9P), street, barangay, city, or agency..."
-              className="w-full h-11 pl-10 pr-9 filter-control-text bg-stone-100 border border-stone-200 rounded-xl text-stone-950 placeholder-stone-400 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors font-medium"
-            />
-            {searchQuery && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-stone-400"
-                aria-label="Clear search"
-              >
-                <X className="w-4 h-4" />
-              </Button>
-            )}
-          </div>
-
-          {isAnyFilterActive && (
+          {onChangeViewMode && (
             <Button
               variant="default"
-              size="icon-md"
-              onClick={onClearAllFilters}
-              className="text-stone-600 shrink-0"
-              title="Reset all filters"
-              aria-label="Reset all filters"
+              size="md"
+              active={viewMode === 'map'}
+              onClick={() => onChangeViewMode(viewMode === 'map' ? 'list' : 'map')}
+              className="h-11 px-3.5 filter-control-text shrink-0 whitespace-nowrap"
+              aria-pressed={viewMode === 'map'}
+              aria-label="Toggle map view"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <MapIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Map</span>
             </Button>
           )}
         </div>
 
-        {/* Active Proximity Banner (GPS or Manual OSM Pin resolved identically into { lat, lng, radiusKm }) */}
-        {geoFilter && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-100 border border-stone-200 rounded-xl squircle filter-control-text">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <MapPin className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
-              <span className="text-stone-800 font-semibold truncate">
-                Near{' '}
-                {geoFilter.source === 'gps'
-                  ? 'your current location'
-                  : geoFilter.label || 'pinned neighborhood'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="link"
-                size="inline"
-                onClick={onOpenPinModal}
-                className="font-bold text-stone-700 underline whitespace-nowrap"
-              >
-                Adjust pin
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                onClick={onClearGeoFilter}
-                className="w-6 h-6 text-stone-500"
-                aria-label="Clear location filter"
-              >
-                <X className="w-3.5 h-3.5" />
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Active Secondary Filter Chips */}
-        {activeFiltersCount > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-            {statusFilter !== 'all' && (
-              <FilterChip
-                label={statusFilter === 'active' ? 'Active' : 'Fixed'}
-                tone={statusFilter === 'resolved' ? 'positive' : 'yellow'}
-                onRemove={() => setStatusFilter('all')}
-                removeAriaLabel="Remove status filter"
-              />
-            )}
-
-            {!isDefaultSort && (
-              <FilterChip
-                label={`Order: ${
-                  sortMode === 'most_upvotes'
-                    ? 'Top Voted'
-                    : sortMode === 'nearest'
-                    ? 'Nearest'
-                    : sortMode === 'recent'
-                    ? 'Newest'
-                    : 'Dangerous'
-                }`}
-                tone={sortMode === 'critical' ? 'danger' : 'yellow'}
-                onRemove={() => setSortMode(defaultSortMode)}
-                removeAriaLabel="Reset sort mode"
-              />
-            )}
-
-            {dateRangeChipLabel && (
-              <FilterChip
-                icon={<Calendar className="w-3 h-3 text-yellow-800" />}
-                label={dateRangeChipLabel}
-                onRemove={() => {
-                  setDatePreset('all');
-                  setCustomDateFrom('');
-                  setCustomDateTo('');
-                }}
-                removeAriaLabel="Remove date range filter"
-              />
-            )}
-
-            {selectedRegionName && (
-              <FilterChip
-                icon={<MapPin className="w-3 h-3 text-yellow-800" />}
-                label={selectedRegionName}
-                onRemove={() => onSelectRegion('all')}
-                removeAriaLabel={`Remove region filter ${selectedRegionName}`}
-              />
-            )}
-
-            {selectedProvince !== 'all' && (
-              <FilterChip
-                label={jurisdiction.selectedProvinceLabel || selectedProvince}
-                onRemove={() => onSelectProvince('all')}
-                removeAriaLabel={`Remove province filter ${
-                  jurisdiction.selectedProvinceLabel || selectedProvince
-                }`}
-              />
-            )}
-
-            {selectedCity !== 'all' && (
-              <FilterChip
-                label={jurisdiction.selectedCityLabel || selectedCity}
-                onRemove={() => onSelectCity('all')}
-                removeAriaLabel={`Remove city filter ${
-                  jurisdiction.selectedCityLabel || selectedCity
-                }`}
-              />
-            )}
-
-            {selectedBarangay !== 'all' && (
-              <FilterChip
-                label={`Brgy. ${selectedBarangay}`}
-                onRemove={() => onSelectBarangay('all')}
-                removeAriaLabel={`Remove barangay filter ${selectedBarangay}`}
-              />
-            )}
-
-            {selectedCategoryLabel && (
-              <FilterChip
-                icon={<Tag className="w-3 h-3 text-yellow-800" />}
-                label={selectedCategoryLabel}
-                onRemove={() => setSelectedCategory('all')}
-                removeAriaLabel={`Remove category filter ${selectedCategoryLabel}`}
-              />
-            )}
-
-            {selectedAgencyLabel && (
-              <FilterChip
-                icon={<Building2 className="w-3 h-3 text-yellow-800" />}
-                label={selectedAgencyLabel}
-                onRemove={() => setSelectedAgency('all')}
-                removeAriaLabel={`Remove agency filter ${selectedAgencyLabel}`}
-              />
-            )}
-          </div>
-        )}
-
-        {/* Quiet Count Footer + List/Map Toggle */}
-        <div className="flex items-center justify-between gap-2 text-xs text-stone-500 pt-1.5 border-t border-stone-200/70">
-          <div className="flex items-center gap-3 min-w-0">
-            <div>
-              <strong className="text-stone-950 font-bold tabular-nums">{totalFilteredCount}</strong>
-              <span> {totalFilteredCount === 1 ? 'report' : 'reports'} shown</span>
-            </div>
-
-            {isAnyFilterActive && (
-              <Button
-                variant="link"
-                size="inline"
-                onClick={onClearAllFilters}
-                className="text-stone-700 font-bold filter-control-text gap-1"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Clear filters</span>
-              </Button>
-            )}
+        {/* Quiet Count Footer */}
+        <div className="flex items-center gap-3 min-w-0 text-xs text-stone-500 pt-1.5 border-t border-stone-200/70">
+          <div>
+            <strong className="text-stone-950 font-bold tabular-nums">{totalFilteredCount}</strong>
+            <span> {totalFilteredCount === 1 ? 'report' : 'reports'} shown</span>
           </div>
 
-          {onChangeViewMode && (
-            <div
-              role="group"
-              aria-label="Explore view mode"
-              className="flex items-center gap-1.5 shrink-0"
+          {isAnyFilterActive && (
+            <Button
+              variant="link"
+              size="inline"
+              onClick={onClearAllFilters}
+              className="text-stone-700 font-bold filter-control-text gap-1"
             >
-              <Button
-                variant="subtle"
-                size="xs"
-                active={viewMode === 'list'}
-                onClick={() => onChangeViewMode('list')}
-                aria-pressed={viewMode === 'list'}
-                className={`h-7 px-2.5 filter-control-text gap-1 ${
-                  viewMode === 'list' ? 'text-stone-950' : 'text-stone-500'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-                <span>List</span>
-              </Button>
-              <Button
-                variant="subtle"
-                size="xs"
-                active={viewMode === 'map'}
-                onClick={() => onChangeViewMode('map')}
-                aria-pressed={viewMode === 'map'}
-                className={`h-7 px-2.5 filter-control-text gap-1 ${
-                  viewMode === 'map' ? 'text-stone-950' : 'text-stone-500'
-                }`}
-              >
-                <MapIcon className="w-3.5 h-3.5" />
-                <span>Map</span>
-              </Button>
-            </div>
+              <X className="w-3.5 h-3.5" />
+              <span>Clear filters</span>
+            </Button>
           )}
         </div>
       </SurfaceCard>
@@ -568,6 +343,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             setIsDraftVisible(true);
           }}
           geoFilter={geoFilter}
+          onOpenPinModal={onOpenPinModal}
+          onClearGeoFilter={onClearGeoFilter}
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
           statusFilter={statusFilter}
           setStatusFilter={setStatusFilter}
           sortMode={sortMode}
@@ -588,6 +367,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           hasProvinceTier={jurisdiction.hasProvinceTier}
           onSelectProvince={onSelectProvince}
           selectedCity={selectedCity}
+          selectedCityLabel={jurisdiction.selectedCityLabel}
           cities={jurisdiction.cities}
           onSelectCity={onSelectCity}
           selectedBarangay={selectedBarangay}

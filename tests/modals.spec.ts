@@ -364,7 +364,8 @@ test.describe('icon + title modals', () => {
     // and Barangay in the location section, then Issue Category and Concerned Agency. Every
     // one reaches the search threshold (Region 19, Category 14, Agency 24, and the cascade
     // steps are declared likely), so each renders the searchable combobox from the one shared
-    // class string; the Barangay one is disabled and adds only the disabled tone.
+    // class string; the Barangay and Concerned Agency ones are disabled and add only the
+    // disabled tone.
     const selects = drawer.getByRole('combobox');
     await expect(selects).toHaveCount(5);
     const triggerClass =
@@ -377,7 +378,10 @@ test.describe('icon + title modals', () => {
       `${triggerClass} disabled:opacity-40 disabled:bg-stone-100`
     );
     await expectClassSet(trigger('Issue Category'), triggerClass);
-    await expectClassSet(trigger('Concerned Agency'), triggerClass);
+    await expectClassSet(
+      trigger('Concerned Agency'),
+      `${triggerClass} disabled:opacity-40 disabled:bg-stone-100`
+    );
 
     // A closed trigger shows its selected option's label, and the disabled tone is only half
     // the Barangay gate: the attribute has to reach the control too.
@@ -385,8 +389,9 @@ test.describe('icon + title modals', () => {
     await expect(trigger('City / Municipality')).toHaveValue('All Cities');
     await expect(trigger('Barangay')).toHaveValue('Select a city first');
     await expect(trigger('Issue Category')).toHaveValue('All Categories');
-    await expect(trigger('Concerned Agency')).toHaveValue('All Government Agencies');
+    await expect(trigger('Concerned Agency')).toHaveValue('Select a category first');
     await expect(trigger('Barangay')).toBeDisabled();
+    await expect(trigger('Concerned Agency')).toBeDisabled();
 
     // The drawer's two rewritten rows: the body scrolls the sections (`space-y-5`, tinted)
     // and the footer is the fixed last row of the panel.
@@ -399,6 +404,26 @@ test.describe('icon + title modals', () => {
     await expectScreenshot(dialog(page), 'filter-drawer-modal.png');
 
     // Nothing above changes filter state, so the screenshot is the settled default sheet.
+    // The category cascade opens the Concerned Agency gate: choosing an issue category enables
+    // the agency select, and agencies the routing engine cannot assign to it are disabled
+    // (Spaghetti Wires goes to Meralco/Telcos/LGU, never DPWH).
+    const categoryTrigger = trigger('Issue Category');
+    await categoryTrigger.focus();
+    await categoryTrigger.fill('Spaghetti Wires');
+    await categoryTrigger.press('Enter');
+    await expect(trigger('Concerned Agency')).toBeEnabled();
+    await expect(trigger('Concerned Agency')).toHaveValue('All Government Agencies');
+    const agencyTrigger = trigger('Concerned Agency');
+    await agencyTrigger.focus();
+    await expect(drawer.getByRole('option', { name: 'DPWH · DPWH' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    await expect(
+      drawer.getByRole('option', { name: 'ELECTRIC · Meralco / Electric Co-ops' })
+    ).not.toHaveAttribute('aria-disabled', 'true');
+    await agencyTrigger.press('Escape');
+
     // The wiring is only observable after it: typing filters the open listbox and Enter
     // commits the sole match; the region refills the cascade, the province tier appears as
     // the native select it still is (Region I has four provinces, under the threshold) and
@@ -648,7 +673,11 @@ test.describe('surface cards', () => {
     await openExploreFeed(page);
     // A search with no hits is the only no-results state reachable without changing the
     // seeded database, and it keeps the "no reports yet" branch out of the comparison.
-    await page.getByPlaceholder(/Search ID/).fill('zzzz-no-such-report');
+    // The search input lives in the filters drawer, so open it, type, then show results.
+    await page.getByRole('button', { name: /^Open filters/ }).click();
+    await dialog(page).getByPlaceholder(/Search ID/).fill('zzzz-no-such-report');
+    await dialog(page).getByRole('button', { name: 'Show Results' }).click();
+    await expect(dialog(page)).toBeHidden();
     // Level 3 is part of the card's anatomy: the title is the `h3` the card owns.
     const heading = page.getByRole('heading', {
       level: 3,
@@ -692,13 +721,10 @@ test.describe('surface cards (mobile)', () => {
     await expect(shell).toHaveCSS('border-left-width', '0px');
     await expect(shell).toHaveCSS('border-top-left-radius', '0px');
 
-    // The footer's view toggle lives inside the shell, so its pressed state is reachable
-    // from here without opening a sheet.
-    const viewToggle = shell.getByRole('group', { name: 'Explore view mode' });
-    await expect(viewToggle.getByRole('button', { name: 'List' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    // The Map toggle lives inside the shell, so its pressed state is reachable from here
+    // without opening a sheet. The default view is the list, so Map starts unpressed.
+    const viewToggle = shell.getByRole('button', { name: 'Toggle map view' });
+    await expect(viewToggle).toHaveAttribute('aria-pressed', 'false');
     await expectScreenshot(shell, 'feed-list-shell-mobile.png');
   });
 
@@ -738,10 +764,7 @@ test.describe('surface cards (mobile)', () => {
 test.describe('surface cards (map)', () => {
   test('explore-map/panel', async ({ page }) => {
     await openExploreFeed(page);
-    await page
-      .getByRole('group', { name: 'Explore view mode' })
-      .getByRole('button', { name: 'Map' })
-      .click();
+    await page.getByRole('button', { name: 'Toggle map view' }).click();
     const mapContainer = page.locator('.leaflet-container');
     await expect(mapContainer).toBeVisible();
     const panel = mapContainer.locator('..');

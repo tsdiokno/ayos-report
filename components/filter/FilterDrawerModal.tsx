@@ -4,10 +4,16 @@ import React from 'react';
 import {
   AlertTriangle,
   ArrowUp,
+  Building2,
+  Calendar,
   CheckCircle2,
   Clock,
+  MapPin,
   Navigation,
+  Search,
   SlidersHorizontal,
+  Tag,
+  X,
 } from 'lucide-react';
 import { AGENCIES, CATEGORY_LABELS, getConcernedAgencies } from '@/lib/agencies';
 import {
@@ -20,6 +26,7 @@ import {
 import type { JurisdictionOption } from '@/hooks/useJurisdictionOptions';
 import { ModalShell } from '../ModalShell';
 import { ModalHeader, ModalBody, ModalFooter, ModalTitle } from '../ModalPrimitives';
+import { FilterChip } from './FilterChip';
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
 import { Button } from '../Button';
 import { FieldLabel } from '../FieldLabel';
@@ -29,6 +36,10 @@ interface FilterDrawerModalProps {
   isOpen: boolean;
   onClose: () => void;
   geoFilter: NormalizedGeoFilter | null;
+  onOpenPinModal: () => void;
+  onClearGeoFilter: () => void;
+  searchQuery: string;
+  setSearchQuery: (query: string) => void;
   statusFilter: StatusFilter;
   setStatusFilter: (status: StatusFilter) => void;
   sortMode: SortMode;
@@ -49,6 +60,7 @@ interface FilterDrawerModalProps {
   hasProvinceTier: boolean;
   onSelectProvince: (province: string) => void;
   selectedCity: string;
+  selectedCityLabel: string | null;
   cities: JurisdictionOption[];
   onSelectCity: (city: string) => void;
   selectedBarangay: string;
@@ -68,6 +80,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
   isOpen,
   onClose,
   geoFilter,
+  onOpenPinModal,
+  onClearGeoFilter,
+  searchQuery,
+  setSearchQuery,
   statusFilter,
   setStatusFilter,
   sortMode,
@@ -88,6 +104,7 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
   hasProvinceTier,
   onSelectProvince,
   selectedCity,
+  selectedCityLabel,
   cities,
   onSelectCity,
   selectedBarangay,
@@ -107,8 +124,10 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
     label: val.label,
     keywords: val.description,
   }));
-  // Cascade: a chosen issue category disables every agency the routing engine cannot assign to
-  // it (`concernedAgencies`), so a contradictory category + agency pair cannot be picked here.
+  // Cascade: the agency select stays disabled until an issue category is chosen, and a chosen
+  // category disables every agency the routing engine cannot assign to it
+  // (`concernedAgencies`), so a contradictory category + agency pair cannot be picked here.
+  const isAgencyDisabled = selectedCategory === 'all';
   const concernedAgencies = getConcernedAgencies(selectedCategory);
   const agencyOptions = Object.entries(AGENCIES).map(([agencyKey, ag]) => ({
     value: agencyKey,
@@ -117,6 +136,44 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
     disabled:
       concernedAgencies !== null && !concernedAgencies.includes(agencyKey as AgencyId),
   }));
+
+  // A pinned/Near Me view defaults to nearest-to-furthest; every other view defaults to newest.
+  const defaultSortMode: SortMode = geoFilter ? 'nearest' : 'recent';
+  const isDefaultSort = sortMode === defaultSortMode;
+
+  const activeFiltersCount = [
+    statusFilter !== 'all',
+    !isDefaultSort,
+    selectedRegion !== 'all',
+    selectedProvince !== 'all',
+    selectedCity !== 'all',
+    selectedBarangay !== 'all',
+    selectedCategory !== 'all',
+    selectedAgency !== 'all',
+    datePreset !== 'all',
+  ].filter(Boolean).length;
+
+  const selectedCategoryLabel =
+    selectedCategory !== 'all'
+      ? (CATEGORY_LABELS as Record<string, { label: string }>)[selectedCategory]?.label || selectedCategory
+      : null;
+
+  const selectedAgencyLabel =
+    selectedAgency !== 'all'
+      ? (AGENCIES as Record<string, { code: string }>)[selectedAgency]?.code || selectedAgency
+      : null;
+
+  const dateRangeChipLabel = React.useMemo(() => {
+    if (datePreset === 'week') return 'This week';
+    if (datePreset === 'month') return 'This month';
+    if (datePreset === 'custom') {
+      if (customDateFrom && customDateTo) return `${customDateFrom} → ${customDateTo}`;
+      if (customDateFrom) return `From ${customDateFrom}`;
+      if (customDateTo) return `Until ${customDateTo}`;
+      return 'Custom dates';
+    }
+    return null;
+  }, [datePreset, customDateFrom, customDateTo]);
 
   return (
     <ModalShell
@@ -131,6 +188,161 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
 
         {/* Scrollable Filter Sections */}
         <ModalBody space="lg" tint="muted">
+          {/* Search Input */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search ID (#7K4M9P), street, barangay, city, or agency..."
+              className="w-full h-11 pl-10 pr-9 filter-control-text bg-stone-100 border border-stone-200 rounded-xl text-stone-950 placeholder-stone-400 focus:outline-none focus:border-yellow-400 focus:bg-stone-50 transition-colors font-medium"
+            />
+            {searchQuery && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 text-stone-400"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4" />
+              </Button>
+            )}
+          </div>
+
+          {/* Active Proximity Banner (GPS or Manual OSM Pin resolved identically into { lat, lng, radiusKm }) */}
+          {geoFilter && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-100 border border-stone-200 rounded-xl squircle filter-control-text">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <MapPin className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
+                <span className="text-stone-800 font-semibold truncate">
+                  Near{' '}
+                  {geoFilter.source === 'gps'
+                    ? 'your current location'
+                    : geoFilter.label || 'pinned neighborhood'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  variant="link"
+                  size="inline"
+                  onClick={onOpenPinModal}
+                  className="font-bold text-stone-700 underline whitespace-nowrap"
+                >
+                  Adjust pin
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={onClearGeoFilter}
+                  className="w-6 h-6 text-stone-500"
+                  aria-label="Clear location filter"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Active Secondary Filter Chips */}
+          {activeFiltersCount > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              {statusFilter !== 'all' && (
+                <FilterChip
+                  label={statusFilter === 'active' ? 'Active' : 'Fixed'}
+                  tone={statusFilter === 'resolved' ? 'positive' : 'yellow'}
+                  onRemove={() => setStatusFilter('all')}
+                  removeAriaLabel="Remove status filter"
+                />
+              )}
+
+              {!isDefaultSort && (
+                <FilterChip
+                  label={`Order: ${
+                    sortMode === 'most_upvotes'
+                      ? 'Top Voted'
+                      : sortMode === 'nearest'
+                      ? 'Nearest'
+                      : sortMode === 'recent'
+                      ? 'Newest'
+                      : 'Dangerous'
+                  }`}
+                  tone={sortMode === 'critical' ? 'danger' : 'yellow'}
+                  onRemove={() => setSortMode(defaultSortMode)}
+                  removeAriaLabel="Reset sort mode"
+                />
+              )}
+
+              {dateRangeChipLabel && (
+                <FilterChip
+                  icon={<Calendar className="w-3 h-3 text-yellow-800" />}
+                  label={dateRangeChipLabel}
+                  onRemove={() => {
+                    setDatePreset('all');
+                    setCustomDateFrom('');
+                    setCustomDateTo('');
+                  }}
+                  removeAriaLabel="Remove date range filter"
+                />
+              )}
+
+              {selectedRegionName && (
+                <FilterChip
+                  icon={<MapPin className="w-3 h-3 text-yellow-800" />}
+                  label={selectedRegionName}
+                  onRemove={() => onSelectRegion('all')}
+                  removeAriaLabel={`Remove region filter ${selectedRegionName}`}
+                />
+              )}
+
+              {selectedProvince !== 'all' && (
+                <FilterChip
+                  label={selectedProvinceName || selectedProvince}
+                  onRemove={() => onSelectProvince('all')}
+                  removeAriaLabel={`Remove province filter ${
+                    selectedProvinceName || selectedProvince
+                  }`}
+                />
+              )}
+
+              {selectedCity !== 'all' && (
+                <FilterChip
+                  label={selectedCityLabel || selectedCity}
+                  onRemove={() => onSelectCity('all')}
+                  removeAriaLabel={`Remove city filter ${selectedCityLabel || selectedCity}`}
+                />
+              )}
+
+              {selectedBarangay !== 'all' && (
+                <FilterChip
+                  label={`Brgy. ${selectedBarangay}`}
+                  onRemove={() => onSelectBarangay('all')}
+                  removeAriaLabel={`Remove barangay filter ${selectedBarangay}`}
+                />
+              )}
+
+              {selectedCategoryLabel && (
+                <FilterChip
+                  icon={<Tag className="w-3 h-3 text-yellow-800" />}
+                  label={selectedCategoryLabel}
+                  onRemove={() => setSelectedCategory('all')}
+                  removeAriaLabel={`Remove category filter ${selectedCategoryLabel}`}
+                />
+              )}
+
+              {selectedAgencyLabel && (
+                <FilterChip
+                  icon={<Building2 className="w-3 h-3 text-yellow-800" />}
+                  label={selectedAgencyLabel}
+                  onRemove={() => setSelectedAgency('all')}
+                  removeAriaLabel={`Remove agency filter ${selectedAgencyLabel}`}
+                />
+              )}
+            </div>
+          )}
+
           {/* Status */}
           <div className="space-y-1.5">
             <FieldLabel tone="group">Status</FieldLabel>
@@ -314,9 +526,15 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
               <SearchableSelect
                 ariaLabel="Concerned Agency"
                 options={agencyOptions}
-                allOption={{ value: 'all', label: 'All Government Agencies' }}
+                allOption={{
+                  value: 'all',
+                  label: isAgencyDisabled
+                    ? 'Select a category first'
+                    : 'All Government Agencies',
+                }}
                 value={selectedAgency}
                 onChange={setSelectedAgency}
+                disabled={isAgencyDisabled}
               />
             </div>
           </div>

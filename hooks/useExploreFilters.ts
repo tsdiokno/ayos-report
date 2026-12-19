@@ -152,11 +152,14 @@ export function useExploreFilters(reports: UrbanReport[]) {
     [clearGeoAndSwitchFromNearMe]
   );
 
-  // Cascade Category → Concerned Agency: an agency not concerned with the chosen category is
-  // reset to `'all'`, mirroring the disabled options the filter drawer renders.
+  // Cascade Category → Concerned Agency: the agency select stays disabled until a category is
+  // chosen, and an agency not concerned with the chosen category is reset to `'all'`. Clearing
+  // the category also clears a stale agency filter, since the control is disabled without one.
   const handleSelectCategory = useCallback((newCategory: string) => {
     setSelectedCategory(newCategory);
-    setSelectedAgency((prev) => reconcileAgencyForCategory(newCategory, prev));
+    setSelectedAgency((prev) =>
+      newCategory === 'all' ? 'all' : reconcileAgencyForCategory(newCategory, prev)
+    );
   }, []);
 
   // The agency picker's single write path: a pick that contradicts the active category (a stale
