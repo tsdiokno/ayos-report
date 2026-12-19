@@ -6,6 +6,7 @@ import {
   getGeolocationPermissionState,
   type DevicePositionFix,
 } from '@/lib/photoMetadata';
+import { hasLocationConsent, recordLocationConsent } from '@/lib/locationConsent';
 
 export interface UseDeviceLocationFallbackOptions {
   /**
@@ -22,9 +23,10 @@ export interface DeviceLocationFallback {
   /** Consent sheet state; the caller renders `LocationPermissionModal` from this. */
   isLocationPermissionOpen: boolean;
   /**
-   * Asks for the device fix. Every camera capture without EXIF GPS opens the consent sheet,
-   * including one whose browser permission is already granted (that tap then resolves with no
-   * second prompt); denied/unsupported leaves the manual pin in place.
+   * Asks for the device fix. The in-app consent sheet opens only while no consent is
+   * recorded on this device (`lib/locationConsent.ts`); a stored consent proceeds straight to
+   * the browser's permission flow (which resolves silently when already granted, and still
+   * prompts otherwise). Denied/unsupported leaves the manual pin in place.
    */
   requestDeviceLocationFallback: (isCurrent: () => boolean) => Promise<void>;
   handleLocationPermissionAllow: () => Promise<void>;
@@ -68,20 +70,23 @@ export function useDeviceLocationFallback({
     async (isCurrent: () => boolean) => {
       const permission = await getGeolocationPermissionState();
       if (!isCurrent()) return;
-      // Ask on every camera capture that carries no EXIF GPS. The fix belongs to *this*
-      // report, and a permission the browser already remembers is not consent for the next
-      // photo — reading that state as "already answered" made the first capture of a session
-      // the only one that ever prompted and left later ones on the manual pin. Permission the
-      // browser reports as granted simply resolves once the citizen taps Allow; a blocked or
-      // missing Geolocation API cannot be prompted for at all, so the manual pin stands.
+      // The stored consent is the single record shared with Explore's Near Me flow
+      // (`lib/locationConsent.ts`), so consent given once is not asked again here — while the
+      // browser's own permission is still the gate on every fix. A blocked or missing
+      // Geolocation API cannot be prompted for at all, so the manual pin stands.
       if (permission === 'denied' || permission === 'unsupported') return;
+      if (hasLocationConsent()) {
+        await applyDeviceLocation(isCurrent);
+        return;
+      }
       pendingIsCurrentRef.current = isCurrent;
       setIsLocationPermissionOpen(true);
     },
-    []
+    [applyDeviceLocation]
   );
 
   const handleLocationPermissionAllow = useCallback(async () => {
+    recordLocationConsent();
     setIsLocationPermissionOpen(false);
     const isCurrent = pendingIsCurrentRef.current;
     pendingIsCurrentRef.current = null;

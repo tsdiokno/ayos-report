@@ -163,6 +163,13 @@ async function openExplore(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByRole('region', { name: 'Explore Reports Omnibar' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Install AyosReport as an app' })).toBeVisible();
+  // The feed opens on Near Me and a fresh browser holds no stored location consent
+  // (`civicreporter_location_consent_v1`), so the explanation sheet auto-opens on load.
+  // Dismissing it leaves the default no-location Near Me placeholder ("Drop a pin").
+  const sheet = dialog(page);
+  await expect(sheet.getByRole('heading', { name: /Use your location/ })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toBeHidden();
 }
 
 async function openHeaderMenuItem(page: Page, name: string): Promise<void> {
@@ -170,20 +177,40 @@ async function openHeaderMenuItem(page: Page, name: string): Promise<void> {
   await page.getByRole('menuitem', { name }).click();
 }
 
-/** Near Me with no location yet, i.e. the empty state that offers "Drop a pin". */
-async function selectNearMeView(page: Page): Promise<void> {
+/**
+ * Switches the feed from the default Near Me view to All Reports. A controlled `<select>`
+ * ignores a synthetic `selectOption` here; the keyboard path is what a citizen does anyway,
+ * and the assertion pins the option order (All Reports, Near Me, Saved Reports).
+ */
+async function selectAllReportsView(page: Page): Promise<void> {
   const feedView = page.getByLabel('Feed view');
-  // A controlled `<select>` ignores a synthetic `selectOption` here; the keyboard
-  // path is what a citizen does anyway, and the assertion pins the option order.
+  await feedView.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(feedView).toHaveValue('all');
+}
+
+/** The seeded All Reports feed — what the report-card baselines encode. */
+async function openExploreFeed(page: Page): Promise<void> {
+  await openExplore(page);
+  await selectAllReportsView(page);
+  await expect(page.locator('main article').first()).toBeVisible();
+}
+
+/** Re-enters Near Me while no consent is stored, so the explanation sheet opens again. */
+async function openNearMeConsentSheet(page: Page): Promise<void> {
+  const feedView = page.getByLabel('Feed view');
+  await feedView.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(feedView).toHaveValue('all');
   await feedView.focus();
   await page.keyboard.press('ArrowDown');
   await expect(feedView).toHaveValue('near_me');
+  await expect(dialog(page).getByRole('heading', { name: /Use your location/ })).toBeVisible();
 }
 
+/** The default Near Me placeholder after the consent sheet is dismissed: offers "Drop a pin". */
 async function openNearMePinPrompt(page: Page): Promise<void> {
-  await selectNearMeView(page);
-  await expect(dialog(page).getByRole('heading', { name: /Use your location/ })).toBeVisible();
-  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await openExplore(page);
   await expect(page.getByRole('button', { name: 'Drop a pin' })).toBeVisible();
 }
 
@@ -262,7 +289,6 @@ test.describe('icon + title modals', () => {
     // line (792 px ↔ 774 px) with no code change at all. The canned answer below is the shape
     // the baseline encodes, so the sheet stays a chrome/copy surface instead of a geocoder.
     await mockReverseGeocode(page, PIN_READOUT_ADDRESS);
-    await openExplore(page);
     await openNearMePinPrompt(page);
     await page.getByRole('button', { name: 'Drop a pin' }).click();
     await expect(page.getByRole('dialog', { name: 'Drop a Pin' })).toBeVisible();
@@ -389,7 +415,7 @@ test.describe('icon + title modals', () => {
 test.describe('cancel / confirm footer modals', () => {
   test('NearMeConsentModal', async ({ page }) => {
     await openExplore(page);
-    await selectNearMeView(page);
+    await openNearMeConsentSheet(page);
     await expectScreenshot(dialog(page), 'near-me-consent-modal.png');
 
     const row = await expectActionRow(page);
@@ -450,7 +476,7 @@ test.describe('cancel / confirm footer modals', () => {
   });
 
   test('MarkFixedModal', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     await page.getByRole('button', { name: 'Is this issue fixed?' }).first().click();
     await expect(dialog(page).getByRole('heading', { name: 'Is this issue fixed?' })).toBeVisible();
     await expectScrollBody(page, 'overflow-y-auto p-4 sm:p-5 flex-1 space-y-4');
@@ -473,7 +499,7 @@ test.describe('cancel / confirm footer modals', () => {
   });
 
   test('RemoveBookmarkModal', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     await page.getByRole('button', { name: 'Save report' }).first().click();
     await page.getByRole('button', { name: 'Remove report from Saved' }).first().click();
     await expect(dialog(page).getByRole('heading', { name: 'Remove from Saved?' })).toBeVisible();
@@ -522,7 +548,7 @@ test.describe('cancel / confirm footer modals (mobile)', () => {
 
   test('near-me-consent-modal@mobile', async ({ page }) => {
     await openExplore(page);
-    await selectNearMeView(page);
+    await openNearMeConsentSheet(page);
     await expect(dialog(page)).toBeVisible();
     await expectActionRow(page);
     await expectScreenshot(dialog(page), 'near-me-consent-modal-mobile.png');
@@ -580,7 +606,7 @@ async function expectFeedPhotoSettled(card: Locator): Promise<void> {
 
 test.describe('surface cards', () => {
   test('feed/report-card', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     const card = page.locator('main article').first();
     await expect(card).toBeVisible();
     await expectFeedPhotoSettled(card);
@@ -602,7 +628,7 @@ test.describe('surface cards', () => {
   });
 
   test('empty-state/card', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     // A search with no hits is the only no-results state reachable without changing the
     // seeded database, and it keeps the "no reports yet" branch out of the comparison.
     await page.getByPlaceholder(/Search ID/).fill('zzzz-no-such-report');
@@ -639,7 +665,7 @@ test.describe('surface cards (mobile)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   test('feed/list-shell@mobile', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     const shell = page.getByRole('region', { name: 'Explore Reports Omnibar' });
     await expectClassSet(shell, `${SURFACE_CARD_SQUIRCLE} transition-all p-3.5 sm:p-4 space-y-3`);
 
@@ -660,7 +686,7 @@ test.describe('surface cards (mobile)', () => {
   });
 
   test('activity-hub/log-card@mobile', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     // A bookmark is the only activity a fresh browser context can create without a
     // submission gate or geolocation, and it is ungated by design.
     await page.getByRole('button', { name: 'Save report' }).first().click();
@@ -694,7 +720,7 @@ test.describe('surface cards (mobile)', () => {
 
 test.describe('surface cards (map)', () => {
   test('explore-map/panel', async ({ page }) => {
-    await openExplore(page);
+    await openExploreFeed(page);
     await page
       .getByRole('group', { name: 'Explore view mode' })
       .getByRole('button', { name: 'Map' })
@@ -722,7 +748,7 @@ test.describe('surface cards (map)', () => {
  * tier or downgrade copy. It renders as soon as the Mark Fixed sheet opens.
  */
 async function openMarkFixed(page: Page): Promise<void> {
-  await openExplore(page);
+  await openExploreFeed(page);
   await page.getByRole('button', { name: 'Is this issue fixed?' }).first().click();
   await expect(dialog(page).getByRole('heading', { name: 'Is this issue fixed?' })).toBeVisible();
 }
@@ -816,7 +842,7 @@ async function expectInertLabel(pill: Locator): Promise<void> {
  * button renders the same word inside its own label.
  */
 async function openFixedReportCard(page: Page): Promise<Locator> {
-  await openExplore(page);
+  await openExploreFeed(page);
   // The pill and the readout are adjacent spans, so the heading's *text content* is
   // "FixedAmang …"; the accessible name inserts the space that makes this readable.
   const heading = page.getByRole('heading', { level: 2, name: /^Fixed\s/ });
@@ -874,7 +900,6 @@ const IN_PH_ADDRESS = {
 
 /** The bare picker sheet: the only surface whose `LocationMapPicker` has no `requiresExplicitPin`. */
 async function openDropPinSheet(page: Page): Promise<Locator> {
-  await openExplore(page);
   await openNearMePinPrompt(page);
   await page.getByRole('button', { name: 'Drop a pin' }).click();
   await expect(page.getByRole('dialog', { name: 'Drop a Pin' })).toBeVisible();

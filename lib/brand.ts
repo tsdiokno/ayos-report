@@ -20,3 +20,17 @@ export const APP_TAGLINE = 'Philippine Urban Watchdog & Agency Scoreboard';
  * one home.
  */
 export const APP_SURFACE_HEX = '#E5E1D8';
+
+/**
+ * The one-sentence feed onboarding line, split so the two action labels render bold
+ * (`components/FeedActionTip.tsx`). Used by the dismissible text-only note under the filters
+ * panel (`components/FeedTipNote.tsx`) and repeated inside the no-list placeholder card
+ * (`components/ExploreEmptyState.tsx`). One home so the two surfaces cannot drift.
+ */
+export const FEED_ACTION_TIP = {
+  lead: 'Tap ',
+  sawThisToo: '"I saw this too"',
+  middle: ' for issues still there, or ',
+  report: '+ Report',
+  tail: ' to add one.',
+} as const;

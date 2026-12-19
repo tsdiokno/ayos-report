@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { calculateBlameAggregates } from '@/lib/storage';
 import {
   DateRangePreset,
@@ -20,11 +20,19 @@ import {
   type PsgcCatalogCity,
 } from '@/lib/geo/psgcCatalog';
 import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
-import { getCoordinatesForReport, getDistanceKm } from '@/lib/photoMetadata';
+import {
+  getCoordinatesForReport,
+  getDistanceKm,
+  getGeolocationPermissionState,
+} from '@/lib/photoMetadata';
+import { hasLocationConsent, recordLocationConsent } from '@/lib/locationConsent';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import type { FilterPresetFilters } from '@/lib/filterPresets';
 
 export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
+
+/** The feed opens on Near Me; other presets are explicit opt-ins. */
+const DEFAULT_EXPLORE_PRESET: ExplorePreset = 'near_me';
 
 /**
  * The catalog entry a report belongs to, resolving by PSGC city code first and by name for
@@ -45,7 +53,7 @@ function resolveReportCity(
 export function useExploreFilters(reports: UrbanReport[]) {
   const [isNearMeConsentOpen, setIsNearMeConsentOpen] = useState(false);
 
-  const [activePreset, setActivePreset] = useState<ExplorePreset>('all');
+  const [activePreset, setActivePreset] = useState<ExplorePreset>(DEFAULT_EXPLORE_PRESET);
   const [geoFilter, setGeoFilter] = useState<NormalizedGeoFilter | null>(null);
   const [nearMeStatus, setNearMeStatus] = useState<NearMeStatus>('idle');
   const [lastGeoCenter, setLastGeoCenter] = useState<{ lat: number; lng: number } | null>(null);
@@ -170,6 +178,41 @@ export function useExploreFilters(reports: UrbanReport[]) {
     );
   }, [applyGeoFilter]);
 
+  /**
+   * The one entry into Near Me geolocation: the in-app explanation sheet opens only while no
+   * consent is recorded (`lib/locationConsent.ts`); once recorded, the browser's own
+   * permission flow still governs the fix. Used by the preset select, the empty-state
+   * "Share my location" button and the first-load effect below.
+   */
+  const requestNearMeLocation = useCallback(() => {
+    if (hasLocationConsent()) {
+      triggerNativeGeolocation();
+      return;
+    }
+    setNearMeStatus('prompting');
+    setIsNearMeConsentOpen(true);
+  }, [triggerNativeGeolocation]);
+
+  // The feed opens on Near Me: restore the list automatically when this browser already
+  // granted geolocation and the citizen has consented, otherwise open the explanation sheet.
+  // Opening the sheet yields out of the mount task: a synchronous setState from an effect body
+  // is forbidden (and would block the first paint), and the cleanup makes StrictMode's double
+  // mount schedule exactly one open.
+  useEffect(() => {
+    if (hasLocationConsent()) {
+      void getGeolocationPermissionState().then((permission) => {
+        if (permission !== 'granted') return;
+        triggerNativeGeolocation();
+      });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setNearMeStatus('prompting');
+      setIsNearMeConsentOpen(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [triggerNativeGeolocation]);
+
   // Preset-controlled filters that must not carry over when switching feed views.
   const resetFeedFilters = useCallback(() => {
     clearAdministrativeGeography();
@@ -192,8 +235,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
           setSortMode('nearest');
           setNearMeStatus('ready');
         } else {
-          setNearMeStatus('prompting');
-          setIsNearMeConsentOpen(true);
+          requestNearMeLocation();
         }
         return;
       }
@@ -210,7 +252,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
       resetFeedFilters();
       setActivePreset('all');
     },
-    [geoFilter, resetFeedFilters, clearGeoAndSwitchFromNearMe]
+    [geoFilter, resetFeedFilters, clearGeoAndSwitchFromNearMe, requestNearMeLocation]
   );
 
   const handleClearGeoFilter = useCallback(() => {
@@ -257,6 +299,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
   }, []);
 
   const handleConfirmNearMeConsent = useCallback(() => {
+    recordLocationConsent();
     setIsNearMeConsentOpen(false);
     triggerNativeGeolocation();
   }, [triggerNativeGeolocation]);
@@ -472,6 +515,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     blameAggregates,
     applyGeoFilter,
     triggerNativeGeolocation,
+    requestNearMeLocation,
     handleSelectPreset,
     handleSelectRegion,
     handleSelectProvince,

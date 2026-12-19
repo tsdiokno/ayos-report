@@ -8,6 +8,7 @@ import { ReportCard } from '@/components/ReportCard';
 import { FilterBar } from '@/components/FilterBar';
 import { ExploreEmptyState } from '@/components/ExploreEmptyState';
 import { InstallAppBanner } from '@/components/InstallAppBanner';
+import { FeedTipNote } from '@/components/FeedTipNote';
 import { AlertBanner } from '@/components/ModalPrimitives';
 import { AsyncView } from '@/components/AsyncView';
 import { ViewErrorBoundary } from '@/components/ViewErrorBoundary';
@@ -56,6 +57,7 @@ import { useExploreFilters } from '@/hooks/useExploreFilters';
 import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { useFilterPresets } from '@/hooks/useFilterPresets';
 import { useHandleStateSync } from '@/hooks/useHandleStateSync';
+import { useFeedTipNote } from '@/hooks/useFeedTipNote';
 import { useInstallBanner } from '@/hooks/useInstallBanner';
 import { useSystemStatus } from '@/hooks/useSystemStatus';
 import type { VoteFixedPayload } from '@/hooks/useMarkFixedForm';
@@ -105,6 +107,7 @@ export default function HomePage() {
   const explore = useExploreFilters(reports);
   const filterPresets = useFilterPresets();
   const installBanner = useInstallBanner();
+  const feedTip = useFeedTipNote();
   // Mirrors this handle's presets/activity/bookmarks to the server so a restored handle
   // can carry them to another device (see lib/pseudonymHandle.ts).
   useHandleStateSync();
@@ -165,8 +168,8 @@ export default function HomePage() {
     );
     if (result.ok) {
       setCurrentTab('explore');
-      explore.setActivePreset('all');
-      explore.setSortMode('recent');
+      // Back to the default view: Near Me (its consent-gated location flow included).
+      explore.handleSelectPreset('near_me');
     }
     return result;
   };
@@ -272,6 +275,11 @@ export default function HomePage() {
               onDeletePreset={filterPresets.removePreset}
             />
 
+            <FeedTipNote
+              isVisible={feedTip.shouldShowNote}
+              onDismiss={feedTip.dismissNote}
+            />
+
             <ViewErrorBoundary
               key={`explore-${viewAttempt}`}
               label="explore"
@@ -315,7 +323,7 @@ export default function HomePage() {
                   savedCount={explore.savedCount}
                   geoFilter={explore.geoFilter}
                   totalReportsCount={reports.length}
-                  onTriggerNativeGeolocation={explore.triggerNativeGeolocation}
+                  onRequestNearMeLocation={explore.requestNearMeLocation}
                   onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
                   onSelectPreset={explore.handleSelectPreset}
                   onClearAllFilters={explore.handleClearAllFilters}

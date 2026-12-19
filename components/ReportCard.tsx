@@ -263,7 +263,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               className="text-left block w-full"
               aria-label={`View details for #${report.id} ${categoryLabel} at ${fullLocationReadout}`}
             >
-              <h2 className="text-base sm:text-lg font-black text-stone-950 leading-snug">
+              <h2 className="text-base sm:text-lg font-black text-stone-950 leading-snug text-balance">
                 {isQuorumReached && <FixedStatusPill tone="muted" />}
                 <span>{fullLocationReadout}</span>
                 <ArrowRight
@@ -274,15 +274,14 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               </h2>
             </Button>
 
-            {/* Subtitle: Report age (unresolved / fixed) · Issue category */}
-            <div className="flex items-center gap-1.5 flex-wrap min-w-0 text-xs text-stone-500 mt-1.5">
-              <span className="font-medium" suppressHydrationWarning>
+            {/* Subtitle: Report age (unresolved / fixed) on its own line, issue category on the next */}
+            <div className="min-w-0 text-xs text-stone-500 mt-1.5 space-y-0.5">
+              <div className="font-medium text-pretty" suppressHydrationWarning>
                 {ageLabel}
-              </span>
-              <span aria-hidden="true" className="text-stone-300">·</span>
-              <span className="font-semibold text-stone-700">
+              </div>
+              <div className="font-semibold text-stone-700 text-pretty">
                 {categoryLabel}
-              </span>
+              </div>
             </div>
           </div>
 
@@ -364,7 +363,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
           ) : isQuorumReached ? (
             <div className="min-h-[38px] flex items-center gap-1.5 text-xs font-semibold text-stone-700">
               <CheckCircle2 className="w-4 h-4 text-positive-600 shrink-0" strokeWidth={2.2} />
-              <span>Likely fixed. Thank you!</span>
+              <span className="text-pretty">Likely fixed. Thank you!</span>
             </div>
           ) : (
             <>
@@ -414,7 +413,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({
               ) : (
                 <div className="min-h-[38px] flex items-center gap-1.5 text-xs font-semibold text-stone-700">
                   <Wrench className="w-4 h-4 text-positive-600 shrink-0" strokeWidth={2.2} />
-                  <span>You marked this fixed.</span>
+                  <span className="text-pretty">You marked this fixed.</span>
                 </div>
               )}
             </>

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { MapPin, RefreshCw, RotateCcw, Plus, Minus, AlertTriangle, LocateFixed } from 'lucide-react';
 import { GeocodedAddress, getDeviceCurrentPosition } from '@/lib/photoMetadata';
+import { recordLocationConsent } from '@/lib/locationConsent';
 import { resolvePinAddress } from '@/lib/geo/pinAddress';
 import { isWithinPhilippines } from '@/lib/phBounds';
 import { MAP_PIN_COLORS } from '@/lib/constants';
@@ -274,6 +275,9 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         setLocateFailed(true);
         return;
       }
+      // An explicit "use my location" tap is consent to device location, shared with the
+      // Near Me and photo-capture sheets (`lib/locationConsent.ts`).
+      recordLocationConsent();
       if (!mapInstanceRef.current) {
         // The lazy Leaflet chunk is still loading: applied once the map exists.
         pendingLocateRef.current = { lat: fix.lat, lng: fix.lng };

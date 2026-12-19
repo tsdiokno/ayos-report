@@ -13,6 +13,7 @@ import { ExplorePreset, NormalizedGeoFilter } from '@/lib/types';
 import type { NearMeStatus } from '@/hooks/useExploreFilters';
 import { EmptyStateCard } from './EmptyStateCard';
 import { Button } from './Button';
+import { FeedActionTip } from './FeedActionTip';
 
 interface ExploreEmptyStateProps {
   isNearMeAwaitingLocation: boolean;
@@ -21,7 +22,7 @@ interface ExploreEmptyStateProps {
   savedCount: number;
   geoFilter: NormalizedGeoFilter | null;
   totalReportsCount: number;
-  onTriggerNativeGeolocation: () => void;
+  onRequestNearMeLocation: () => void;
   onOpenDropPinModal: () => void;
   onSelectPreset: (preset: ExplorePreset) => void;
   onClearAllFilters: () => void;
@@ -35,12 +36,20 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
   savedCount,
   geoFilter,
   totalReportsCount,
-  onTriggerNativeGeolocation,
+  onRequestNearMeLocation,
   onOpenDropPinModal,
   onSelectPreset,
   onClearAllFilters,
   onOpenUploadModal,
 }) => {
+  // The same sentence `FeedTipNote` shows under the filters panel: a placeholder has no
+  // cards to act on, so the card repeats it too.
+  const feedTip = (
+    <p className="text-xs text-stone-600 max-w-xs mx-auto leading-relaxed">
+      <FeedActionTip />
+    </p>
+  );
+
   if (isNearMeAwaitingLocation) {
     if (nearMeStatus === 'locating') {
       return (
@@ -51,15 +60,18 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
           title="Checking your location..."
           description="Looking for nearby reported issues."
           action={
-            <Button
-              variant="default"
-              size="md"
-              onClick={onOpenDropPinModal}
-              className="text-xs"
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              <span>Drop a pin instead</span>
-            </Button>
+            <>
+              <Button
+                variant="default"
+                size="md"
+                onClick={onOpenDropPinModal}
+                className="text-xs"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Drop a pin instead</span>
+              </Button>
+              {feedTip}
+            </>
           }
         />
       );
@@ -74,26 +86,29 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
         title="Location needed for Near Me"
         description="Share your current location or drop a pin on OpenStreetMap to see nearby issues."
         action={
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1 max-w-sm mx-auto">
-            <Button
-              variant="default"
-              size="md"
-              onClick={onTriggerNativeGeolocation}
-              className="flex-1 text-xs whitespace-nowrap"
-            >
-              <Navigation className="w-3.5 h-3.5" />
-              <span>Share my location</span>
-            </Button>
-            <Button
-              variant="default"
-              size="md"
-              onClick={onOpenDropPinModal}
-              className="flex-1 text-xs whitespace-nowrap"
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              <span>Drop a pin</span>
-            </Button>
-          </div>
+          <>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1 max-w-sm mx-auto">
+              <Button
+                variant="default"
+                size="md"
+                onClick={onRequestNearMeLocation}
+                className="flex-1 text-xs whitespace-nowrap"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Share my location</span>
+              </Button>
+              <Button
+                variant="default"
+                size="md"
+                onClick={onOpenDropPinModal}
+                className="flex-1 text-xs whitespace-nowrap"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Drop a pin</span>
+              </Button>
+            </div>
+            {feedTip}
+          </>
         }
       />
     );
@@ -106,15 +121,18 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
         title="No saved reports yet"
         description="Tap the bookmark icon in the upper-right corner of any report card to save and follow its progress."
         action={
-          <Button
-            variant="default"
-            size="md"
-            onClick={() => onSelectPreset('all')}
-            className="text-xs"
-          >
-            <Compass className="w-3.5 h-3.5" />
-            <span>Browse all reports</span>
-          </Button>
+          <>
+            <Button
+              variant="default"
+              size="md"
+              onClick={() => onSelectPreset('all')}
+              className="text-xs"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>Browse all reports</span>
+            </Button>
+            {feedTip}
+          </>
         }
       />
     );
@@ -128,24 +146,27 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
         title="No reports near this location"
         description="Try moving your map pin to another neighborhood, clearing secondary filters, or reporting a hazard nearby."
         action={
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-            <Button
-              variant="default"
-              size="md"
-              onClick={onOpenDropPinModal}
-              className="text-xs"
-            >
-              Adjust pin
-            </Button>
-            <Button
-              variant="default"
-              size="md"
-              onClick={onClearAllFilters}
-              className="text-xs"
-            >
-              Show all areas
-            </Button>
-          </div>
+          <>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <Button
+                variant="default"
+                size="md"
+                onClick={onOpenDropPinModal}
+                className="text-xs"
+              >
+                Adjust pin
+              </Button>
+              <Button
+                variant="default"
+                size="md"
+                onClick={onClearAllFilters}
+                className="text-xs"
+              >
+                Show all areas
+              </Button>
+            </div>
+            {feedTip}
+          </>
         }
       />
     );
@@ -159,14 +180,17 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
         title="No civic reports yet"
         description="Be the first to report an unresolved street, utility, or flooding issue in your area."
         action={
-          <Button
-            variant="default"
-            size="md"
-            onClick={onOpenUploadModal}
-            className="text-xs mt-1"
-          >
-            Submit First Report
-          </Button>
+          <>
+            <Button
+              variant="default"
+              size="md"
+              onClick={onOpenUploadModal}
+              className="text-xs mt-1"
+            >
+              Submit First Report
+            </Button>
+            {feedTip}
+          </>
         }
       />
     );
@@ -179,14 +203,17 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
       title="No reports match these filters"
       description="Try clearing a filter or broadening your date range to see more submissions."
       action={
-        <Button
-          variant="default"
-          size="md"
-          onClick={onClearAllFilters}
-          className="text-xs mt-1"
-        >
-          Clear Filters
-        </Button>
+        <>
+          <Button
+            variant="default"
+            size="md"
+            onClick={onClearAllFilters}
+            className="text-xs mt-1"
+          >
+            Clear Filters
+          </Button>
+          {feedTip}
+        </>
       }
     />
   );
