@@ -399,6 +399,11 @@ export const DEFAULT_SPIKE_PROTECTION_CONFIG = {
 export const REPORT_DESCRIPTION_MAX_LENGTH = 280;
 export const NEAR_ME_RADIUS_KM = 8;
 
+// A select whose real option list reaches this many entries becomes a searchable
+// combobox (`components/SearchableSelect.tsx`); anything shorter stays a native
+// `<select>`. The `'all'` sentinel is passed separately as `allOption` and never counts.
+export const SEARCHABLE_SELECT_THRESHOLD = 10;
+
 export const API_BODY_LIMITS = {
   REPORT_BYTES: 384 * 1024, // 384 KB (single compressed photo + metadata)
   FIX_BYTES: 384 * 1024, // 384 KB

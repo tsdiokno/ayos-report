@@ -360,30 +360,33 @@ test.describe('icon + title modals', () => {
       'block text-[11px] font-bold text-stone-700 mb-1'
     );
 
-    // The five selects are one control at five sites: Region, City / Municipality and
-    // Barangay in the location section, then Issue Category and Concerned Agency. Four of
-    // them are byte-identical and the Barangay one adds only the disabled tone, so each
-    // class string is pinned literally — a shade-only drift in `h-11`/`rounded-xl` would
-    // hide under `maxDiffPixels: 60`, and the class attribute is the real contract.
+    // The five controls are `SearchableSelect`s at five sites: Region, City / Municipality
+    // and Barangay in the location section, then Issue Category and Concerned Agency. Every
+    // one reaches the search threshold (Region 19, Category 14, Agency 24, and the cascade
+    // steps are declared likely), so each renders the searchable combobox from the one shared
+    // class string; the Barangay one is disabled and adds only the disabled tone.
     const selects = drawer.getByRole('combobox');
     await expect(selects).toHaveCount(5);
-    const selectClass =
-      'w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors';
-    await expect(selects.nth(0)).toHaveClass(selectClass); // Region
-    await expect(selects.nth(1)).toHaveClass(selectClass); // City / Municipality
-    await expect(selects.nth(2)).toHaveClass(
-      `${selectClass} disabled:opacity-40 disabled:bg-stone-100`
-    ); // Barangay
-    await expect(selects.nth(3)).toHaveClass(selectClass); // Issue Category
-    await expect(selects.nth(4)).toHaveClass(selectClass); // Concerned Agency
+    const triggerClass =
+      'w-full h-11 px-3 filter-control-text bg-stone-50 border border-stone-200 rounded-xl text-stone-950 focus:outline-none focus:border-yellow-400 transition-colors pr-9';
+    const trigger = (name: string): Locator => drawer.getByRole('combobox', { name });
+    await expectClassSet(trigger('Region'), triggerClass);
+    await expectClassSet(trigger('City / Municipality'), triggerClass);
+    await expectClassSet(
+      trigger('Barangay'),
+      `${triggerClass} disabled:opacity-40 disabled:bg-stone-100`
+    );
+    await expectClassSet(trigger('Issue Category'), triggerClass);
+    await expectClassSet(trigger('Concerned Agency'), triggerClass);
 
-    // The disabled tone is only half the Barangay gate: the attribute has to reach the
-    // control too, and no screenshot can see the difference.
-    await expect(selects.nth(2)).toBeDisabled();
-    // Every control is a controlled `<select>` on the 'all' sentinel in the default sheet.
-    for (const index of [0, 1, 2, 3, 4]) {
-      await expect(selects.nth(index)).toHaveValue('all');
-    }
+    // A closed trigger shows its selected option's label, and the disabled tone is only half
+    // the Barangay gate: the attribute has to reach the control too.
+    await expect(trigger('Region')).toHaveValue('All Regions');
+    await expect(trigger('City / Municipality')).toHaveValue('All Cities');
+    await expect(trigger('Barangay')).toHaveValue('Select a city first');
+    await expect(trigger('Issue Category')).toHaveValue('All Categories');
+    await expect(trigger('Concerned Agency')).toHaveValue('All Government Agencies');
+    await expect(trigger('Barangay')).toBeDisabled();
 
     // The drawer's two rewritten rows: the body scrolls the sections (`space-y-5`, tinted)
     // and the footer is the fixed last row of the panel.
@@ -396,14 +399,28 @@ test.describe('icon + title modals', () => {
     await expectScreenshot(dialog(page), 'filter-drawer-modal.png');
 
     // Nothing above changes filter state, so the screenshot is the settled default sheet.
-    // The handler wiring is only observable after it: picking a region refills the city
-    // select and leaves Barangay gated, which is what the extraction must not break.
-    await selects.nth(0).focus();
+    // The wiring is only observable after it: typing filters the open listbox and Enter
+    // commits the sole match; the region refills the cascade, the province tier appears as
+    // the native select it still is (Region I has four provinces, under the threshold) and
+    // Barangay stays gated until a city is chosen.
+    const region = trigger('Region');
+    await region.focus();
+    await expect(region).toHaveAttribute('aria-expanded', 'true');
+    await region.fill('Ilocos');
+    await expect(drawer.getByRole('option')).toHaveCount(2); // pinned "All Regions" + the match
+    await region.press('Enter');
+    await expect(region).toHaveValue('Region I (Ilocos Region)');
+    await expect(region).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger('City / Municipality')).toHaveValue('Select a province first');
+    await expect(trigger('City / Municipality')).toBeDisabled();
+    await expect(trigger('Barangay')).toBeDisabled();
+
+    const province = trigger('Province');
+    await expect(province).toHaveJSProperty('tagName', 'SELECT');
+    await province.focus();
     await page.keyboard.press('ArrowDown');
-    await expect(selects.nth(0)).not.toHaveValue('all');
-    await expect(selects.nth(1).locator('option').first()).toHaveText(/^Cities in /);
-    await expect(selects.nth(2)).toBeDisabled();
-    await expect(selects.nth(2).locator('option').first()).toHaveText('Select a city first');
+    await expect(trigger('City / Municipality')).toBeEnabled();
+    await expect(trigger('City / Municipality')).toHaveValue('Cities in Ilocos Norte');
 
     // `Show Results` is the footer's own action; picking a region first also proves the
     // rewritten rows survive an active-filter render.

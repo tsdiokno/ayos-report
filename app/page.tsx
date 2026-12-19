@@ -249,7 +249,7 @@ export default function HomePage() {
               selectedBarangay={explore.selectedBarangay}
               onSelectBarangay={explore.handleSelectBarangay}
               selectedCategory={explore.selectedCategory}
-              setSelectedCategory={explore.setSelectedCategory}
+              setSelectedCategory={explore.handleSelectCategory}
               selectedAgency={explore.selectedAgency}
               setSelectedAgency={explore.setSelectedAgency}
               statusFilter={explore.statusFilter}

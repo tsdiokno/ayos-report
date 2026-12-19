@@ -19,6 +19,7 @@ import { describeRedactionOutcome } from '@/lib/photoRedaction/notices';
 import { useUploadReportForm, UploadModerationActionResult } from '@/hooks/useUploadReportForm';
 import { useSubmissionGate } from '@/hooks/useSubmissionGate';
 import { Button } from './Button';
+import { SearchableSelect } from './SearchableSelect';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -196,18 +197,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             </div>
 
             {form.isEditingDescription ? (
-              <select
-                value={form.category}
-                onChange={(e) => form.handleCategoryChange(e.target.value as IssueCategory)}
-                aria-label="Select category"
-                className="w-full h-9 px-2 text-xs bg-stone-50 border border-stone-200 rounded-lg text-stone-950 font-medium mt-1"
-              >
-                {Object.entries(CATEGORY_LABELS).map(([catKey, val]) => (
-                  <option key={catKey} value={catKey}>
-                    {val.label}
-                  </option>
-                ))}
-              </select>
+              <div className="mt-1">
+                <SearchableSelect
+                  size="sm"
+                  ariaLabel="Select category"
+                  options={Object.entries(CATEGORY_LABELS).map(([catKey, val]) => ({
+                    value: catKey,
+                    label: val.label,
+                  }))}
+                  value={form.category}
+                  onChange={(next) => form.handleCategoryChange(next as IssueCategory)}
+                />
+              </div>
             ) : (
               <p
                 className={`text-xs font-bold leading-snug ${

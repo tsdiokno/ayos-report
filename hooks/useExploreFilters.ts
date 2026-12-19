@@ -27,6 +27,7 @@ import {
 } from '@/lib/photoMetadata';
 import { hasLocationConsent, recordLocationConsent } from '@/lib/locationConsent';
 import { formatReportIdForSearch } from '@/lib/reportId';
+import { reconcileAgencyForCategory } from '@/lib/agencies';
 import type { FilterPresetFilters } from '@/lib/filterPresets';
 
 export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
@@ -149,6 +150,22 @@ export function useExploreFilters(reports: UrbanReport[]) {
       }
     },
     [clearGeoAndSwitchFromNearMe]
+  );
+
+  // Cascade Category → Concerned Agency: an agency not concerned with the chosen category is
+  // reset to `'all'`, mirroring the disabled options the filter drawer renders.
+  const handleSelectCategory = useCallback((newCategory: string) => {
+    setSelectedCategory(newCategory);
+    setSelectedAgency((prev) => reconcileAgencyForCategory(newCategory, prev));
+  }, []);
+
+  // The agency picker's single write path: a pick that contradicts the active category (a stale
+  // map tap or a legacy row) is rejected to `'all'` instead of hiding every report.
+  const handleSelectAgency = useCallback(
+    (newAgency: string) => {
+      setSelectedAgency(reconcileAgencyForCategory(selectedCategory, newAgency));
+    },
+    [selectedCategory]
   );
 
   const triggerNativeGeolocation = useCallback(() => {
@@ -286,7 +303,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     setSelectedCity(filters.selectedCity);
     setSelectedBarangay(filters.selectedBarangay);
     setSelectedCategory(filters.selectedCategory);
-    setSelectedAgency(filters.selectedAgency);
+    setSelectedAgency(reconcileAgencyForCategory(filters.selectedCategory, filters.selectedAgency));
     setStatusFilter(filters.statusFilter);
     setDateReferenceNowMs(Date.now());
     setDatePreset(filters.datePreset);
@@ -498,8 +515,9 @@ export function useExploreFilters(reports: UrbanReport[]) {
     selectedBarangay,
     selectedCategory,
     setSelectedCategory,
+    handleSelectCategory,
     selectedAgency,
-    setSelectedAgency,
+    setSelectedAgency: handleSelectAgency,
     statusFilter,
     setStatusFilter,
     datePreset,

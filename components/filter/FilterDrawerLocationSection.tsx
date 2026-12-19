@@ -5,7 +5,7 @@ import { MapPin } from 'lucide-react';
 import { NormalizedGeoFilter } from '@/lib/types';
 import type { JurisdictionOption } from '@/hooks/useJurisdictionOptions';
 import { FieldLabel } from '../FieldLabel';
-import { SelectField } from '../SelectField';
+import { SearchableSelect } from '../SearchableSelect';
 
 interface FilterDrawerLocationSectionProps {
   geoFilter: NormalizedGeoFilter | null;
@@ -31,7 +31,8 @@ interface FilterDrawerLocationSectionProps {
  * Region → Province → City/Municipality → Barangay cascade over the PSGC catalog
  * (`lib/geo/psgcCatalog.ts`) — the same units a pin resolves to. NCR (and any one-province
  * region) has no province tier (`hasProvinceTier`), so the Province select is not rendered and
- * the cascade goes Region → City.
+ * the cascade goes Region → City. Each tier is disabled until its parent is chosen, so a child
+ * select can never open with an empty option list.
  */
 export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionProps> = ({
   geoFilter,
@@ -52,13 +53,13 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
   isLoadingBarangays,
   onSelectBarangay,
 }) => {
-  const isCityDisabled =
-    selectedRegion !== 'all' && hasProvinceTier && selectedProvince === 'all';
+  const isProvincePending = hasProvinceTier && selectedProvince === 'all';
+  const isCityDisabled = selectedRegion === 'all' || isProvincePending;
 
   const cityPlaceholder =
     selectedRegion === 'all'
-      ? 'All Cities'
-      : isCityDisabled
+      ? 'Select a region first'
+      : isProvincePending
       ? 'Select a province first'
       : hasProvinceTier
       ? selectedProvinceName
@@ -87,74 +88,63 @@ export const FilterDrawerLocationSection: React.FC<FilterDrawerLocationSectionPr
       <div className="grid grid-cols-1 gap-2.5">
         <div>
           <FieldLabel>Region</FieldLabel>
-          <SelectField
+          <SearchableSelect
+            ariaLabel="Region"
+            options={regions}
+            allOption={{ value: 'all', label: 'All Regions' }}
             value={selectedRegion}
-            onChange={(e) => onSelectRegion(e.target.value)}
-          >
-            <option value="all">All Regions</option>
-            {regions.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
-            ))}
-          </SelectField>
+            onChange={onSelectRegion}
+          />
         </div>
 
         {hasProvinceTier && (
           <div>
             <FieldLabel>Province</FieldLabel>
-            <SelectField
+            <SearchableSelect
+              ariaLabel="Province"
+              options={provinces}
+              allOption={{
+                value: 'all',
+                label: selectedRegionName ? `All Provinces in ${selectedRegionName}` : 'All Provinces',
+              }}
               value={selectedProvince}
-              onChange={(e) => onSelectProvince(e.target.value)}
-            >
-              <option value="all">
-                {selectedRegionName ? `All Provinces in ${selectedRegionName}` : 'All Provinces'}
-              </option>
-              {provinces.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </SelectField>
+              onChange={onSelectProvince}
+            />
           </div>
         )}
 
         <div>
           <FieldLabel>City / Municipality</FieldLabel>
-          <SelectField
+          <SearchableSelect
+            ariaLabel="City / Municipality"
+            options={cities}
+            allOption={{ value: 'all', label: cityPlaceholder }}
             value={selectedCity}
-            onChange={(e) => onSelectCity(e.target.value)}
+            onChange={onSelectCity}
             disabled={isCityDisabled}
-          >
-            <option value="all">{cityPlaceholder}</option>
-            {cities.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </SelectField>
+            likelySearchable
+          />
         </div>
 
         <div>
           <FieldLabel>Barangay</FieldLabel>
-          <SelectField
+          <SearchableSelect
+            ariaLabel="Barangay"
+            options={barangays}
+            allOption={{
+              value: 'all',
+              label:
+                selectedCity === 'all'
+                  ? 'Select a city first'
+                  : isLoadingBarangays
+                  ? 'Loading barangays…'
+                  : 'All Barangays',
+            }}
             value={selectedBarangay}
-            onChange={(e) => onSelectBarangay(e.target.value)}
+            onChange={onSelectBarangay}
             disabled={selectedCity === 'all'}
-          >
-            <option value="all">
-              {selectedCity === 'all'
-                ? 'Select a city first'
-                : isLoadingBarangays
-                ? 'Loading barangays…'
-                : 'All Barangays'}
-            </option>
-            {barangays.map((b) => (
-              <option key={b.value} value={b.value}>
-                {b.label}
-              </option>
-            ))}
-          </SelectField>
+            likelySearchable
+          />
         </div>
       </div>
     </div>

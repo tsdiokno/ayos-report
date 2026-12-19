@@ -9,8 +9,9 @@ import {
   Navigation,
   SlidersHorizontal,
 } from 'lucide-react';
-import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
+import { AGENCIES, CATEGORY_LABELS, getConcernedAgencies } from '@/lib/agencies';
 import {
+  AgencyId,
   DateRangePreset,
   NormalizedGeoFilter,
   SortMode,
@@ -22,7 +23,7 @@ import { ModalHeader, ModalBody, ModalFooter, ModalTitle } from '../ModalPrimiti
 import { FilterDrawerLocationSection } from './FilterDrawerLocationSection';
 import { Button } from '../Button';
 import { FieldLabel } from '../FieldLabel';
-import { SelectField } from '../SelectField';
+import { SearchableSelect } from '../SearchableSelect';
 
 interface FilterDrawerModalProps {
   isOpen: boolean;
@@ -101,6 +102,22 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
   isAnyFilterActive,
   onClearAllFilters,
 }) => {
+  const categoryOptions = Object.entries(CATEGORY_LABELS).map(([catKey, val]) => ({
+    value: catKey,
+    label: val.label,
+    keywords: val.description,
+  }));
+  // Cascade: a chosen issue category disables every agency the routing engine cannot assign to
+  // it (`concernedAgencies`), so a contradictory category + agency pair cannot be picked here.
+  const concernedAgencies = getConcernedAgencies(selectedCategory);
+  const agencyOptions = Object.entries(AGENCIES).map(([agencyKey, ag]) => ({
+    value: agencyKey,
+    label: `${ag.code} · ${ag.shortName}`,
+    keywords: ag.code,
+    disabled:
+      concernedAgencies !== null && !concernedAgencies.includes(agencyKey as AgencyId),
+  }));
+
   return (
     <ModalShell
       isOpen={isOpen}
@@ -283,32 +300,24 @@ export const FilterDrawerModal: React.FC<FilterDrawerModalProps> = ({
           <div className="space-y-2.5 pt-1 border-t border-stone-200">
             <div className="pt-2">
               <FieldLabel>Issue Category</FieldLabel>
-              <SelectField
+              <SearchableSelect
+                ariaLabel="Issue Category"
+                options={categoryOptions}
+                allOption={{ value: 'all', label: 'All Categories' }}
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-              >
-                <option value="all">All Categories</option>
-                {Object.entries(CATEGORY_LABELS).map(([catKey, val]) => (
-                  <option key={catKey} value={catKey}>
-                    {val.label}
-                  </option>
-                ))}
-              </SelectField>
+                onChange={setSelectedCategory}
+              />
             </div>
 
             <div>
               <FieldLabel>Concerned Agency</FieldLabel>
-              <SelectField
+              <SearchableSelect
+                ariaLabel="Concerned Agency"
+                options={agencyOptions}
+                allOption={{ value: 'all', label: 'All Government Agencies' }}
                 value={selectedAgency}
-                onChange={(e) => setSelectedAgency(e.target.value)}
-              >
-                <option value="all">All Government Agencies</option>
-                {Object.entries(AGENCIES).map(([agencyKey, ag]) => (
-                  <option key={agencyKey} value={agencyKey}>
-                    {ag.code} · {ag.shortName}
-                  </option>
-                ))}
-              </SelectField>
+                onChange={setSelectedAgency}
+              />
             </div>
           </div>
         </ModalBody>

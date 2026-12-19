@@ -250,93 +250,140 @@ export const AGENCIES: Record<AgencyId, AgencyInfo> = {
 
 export const CATEGORY_LABELS: Record<
   IssueCategory,
-  { label: string; icon: string; description: string; defaultAgency: AgencyId }
+  {
+    label: string;
+    icon: string;
+    description: string;
+    defaultAgency: AgencyId;
+    /**
+     * The agencies `deduceAccountableAgency` can name (primary or secondary) for this category.
+     * The filter drawer uses it to disable every other agency once a category is chosen, so a
+     * category + agency pair can never contradict the routing engine.
+     */
+    concernedAgencies: readonly AgencyId[];
+  }
 > = {
   roads_potholes: {
     label: 'Potholes & Broken Roads',
     icon: 'construction',
     description: 'Crater potholes, broken asphalt, unfinished diggings, or collapsed pavement.',
     defaultAgency: 'DPWH',
+    concernedAgencies: ['DPWH', 'MMDA', 'LGU_BARANGAY', 'PROVINCIAL_LGU'],
   },
   spaghetti_wires: {
     label: 'Spaghetti Wires & Utility Poles',
     icon: 'cable',
     description: 'Chaotic tangled overhead cables, leaning concrete posts, sagging low-voltage lines.',
     defaultAgency: 'MERALCO_COOP',
+    concernedAgencies: ['MERALCO_COOP', 'TELCO_DICT', 'LGU_BARANGAY'],
   },
   flooding_drainage: {
     label: 'Flooding & Clogged Gutters',
     icon: 'waves',
     description: 'Standing monsoon water, clogged catch basins, blocked culverts, poor drainage.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MMDA', 'DPWH', 'LGU_BARANGAY', 'PROVINCIAL_LGU'],
   },
   garbage_sanitation: {
     label: 'Uncollected Trash & Garbage',
     icon: 'trash',
     description: 'Piles of uncollected household garbage, rotting waste, illegal roadside dumping.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MMDA', 'LGU_BARANGAY'],
   },
   streetlights_power: {
     label: 'Broken Streetlights & Power Failures',
     icon: 'lamp',
     description: 'Pitch-black streets from non-functioning lamps, sparking transformers, or power lines.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MERALCO_COOP', 'MMDA', 'DPWH', 'LGU_BARANGAY'],
   },
   public_transit: {
     label: 'Public Transit & Station Breakdowns',
     icon: 'bus',
     description: 'Broken MRT/LRT elevators, unsafe busway stops, missing commuter sheds.',
     defaultAgency: 'DOTR_LTFRB',
+    concernedAgencies: ['DOTR_LTFRB', 'MMDA', 'LGU_BARANGAY'],
   },
   water_leaks: {
     label: 'Burst Water Pipes & Sinkholes',
     icon: 'droplets',
     description: 'Gushing clean water leaks on roadways, contaminated tap water, open water trenches.',
     defaultAgency: 'MWSS_WATER',
+    concernedAgencies: ['MWSS_WATER', 'DPWH', 'LGU_BARANGAY'],
   },
   sidewalk_hazards: {
     label: 'Damaged Sidewalks & Open Manholes',
     icon: 'footprints',
     description: 'Missing open manholes, broken walkway slabs, and unsafe pedestrian paths.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MMDA', 'LGU_BARANGAY', 'MWSS_WATER'],
   },
   illegal_parking_obstruction: {
     label: 'Illegal Parking & Road Obstructions',
     icon: 'car',
     description: 'Double-parked or abandoned vehicles, Mabuhay lane blockages, cones or material obstacles.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MMDA', 'LGU_BARANGAY', 'DPWH', 'PROVINCIAL_LGU'],
   },
   encroachment_easement: {
     label: 'Public Easement & Sidewalk Encroachment',
     icon: 'home',
     description: 'Informal structures, unauthorized extensions, or stalls occupying sidewalks, alleys, or creeks.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MMDA', 'DENR_EMB', 'LGU_BARANGAY', 'DPWH', 'PROVINCIAL_LGU'],
   },
   traffic_signals_signs: {
     label: 'Traffic Signals, Signs & Road Markings',
     icon: 'traffic-cone',
     description: 'Malfunctioning traffic lights, faded pedestrian lanes, missing or knocked-down road signs.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MMDA', 'DPWH', 'LGU_BARANGAY'],
   },
   bridges_structures: {
     label: 'Damaged Bridges & Public Structures',
     icon: 'landmark',
     description: 'Cracked bridge railings, unsafe footbridges, damaged waiting sheds, crumbling retaining walls.',
     defaultAgency: 'DPWH',
+    concernedAgencies: ['DPWH', 'MMDA', 'LGU_BARANGAY', 'PROVINCIAL_LGU'],
   },
   fallen_trees_vegetation: {
     label: 'Fallen Trees & Overgrown Vegetation',
     icon: 'trees',
     description: 'Storm-felled trees blocking lanes or wires, overgrown brush obstructing sightlines.',
     defaultAgency: 'LGU_BARANGAY',
+    concernedAgencies: ['MERALCO_COOP', 'DENR_EMB', 'DPWH', 'LGU_BARANGAY', 'PROVINCIAL_LGU'],
   },
   environmental_pollution: {
     label: 'Waterway Pollution & Illegal Runoff',
     icon: 'cloud-rain',
     description: 'Sewage or chemical runoff into rivers and esteros, oil spills, illegal smoke or waste discharge.',
     defaultAgency: 'DENR_EMB',
+    concernedAgencies: ['DENR_EMB', 'MMDA', 'LGU_BARANGAY', 'PROVINCIAL_LGU'],
   },
 };
+
+/**
+ * The agencies concerned with a filter's issue category, or `null` when the filter is `'all'`
+ * (or an unknown key): a null answer means "no agency is disabled".
+ */
+export function getConcernedAgencies(category: string): readonly AgencyId[] | null {
+  if (!category || category === 'all') return null;
+  const meta = (CATEGORY_LABELS as Record<string, { concernedAgencies?: readonly AgencyId[] }>)[
+    category
+  ];
+  return meta?.concernedAgencies ?? null;
+}
+
+/**
+ * Cascade for the Category → Concerned Agency pair: an `'all'` or concerned agency is kept,
+ * any other agency resets to `'all'` so the two filters can never contradict each other.
+ */
+export function reconcileAgencyForCategory(category: string, agency: string): string {
+  const concerned = getConcernedAgencies(category);
+  if (!concerned || agency === 'all') return agency;
+  return (concerned as readonly string[]).includes(agency) ? agency : 'all';
+}
 
 export interface AgencyDeductionResult {
   agencyId: AgencyId;
