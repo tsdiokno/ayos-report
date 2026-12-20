@@ -25,7 +25,11 @@ import {
   getDistanceKm,
   getGeolocationPermissionState,
 } from '@/lib/photoMetadata';
-import { hasLocationConsent, recordLocationConsent } from '@/lib/locationConsent';
+import {
+  hasLocationConsent,
+  hydrateLocationConsent,
+  recordLocationConsent,
+} from '@/lib/locationConsent';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import { reconcileAgencyForCategory } from '@/lib/agencies';
 import { useAreaBoundaryMatcher } from '@/hooks/useAreaBoundaryMatcher';
@@ -211,13 +215,21 @@ export function useExploreFilters(reports: UrbanReport[]) {
   }, [applyGeoFilter]);
 
   /**
-   * The one entry into Near Me geolocation: the in-app explanation sheet opens only while no
-   * consent is recorded (`lib/locationConsent.ts`); once recorded, the browser's own
-   * permission flow still governs the fix. Used by the preset select, the empty-state
-   * "Share my location" button and the first-load effect below.
+   * The one entry into Near Me geolocation: hydration restores an IndexedDB-mirrored consent
+   * when localStorage was lost (`lib/locationConsent.ts`), then the in-app explanation sheet
+   * opens only while neither a stored consent nor an already-granted browser permission exists.
+   * Used by the preset select, the empty-state "Share my location" button and the first-load
+   * effect below.
    */
-  const requestNearMeLocation = useCallback(() => {
+  const requestNearMeLocation = useCallback(async () => {
+    await hydrateLocationConsent();
     if (hasLocationConsent()) {
+      triggerNativeGeolocation();
+      return;
+    }
+    const permission = await getGeolocationPermissionState();
+    if (permission === 'granted') {
+      recordLocationConsent();
       triggerNativeGeolocation();
       return;
     }
@@ -226,23 +238,39 @@ export function useExploreFilters(reports: UrbanReport[]) {
   }, [triggerNativeGeolocation]);
 
   // The feed opens on Near Me: restore the list automatically when this browser already
-  // granted geolocation and the citizen has consented, otherwise open the explanation sheet.
-  // Opening the sheet yields out of the mount task: a synchronous setState from an effect body
-  // is forbidden (and would block the first paint), and the cleanup makes StrictMode's double
-  // mount schedule exactly one open.
+  // granted geolocation and the citizen has consented (or the native grant heals a lost
+  // stored consent), otherwise open the explanation sheet. Opening the sheet yields out of the
+  // mount task: a synchronous setState from an effect body is forbidden (and would block the
+  // first paint), and the cleanup makes StrictMode's double mount schedule exactly one open.
   useEffect(() => {
-    if (hasLocationConsent()) {
-      void getGeolocationPermissionState().then((permission) => {
-        if (permission !== 'granted') return;
+    let cancelled = false;
+    let timer: number | undefined;
+
+    const resolveInitialConsent = async () => {
+      await hydrateLocationConsent();
+      if (cancelled) return;
+      const permission = await getGeolocationPermissionState();
+      if (cancelled) return;
+
+      if (permission === 'granted') {
+        if (!hasLocationConsent()) recordLocationConsent();
         triggerNativeGeolocation();
-      });
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setNearMeStatus('prompting');
-      setIsNearMeConsentOpen(true);
-    }, 0);
-    return () => window.clearTimeout(timer);
+        return;
+      }
+      if (hasLocationConsent()) return;
+
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        setNearMeStatus('prompting');
+        setIsNearMeConsentOpen(true);
+      }, 0);
+    };
+
+    void resolveInitialConsent();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [triggerNativeGeolocation]);
 
   // Preset-controlled filters that must not carry over when switching feed views.
@@ -267,7 +295,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
           setSortMode('nearest');
           setNearMeStatus('ready');
         } else {
-          requestNearMeLocation();
+          void requestNearMeLocation();
         }
         return;
       }

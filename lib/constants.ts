@@ -551,6 +551,11 @@ export const APP_SPLASH_MAX_VISIBLE_MS = 2_500;
 export const APP_SPLASH_FADE_MS = 220;
 export const APP_SPLASH_FAILSAFE_MS = 6_000;
 
+// Location consent lives in localStorage and an IndexedDB mirror because iOS standalone PWAs
+// can lose script-writable localStorage across cold launches. Hydration is bounded so a stalled
+// IndexedDB open cannot hold the first consent decision indefinitely.
+export const LOCATION_CONSENT_HYDRATION_TIMEOUT_MS = 1_000;
+
 
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.

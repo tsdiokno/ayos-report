@@ -17,9 +17,11 @@ interface LocationPermissionModalProps {
  *
  * Shown for a camera capture that carries no EXIF GPS (`lib/photoLocationSource.ts`
  * → `device_consent`) only until the citizen accepts it once: the consent is stored on the
- * device (`lib/locationConsent.ts`) and shared with Explore's Near Me flow, so later captures
- * go straight to the browser's own permission flow. The browser's prompt only appears while
- * geolocation is still ungranted, so this sheet is the one consistent in-app explanation.
+ * device (`lib/locationConsent.ts`, localStorage with an IndexedDB mirror because iOS
+ * standalone PWAs can lose script-writable storage) and shared with Explore's Near Me flow, so
+ * later captures go straight to the browser's own permission flow. An already-granted browser
+ * permission also skips this sheet. The browser's prompt only appears while geolocation is
+ * still ungranted, so this sheet is the one consistent in-app explanation.
  */
 export const LocationPermissionModal: React.FC<LocationPermissionModalProps> = ({
   isOpen,

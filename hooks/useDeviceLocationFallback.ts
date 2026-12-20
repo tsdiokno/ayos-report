@@ -6,7 +6,11 @@ import {
   getGeolocationPermissionState,
   type DevicePositionFix,
 } from '@/lib/photoMetadata';
-import { hasLocationConsent, recordLocationConsent } from '@/lib/locationConsent';
+import {
+  hasLocationConsent,
+  hydrateLocationConsent,
+  recordLocationConsent,
+} from '@/lib/locationConsent';
 
 export interface UseDeviceLocationFallbackOptions {
   /**
@@ -24,9 +28,10 @@ export interface DeviceLocationFallback {
   isLocationPermissionOpen: boolean;
   /**
    * Asks for the device fix. The in-app consent sheet opens only while no consent is
-   * recorded on this device (`lib/locationConsent.ts`); a stored consent proceeds straight to
-   * the browser's permission flow (which resolves silently when already granted, and still
-   * prompts otherwise). Denied/unsupported leaves the manual pin in place.
+   * recorded on this device (`lib/locationConsent.ts`, hydrated from its IndexedDB mirror when
+   * localStorage lost it) and the browser permission is not already `granted`; either consent
+   * proceeds straight to the browser's permission flow (which resolves silently when already
+   * granted, and still prompts otherwise). Denied/unsupported leaves the manual pin in place.
    */
   requestDeviceLocationFallback: (isCurrent: () => boolean) => Promise<void>;
   handleLocationPermissionAllow: () => Promise<void>;
@@ -72,10 +77,18 @@ export function useDeviceLocationFallback({
       if (!isCurrent()) return;
       // The stored consent is the single record shared with Explore's Near Me flow
       // (`lib/locationConsent.ts`), so consent given once is not asked again here — while the
-      // browser's own permission is still the gate on every fix. A blocked or missing
-      // Geolocation API cannot be prompted for at all, so the manual pin stands.
+      // browser's own permission is still the gate on every fix. Hydration restores a consent
+      // lost from localStorage, and an already-granted browser permission is itself consent, so
+      // it heals the stored record instead of reopening the explanation sheet. A blocked or
+      // missing Geolocation API cannot be prompted for at all, so the manual pin stands.
       if (permission === 'denied' || permission === 'unsupported') return;
-      if (hasLocationConsent()) {
+      await hydrateLocationConsent();
+      if (!isCurrent()) return;
+      const hasConsent = hasLocationConsent();
+      if (permission === 'granted' || hasConsent) {
+        if (permission === 'granted' && !hasConsent) {
+          recordLocationConsent();
+        }
         await applyDeviceLocation(isCurrent);
         return;
       }
