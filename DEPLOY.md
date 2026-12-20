@@ -63,6 +63,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    14. `supabase/migrations/0013_fix_evidence.sql` *(extends `report_fix_votes` with the deterministic fix-evidence ledger columns)*
    15. `supabase/migrations/0014_dispatch_ledger.sql` *(creates the RLS-locked `dispatch_ledger` that claims each outbound agency e-mail and enforces the delivery caps)*
    16. `supabase/migrations/0015_followup_dispatch.sql` *(adds `ip_prefix_hash` to `report_verifications` and upgrades `dispatch_ledger` to one claim per `(report_id, milestone)` for confirmation-milestone follow-ups — run after 0014)*
+   17. `supabase/migrations/0016_dispatch_bounce.sql` *(creates the RLS-locked `dispatch_bounces` that records Resend bounce/complaint events from the signed webhook — read by the weekly agency-contact refresh, Step 3.3)*
 3. Copy your credentials from **Project Settings → API**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose with `NEXT_PUBLIC_`)*
@@ -274,6 +275,67 @@ Required schema: migrations **`0014_dispatch_ledger.sql`** and **`0015_followup_
 - **No `[dispatch]` line at all** — the client could not build or send the evidence card; check the browser console for `[dispatch] client outcome=...` and confirm the dispatch route is reachable.
 - **Follow-up never sends** — verify `report_verifications` has rows with timestamps and (after migration 0015) `ip_prefix_hash` values, that the effective score can actually reach 5 (spaced confirmations from at least 3 distinct prefixes, not a same-minute burst), and that 24 h have elapsed since `reports.created_at`.
 
+### 7. Bounce webhook (Resend → `/api/internal/dispatch-bounce`)
+Resend reports every bounce and spam complaint as a signed webhook event. The app records the two events that mean "this agency inbox cannot receive our mail" — `email.bounced` and `email.complained` — in the `dispatch_bounces` table (migration **`0016_dispatch_bounce.sql`**), and the weekly contact refresh (Step 3.3) reads that table to flag the matching registry entry for a re-check. Nothing in the dispatch path changes: the initial e-mail is still sent once, and a bounce never blocks or retries a report.
+
+Setup (one dashboard step plus one Worker secret):
+1. Apply migration `0016_dispatch_bounce.sql` (Step 1).
+2. In the Resend dashboard open **Webhooks → Add Endpoint**:
+   - Endpoint URL: `https://<your-domain>/api/internal/dispatch-bounce`
+   - Events: `email.bounced` and `email.complained` only (any other event type the endpoint receives is answered `200 { ignored: true }` and never stored).
+3. Copy the endpoint's **signing secret** (it starts with `whsec_`) and store it as a Worker secret:
+   ```bash
+   pnpm exec wrangler secret put RESEND_WEBHOOK_SECRET
+   ```
+   Also add it to `.env.local` as `RESEND_WEBHOOK_SECRET="whsec_…"` for local testing. There is nothing to set in `wrangler.jsonc` and no code redeploy is needed — the secret is live on the Worker as soon as `wrangler secret put` finishes.
+4. Verify:
+   - Send a test event from the Resend webhook page (or submit a report to a known-bad address) while running `pnpm exec wrangler tail`. Expect one line:
+     ```
+     [dispatch] webhook type=email.bounced bounce=Permanent stored=1 skipped=0
+     ```
+     and one row in Supabase:
+     ```sql
+     select message_id, agency_email, event_type, bounce_type, bounce_subtype, created_at
+     from public.dispatch_bounces
+     order by created_at desc limit 20;
+     ```
+   - Unsigned or stale requests answer `401`, an oversized body `400`, and a missing `RESEND_WEBHOOK_SECRET` `503` (nothing is recorded in any of these cases).
+   - The insert is idempotent on `(message_id, agency_email)` — Resend retries with the same `svix-id`, so a re-delivered event never duplicates a row.
+   - A storage failure answers `500` on purpose, so Resend's own retry re-delivers the event. `error=<code>` in the log line names the cause.
+   - The endpoint works regardless of `AGENCY_DISPATCH_ENABLED`; the flag only gates outbound dispatch.
+
+---
+
+## Step 3.3: Keep Agency Contacts Fresh (GitHub Actions + PR Review)
+
+The jurisdiction table that automated dispatch consults (`DISPATCH_RECIPIENTS`, Step 3.2 tier 1–3) is generated from a committed registry, not edited in code:
+
+- **Source of truth:** `data/agency-contacts.json` — one entry per office (`id`, `email`, `scope`, `regionId`/`province`/`cityCode`/`city`, `agencyIds`, `officeName`, `status`, `contactPageUrl`, `source` {url, quote, checkedAt}).
+- **Generated table:** `lib/reportDispatch/recipients.data.ts`, produced by `pnpm contacts:build` (`node scripts/build-dispatch-recipients.mjs`). Only entries with `status: "active"` are emitted, so an `unverified` or `needs_check` discovery can never change live routing until a human merges the PR that marks it active. `node scripts/build-dispatch-recipients.mjs --check` exits `1` when the generated file is stale.
+- **An empty registry is the default.** With `[]`, `DISPATCH_RECIPIENTS` stays empty and dispatch behaves exactly as it does without this section (LGU / Provincial LGU reports fall to the 8888 default; national and utility agencies use their resolved address). Seeding rows is a separate, reviewed data PR.
+
+### 1. Weekly refresh (`.github/workflows/agency-contacts.yml`)
+- Runs **weekly on Mondays 03:17 UTC (~11:17 PHT)** and on manual `workflow_dispatch` with a `dry-run` / `refresh` mode. A run checks at most **20** candidates, sequentially.
+- A registry entry is a candidate when: its `status` is `"needs_check"`, its address appears in `dispatch_bounces` (last 90 days), it has never been checked, or its last check is older than **90 days**.
+- For each candidate the script fetches only that entry's `contactPageUrl` (15 s timeout, 400k-char cap, same-host redirects only), extracts the page's own addresses from visible text + `mailto:` hrefs, drops domains with no MX record (DNS-over-HTTPS, keyless), asks Gemini to pick among **those** addresses and quote the sentence where it appears, then enforces the guardrail: the chosen address must be one of the page's extracted addresses and the quote must be a substring of the page's visible text. A failed guardrail changes nothing.
+- A change updates the registry, regenerates `recipients.data.ts`, pushes branch `agency-contacts/auto-<YYYY-MM-DD>` and opens a pull request via `gh` showing **Old / New / Source / Quote** per change. Nothing auto-merges — tap Merge if it looks right, Close if not. No change → nothing is committed.
+
+### 2. Repository setup (one time)
+1. **Allow Actions to open pull requests:** Settings → **Actions → General → Workflow permissions** → enable **"Allow GitHub Actions to create and approve pull requests"**. Without it `gh pr create` fails and the job ends with `pr_failed` and exit code `1`. On a branch-protected `main`, the merge button is the only manual step.
+2. **Secrets** (repository-level, not environment-scoped):
+   - `GEMINI_API_KEY` — **required**; the same secret the app already uses. The workflow's preflight names it in an annotation and skips the run when it is empty.
+   - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` — optional; already set for Step 5. Used read-only over PostgREST to read `dispatch_bounces`; when absent the run logs `bounce source skipped` and still checks the flagged / never-checked / 90-day candidates.
+3. **Variable** `GEMINI_CONTACTS_MODEL` — optional; the Gemini model used to pick a contact. Defaults to `gemini-3.8-flash` in the script. Set it to another free-tier flash model if that default is unavailable on your key.
+4. **No `pnpm install` runs in this workflow** — the generator and the refresh script are pure Node (`node-version-file: '.nvmrc'`), so the job costs a few minutes of the free Actions tier per week. The "last checked" timestamps live in an `actions/cache` entry (`agency-contacts-state-*`, `CONTACTS_STATE_FILE=.cache/agency-contacts-state.json`), not in git; if the cache is evicted the next run simply checks everything once (still bounded by the 20-candidate cap).
+5. **`GITHUB_TOKEN` PRs do not trigger other workflows**, so this job runs `node scripts/build-dispatch-recipients.mjs --check` itself before refreshing. The auto PR is a data + generated-file diff; review it by eye.
+
+### 3. Operating it
+- **First run:** Actions → **Agency Contacts Refresh** → *Run workflow* → mode `dry-run`. The job Summary lists every candidate and its outcome (`change`, `unchanged`, `no_candidate`, `rejected`, `failed`); proposed changes print the exact PR body. Then run mode `refresh`.
+- **Flag an entry:** set `"status": "needs_check"` on it in `data/agency-contacts.json` and run the workflow — it is a candidate regardless of its last check.
+- **Add a new office:** append an entry with `"status": "unverified"` and a `contactPageUrl`; it is checked as `never_checked`, and a confirmed address arrives as a PR that marks it `active`.
+- **Log lines:** one `[agency-contacts] id=<entry> reason=<why> outcome=<kind> detail=<reason>` line per candidate, plus `done candidates=N changes=M`.
+- **Costs:** GitHub Actions free tier (weekly, minutes), Gemini free tier (≤ 20 short calls per run), keyless DNS-over-HTTPS, Supabase free tier (one narrow select per run).
+
 ---
 
 ## Step 4: Deploy Frontend & API to Cloudflare Workers (OpenNext)
@@ -293,6 +355,7 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
    - Optional: `OPENAI_API_KEY`, `CSAM_*` variables (Step 3)
    - Optional: `pnpm exec wrangler secret put OPENROUTER_API_KEY` — only when `IMAGE_VISION_PROVIDER="openrouter"` (Step 3.1)
    - Optional: `pnpm exec wrangler secret put RESEND_API_KEY` — only when automated agency dispatch is enabled (Step 3.2)
+   - Optional: `pnpm exec wrangler secret put RESEND_WEBHOOK_SECRET` — only when the Resend bounce webhook is configured (Step 3.2 §7; `whsec_…` signing secret)
    - Workers AI needs **no secret**; it uses the `AI` binding declared in `wrangler.jsonc` (Step 3.1)
 4. Set non-secret variables in `wrangler.jsonc` under `vars` (or the dashboard; `keep_vars: true` keeps dashboard-set vars through `wrangler deploy`): `SUPABASE_URL`, `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`, `MAX_DAILY_REPORTS`, `MAX_STORAGE_BYTES`, `MAX_REPORTS_PER_IP_24H`, `FORCE_READ_ONLY`, `OFFLOAD_DUMMY_DATA`, `IMAGE_VISION_PROVIDER`, `OPENROUTER_MODEL`, `WORKERS_AI_VISION_MODEL`, `GEMINI_VISION_MODEL`, `GEMINI_VISION_FALLBACK_MODEL`, `HANDLE_RESTORE_ENABLED` (default `false`; flip to `true` only when the handle-recovery screen ships), and — when enabling automated agency dispatch (Step 3.2) — `AGENCY_DISPATCH_ENABLED`, `AGENCY_DISPATCH_PROVIDER`, `AGENCY_DISPATCH_FROM`, `AGENCY_DISPATCH_REPLY_TO`.
 5. Build and deploy: `pnpm run deploy` (runs `opennextjs-cloudflare build` then `opennextjs-cloudflare deploy`).
@@ -303,7 +366,7 @@ The app is built with `@opennextjs/cloudflare` and deployed as a Worker named `a
 ### Option B: Automated GitHub Actions (`.github/workflows/ci-deploy.yml`)
 Add repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `DEVICE_AUTH_SECRET`, `CRON_SECRET`. The `CLOUDFLARE_API_TOKEN` needs **Workers Scripts: Edit** permission. Add repository **variables** `APP_URL` and `NEXT_PUBLIC_CARTO_API_KEY` (the deploy job hard-fails without either). `SUPABASE_URL` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` are accepted from **either** context (secret or variable) because neither is actually secret; everything else must be a repository secret. Everything must be **repository-level, not environment-scoped**: the deploy job declares no `environment:`, so environment secrets are invisible to it. Every push to `main` validates `pnpm run check:ci`, pushes Supabase migrations, runs `offload:dummy`, and runs `opennextjs-cloudflare build && opennextjs-cloudflare deploy`. Pull requests to `main` run only the quality gate (no migrations or deploy). Migration `0010_handle_state` ships with that push automatically; it must land before the Worker deploy that writes `handle_states`, which the existing ordering already guarantees.
 
-> The workflow syncs `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY` as optional secrets (skipped when empty). It does **not** sync `RESEND_API_KEY`; when automated agency dispatch is enabled (Step 3.2), add that Worker secret directly once (dashboard or `wrangler secret put RESEND_API_KEY`) along with the `AGENCY_DISPATCH_*` Worker variables — they survive later deploys. `SUPABASE_URL` is required too, but it is not written as a secret: a Worker cannot bind a var and a secret under one name, so if `SUPABASE_URL` is already a Worker variable (the layout Step 4 asks for) the sync step logs `SUPABASE_URL is already bound on the Worker as a variable; keeping it` and continues instead of failing with `code: 10053`. It is only pushed as a secret on a Worker that has no such variable yet. Each secret write creates and deploys a new Worker version, so a write that arrives while the previous version is still rolling out is refused with `code: 10215` (`… the latest version of your Worker isn't currently deployed`); the step waits 10 s and retries that write up to four attempts instead of failing the run on a settling race. It then checks `/api/health` and fails unless `ok` is `true` **and** the reported `build` equals the pushed commit short-SHA, so a skipped or half-finished deploy cannot report success. A skipped deploy names its cause in the job's annotations (every empty runtime secret, Cloudflare credential and the three Supabase migration values get one annotation each); after adding a secret, re-run the deploy with `workflow_dispatch` rather than pushing an empty commit — a dispatch deploys and migrates exactly like a push to `main`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
+> The workflow syncs `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `DEVICE_AUTH_SECRET`, and `CRON_SECRET` as required secrets, and `R2_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY` as optional secrets (skipped when empty). It does **not** sync `RESEND_API_KEY` or `RESEND_WEBHOOK_SECRET`; when automated agency dispatch / the bounce webhook are enabled (Step 3.2), add those Worker secrets directly once (dashboard or `wrangler secret put RESEND_API_KEY` / `RESEND_WEBHOOK_SECRET`) along with the `AGENCY_DISPATCH_*` Worker variables — they survive later deploys. `SUPABASE_URL` is required too, but it is not written as a secret: a Worker cannot bind a var and a secret under one name, so if `SUPABASE_URL` is already a Worker variable (the layout Step 4 asks for) the sync step logs `SUPABASE_URL is already bound on the Worker as a variable; keeping it` and continues instead of failing with `code: 10053`. It is only pushed as a secret on a Worker that has no such variable yet. Each secret write creates and deploys a new Worker version, so a write that arrives while the previous version is still rolling out is refused with `code: 10215` (`… the latest version of your Worker isn't currently deployed`); the step waits 10 s and retries that write up to four attempts instead of failing the run on a settling race. It then checks `/api/health` and fails unless `ok` is `true` **and** the reported `build` equals the pushed commit short-SHA, so a skipped or half-finished deploy cannot report success. A skipped deploy names its cause in the job's annotations (every empty runtime secret, Cloudflare credential and the three Supabase migration values get one annotation each); after adding a secret, re-run the deploy with `workflow_dispatch` rather than pushing an empty commit — a dispatch deploys and migrates exactly like a push to `main`. Requires the repository variable `APP_URL`. For local manual deploys, set secrets with `wrangler secret put`.
 
 ### Pages Retirement
 If an earlier `ayos-report` Cloudflare Pages project exists, delete it after the Worker is live so there is one deployment to manage. Delete any `*.pages.dev` Turnstile hostnames and R2 CORS origins once you have confirmed the Worker URL.
@@ -356,6 +419,7 @@ Public photos, `reports.json`, and `.pmtiles` vector tiles now serve directly fr
 7. In DevTools, delete only the `civicreporter_dev_token` cookie and reload: the device stays verified (the cookie is re-attached by `GET /api/device/session`, seeded from the `localStorage` + IndexedDB mirror) and no new Turnstile impression is required.
 8. In DevTools → Network, confirm `GET /api/device/handle-state` returns your saved filter presets/activity after a submission, and that `POST` round-trips them.
 9. If `AGENCY_DISPATCH_ENABLED="true"`: submit a test report while running `pnpm exec wrangler tail`, confirm one `[dispatch] ... outcome=sent` line and one `dispatch_ledger` row with `milestone = 0`, and verify the agency inbox received the single evidence-card e-mail. Follow-ups only appear on a later confirmation vote after the 24 h / 5-confirmation gate — see **Step 3.2, Verify dispatch after deploy** for the exact checks, caps and troubleshooting.
+10. If the Resend bounce webhook is configured (Step 3.2 §7): send a test event from the Resend webhook page and confirm one `[dispatch] webhook type=email.bounced … stored=1` log line and one `dispatch_bounces` row. If the contact refresh workflow is enabled (Step 3.3): run **Agency Contacts Refresh** with mode `dry-run` and confirm the job Summary lists the candidates and that `pnpm contacts:build --check` passes inside the job.
 
 ---
 

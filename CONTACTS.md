@@ -173,7 +173,7 @@ When automated agency dispatch is enabled on a deployment, submitting a report s
 
 Office recorded for the default tier: **8888 Citizens' Complaint Hotline / Office of the President**.
 
-> **Current state:** the jurisdiction table (`DISPATCH_RECIPIENTS`, shipped empty and fed from a future CSV) has **0 rows**. Until it is populated, no city / province / region row matches, so:
+> **Current state:** the jurisdiction table (`DISPATCH_RECIPIENTS`) is generated from `data/agency-contacts.json` by `pnpm contacts:build` (only `status: "active"` registry entries are emitted) and has **0 rows** until the registry is seeded. The weekly `.github/workflows/agency-contacts.yml` refresh re-checks flagged, bounced, never-checked and >90-day entries and opens a review PR with any verified change. While the table is empty, no city / province / region row matches, so:
 > - reports whose primary agency is **LGU & Barangay** or **Provincial LGU** fall through to the **default 8888 route** above;
 > - **national and utility** agency reports use the resolved agency / utility e-mail from §2–§3;
 > - **barangays are never mailed** — the city/municipality is the lowest tier.
