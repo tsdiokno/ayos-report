@@ -39,3 +39,15 @@ export function resolveAgencyDispatchConfig(): DispatchConfigResult {
 
   return { status: 'ready', provider: 'resend', apiKey, from, replyTo };
 }
+
+/**
+ * The signing secret for the Resend bounce webhook (`app/api/internal/dispatch-bounce`).
+ *
+ * Resend/Svix secrets always carry the `whsec_` prefix; anything else is treated as unset so a
+ * pasted API key cannot half-configure the endpoint. Blank means the route answers 503 and no
+ * bounce is ever recorded — the weekly contact refresh then simply has no bounce signal.
+ */
+export function resolveResendWebhookSecret(): string | null {
+  const secret = (process.env.RESEND_WEBHOOK_SECRET || '').trim();
+  return secret.startsWith('whsec_') && secret.length > 'whsec_'.length ? secret : null;
+}

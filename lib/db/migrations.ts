@@ -1,5 +1,6 @@
 import {
   DB_SCHEMA_VERSION,
+  DispatchBounceEntry,
   DispatchLedgerEntry,
   FixProofRecord,
   HandleStateRecord,
@@ -12,7 +13,11 @@ import {
   type VisualRoadEnvironment,
 } from '../types';
 import { INITIAL_REPORTS } from '../initialData';
-import { DISPATCH_LEDGER_MAX_LOCAL_ENTRIES, PHOTO_CHECK_LEDGER_RETENTION_MS } from '../constants';
+import {
+  DISPATCH_BOUNCE_LOCAL_MAX_ENTRIES,
+  DISPATCH_LEDGER_MAX_LOCAL_ENTRIES,
+  PHOTO_CHECK_LEDGER_RETENTION_MS,
+} from '../constants';
 import { AnalyzePhotoVisualEnvironments } from '../moderation/schemas';
 import {
   isDummyProofId,
@@ -376,6 +381,40 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
       .slice(-DISPATCH_LEDGER_MAX_LOCAL_ENTRIES);
   };
 
+  const sanitizeDispatchBounces = (input: unknown): DispatchBounceEntry[] => {
+    if (!Array.isArray(input)) return [];
+    const entries: DispatchBounceEntry[] = [];
+    const seen = new Set<string>();
+    for (const raw of input) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const rec = raw as Record<string, unknown>;
+      if (typeof rec.messageId !== 'string' || typeof rec.agencyEmail !== 'string') continue;
+      if (rec.eventType !== 'email.bounced' && rec.eventType !== 'email.complained') continue;
+      const messageId = sanitizeText(rec.messageId, 200);
+      const agencyEmail = sanitizeText(rec.agencyEmail, 320).toLowerCase();
+      const createdAt = toSafeIsoString(rec.createdAt);
+      if (!messageId || !agencyEmail || !Number.isFinite(new Date(createdAt).getTime())) continue;
+      const dedupeKey = `${messageId}:${agencyEmail}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      entries.push({
+        messageId,
+        agencyEmail,
+        eventType: rec.eventType,
+        ...(typeof rec.bounceType === 'string' && rec.bounceType.trim()
+          ? { bounceType: sanitizeText(rec.bounceType, 64) }
+          : {}),
+        ...(typeof rec.bounceSubtype === 'string' && rec.bounceSubtype.trim()
+          ? { bounceSubtype: sanitizeText(rec.bounceSubtype, 64) }
+          : {}),
+        createdAt,
+      });
+    }
+    return entries
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      .slice(-DISPATCH_BOUNCE_LOCAL_MAX_ENTRIES);
+  };
+
   const sanitizeVerificationEvents = (
     input: unknown
   ): Record<string, VerificationEventEntry[]> => {
@@ -458,6 +497,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     ipSubmissions,
     photoChecks: sanitizePhotoChecks(candidate.photoChecks),
     dispatchLedger: sanitizeDispatchLedger(candidate.dispatchLedger),
+    dispatchBounces: sanitizeDispatchBounces(candidate.dispatchBounces),
     verificationEventsByReport: sanitizeVerificationEvents(candidate.verificationEventsByReport),
   };
 }
@@ -477,6 +517,7 @@ function createEmptyDatabaseState(): NormalizedDatabaseState {
     ipSubmissions: [],
     photoChecks: [],
     dispatchLedger: [],
+    dispatchBounces: [],
     verificationEventsByReport: {},
   };
 }

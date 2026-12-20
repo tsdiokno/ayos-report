@@ -330,8 +330,26 @@ export interface NormalizedDatabaseState {
   photoChecks?: PhotoCheckLedgerEntry[];
   /** Outbound agency-dispatch claims (`lib/reportDispatch/ledger.ts`). */
   dispatchLedger?: DispatchLedgerEntry[];
+  /** Bounce/complaint events from the signed Resend webhook (`lib/reportDispatch/bounceLedger.ts`). */
+  dispatchBounces?: DispatchBounceEntry[];
   /** Local mirror of hosted `report_verifications` scoring metadata (never public). */
   verificationEventsByReport?: Record<string, VerificationEventEntry[]>;
+}
+
+/**
+ * One recipient address Resend reported as bounced or complained about, recorded from the signed
+ * webhook (`app/api/internal/dispatch-bounce` → `lib/reportDispatch/bounceLedger.ts`). The weekly
+ * contact refresh reads the hosted `dispatch_bounces` table to flag the matching registry entry.
+ * Local-store mirror of that table; holds no report body, card bytes or citizen identifiers.
+ */
+export interface DispatchBounceEntry {
+  /** Svix message id; Resend keeps it across retries, so `messageId + agencyEmail` dedupes. */
+  messageId: string;
+  agencyEmail: string;
+  eventType: 'email.bounced' | 'email.complained';
+  bounceType?: string;
+  bounceSubtype?: string;
+  createdAt: string;
 }
 
 /**

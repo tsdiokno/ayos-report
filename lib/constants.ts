@@ -358,6 +358,11 @@ export const DISPATCH_AGENCY_DAILY_CAP = 15;
 export const DISPATCH_GLOBAL_DAILY_CAP = 80;
 // Ledger rows are the permanent claim record; only the local JSON mirror needs a count bound.
 export const DISPATCH_LEDGER_MAX_LOCAL_ENTRIES = 10_000;
+// Resend/Svix bounce webhook (`app/api/internal/dispatch-bounce`): bounded body, tight clock
+// skew on the signature timestamp, and a local bound for the non-Supabase mirror.
+export const DISPATCH_BOUNCE_WEBHOOK_MAX_BYTES = 64 * 1024;
+export const DISPATCH_BOUNCE_WEBHOOK_MAX_SKEW_SECONDS = 300;
+export const DISPATCH_BOUNCE_LOCAL_MAX_ENTRIES = 2_000;
 // Dispatch runs immediately after the create flow; a stale report is never mailed.
 export const DISPATCH_MAX_REPORT_AGE_MS = 60 * 60 * 1000;
 // Confirmation-milestone follow-ups (`lib/reportDispatch/followupScore.ts`). A new confirmation
@@ -420,6 +425,7 @@ export const API_RATE_LIMITS = {
   FIX_REPORT: { max: 20, windowMs: 60_000 },
   VERIFY_REPORT: { max: 30, windowMs: 60_000 },
   DISPATCH_REPORT: { max: 5, windowMs: 60_000 },
+  DISPATCH_BOUNCE_WEBHOOK: { max: 120, windowMs: 60_000 },
   PER_REPORT_BURST: { max: 3, retryAfterSeconds: 1800 },
 } as const;
 

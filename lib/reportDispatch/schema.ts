@@ -13,4 +13,24 @@ export const DispatchAgencyEmailRequestSchema = z.object({
     .regex(/^data:image\/(?:jpeg|png);base64,/, 'Invalid evidence card format.'),
 });
 
+/**
+ * Resend webhook envelope (Svix-signed, verified in `lib/reportDispatch/webhook.ts`). Only
+ * `data.to` and the bounce classification are read; every other event type in the envelope is
+ * acknowledged and ignored so Resend never retries an event this app does not consume.
+ */
+export const ResendBounceWebhookSchema = z.object({
+  type: z.string().trim().min(1),
+  data: z.object({
+    email_id: z.string().optional(),
+    to: z.array(z.string()).max(50).optional(),
+    bounce: z
+      .object({
+        type: z.string().optional(),
+        subType: z.string().optional(),
+        message: z.string().optional(),
+      })
+      .optional(),
+  }),
+});
+
 
