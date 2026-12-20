@@ -7,8 +7,8 @@
     "node": ">=24.13.1"
   },
   "scripts": {
-    "dev": "node scripts/sync-redaction-assets.mjs && next dev",
-    "build": "node scripts/sync-redaction-assets.mjs && next build",
+    "dev": "node scripts/sync-redaction-assets.mjs && next dev --webpack",
+    "build": "node scripts/sync-redaction-assets.mjs && next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/",
@@ -44,7 +44,7 @@
     "lucide-react": "^1.94.0",
     "maplibre-gl": "^6.22.0",
     "motion": "^12.43.0",
-    "next": "^15.5.29",
+    "next": "^16.5.3",
     "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "postcss": "^8.5.35",
     "protomaps-leaflet": "^5.1.0",
