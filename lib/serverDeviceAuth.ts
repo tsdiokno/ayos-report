@@ -280,7 +280,9 @@ export async function verifyDeviceRequest(
 
       const urlPath = req.nextUrl.pathname;
       const canonicalPayload = `${authSigningPrefix}\n${req.method.toUpperCase()}\n${urlPath}\n${candidateId}\n${headerTs}\n${headerNonce}`;
-      const sigBytes = fromBase64Url(headerSigB64);
+      // Copy into a plain Uint8Array: `fromBase64Url` returns a Node `Buffer`, whose buffer is
+      // typed `ArrayBufferLike` and therefore not assignable to WebCrypto's `BufferSource`.
+      const sigBytes = new Uint8Array(fromBase64Url(headerSigB64));
 
       const isValid = await webcrypto.subtle.verify(
         { name: 'ECDSA', hash: 'SHA-256' },
