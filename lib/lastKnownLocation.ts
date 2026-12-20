@@ -12,6 +12,13 @@ import { LOCATION_CONSENT_VERSION, hasLocationConsent } from './locationConsent'
 
 const LAST_KNOWN_LOCATION_STORAGE_KEY = 'civicreporter_last_known_location_v1';
 
+/**
+ * How the feed describes a geo filter restored from this cache. One home: the hook sets it as the
+ * filter's label and the pull-to-refresh decision recognises it as "not a manual pin", so the two
+ * cannot drift.
+ */
+export const LAST_KNOWN_LOCATION_LABEL = 'your last known location';
+
 export interface LastKnownLocation {
   lat: number;
   lng: number;

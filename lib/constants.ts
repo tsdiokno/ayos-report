@@ -567,6 +567,29 @@ export const GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS = 750;
 // neighborhood, old enough that clearing the filter to re-ask is obvious.
 export const LAST_KNOWN_LOCATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+// One-shot device GPS fix (`requestDevicePosition` in `lib/photoMetadata.ts`). The defaults are the
+// photo/pin budget; Near Me passes cheaper options (no high-accuracy GPS), because a neighborhood
+// radius is all the feed needs.
+export const DEVICE_POSITION_TIMEOUT_MS = 10_000;
+export const DEVICE_POSITION_MAX_AGE_MS = 60_000;
+export const NEAR_ME_POSITION_TIMEOUT_MS = 9_000;
+export const NEAR_ME_POSITION_MAX_AGE_MS = 120_000;
+
+// Pull-to-refresh on the Explore feed (`hooks/usePullToRefresh.ts`): a downward drag on the content
+// below the filters re-syncs the feed and, on Near Me, asks for a brand-new device fix in the same
+// document (`fresh` → `maximumAge: 0`). The gesture exists so a refresh never needs a page reload,
+// which on iOS Safari drops the geolocation grant. `SETTLE` bounds both halves of the refresh;
+// `RESULT_HOLD` is how long the settled copy stays before the indicator collapses.
+export const PULL_TO_REFRESH_DRAG_START_PX = 8;
+export const PULL_TO_REFRESH_THRESHOLD_PX = 64;
+export const PULL_TO_REFRESH_MAX_PULL_PX = 96;
+export const PULL_TO_REFRESH_DAMPING = 0.5;
+export const PULL_TO_REFRESH_SETTLE_TIMEOUT_MS = 8_000;
+export const PULL_TO_REFRESH_RESULT_HOLD_MS = 900;
+// Reveal height the indicator holds while a refresh runs and while the settled copy ("Updated" /
+// "Couldn't refresh") stays on screen for `RESULT_HOLD` before collapsing.
+export const PULL_TO_REFRESH_INDICATOR_OFFSET_PX = 40;
+
 
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.

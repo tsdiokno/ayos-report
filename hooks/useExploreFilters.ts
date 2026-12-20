@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { calculateBlameAggregates } from '@/lib/storage';
 import {
   DateRangePreset,
@@ -19,18 +19,29 @@ import {
   type PsgcCatalog,
   type PsgcCatalogCity,
 } from '@/lib/geo/psgcCatalog';
-import { NEAR_ME_RADIUS_KM } from '@/lib/constants';
+import {
+  NEAR_ME_POSITION_MAX_AGE_MS,
+  NEAR_ME_POSITION_TIMEOUT_MS,
+  NEAR_ME_RADIUS_KM,
+} from '@/lib/constants';
 import {
   getCoordinatesForReport,
   getDistanceKm,
   getGeolocationPermissionState,
+  requestDevicePosition,
+  watchGeolocationPermission,
+  type DevicePositionOutcome,
 } from '@/lib/photoMetadata';
 import {
   hasLocationConsent,
   hydrateLocationConsent,
   recordLocationConsent,
 } from '@/lib/locationConsent';
-import { readLastKnownLocation, saveLastKnownLocation } from '@/lib/lastKnownLocation';
+import {
+  LAST_KNOWN_LOCATION_LABEL,
+  readLastKnownLocation,
+  saveLastKnownLocation,
+} from '@/lib/lastKnownLocation';
 import { decideNearMeStartup } from '@/lib/nearMeStartup';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import { reconcileAgencyForCategory } from '@/lib/agencies';
@@ -101,6 +112,18 @@ export function useExploreFilters(reports: UrbanReport[]) {
   const [geoFilter, setGeoFilter] = useState<NormalizedGeoFilter | null>(null);
   const [nearMeStatus, setNearMeStatus] = useState<NearMeStatus>('loading');
   const [lastGeoCenter, setLastGeoCenter] = useState<{ lat: number; lng: number } | null>(null);
+  // One in-flight device fix at a time: a second tap or pull must not stack geolocation requests,
+  // and the permission watcher must not answer our own request's prompt with a second one. The
+  // other two refs let those effect-scoped listeners read the latest state without re-subscribing.
+  const nearMeRequestRef = useRef(false);
+  const nearMeStatusRef = useRef<NearMeStatus>('loading');
+  const isNearMeConsentOpenRef = useRef(false);
+  useEffect(() => {
+    nearMeStatusRef.current = nearMeStatus;
+  }, [nearMeStatus]);
+  useEffect(() => {
+    isNearMeConsentOpenRef.current = isNearMeConsentOpen;
+  }, [isNearMeConsentOpen]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRegion, setSelectedRegion] = useState('all');
@@ -225,37 +248,59 @@ export function useExploreFilters(reports: UrbanReport[]) {
     [selectedCategory]
   );
 
-  const triggerNativeGeolocation = useCallback(() => {
-    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setNearMeStatus('denied');
-      return;
-    }
-
-    setNearMeStatus('locating');
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const lat = position.coords.latitude;
-        const lng = position.coords.longitude;
-        // Consent is live whenever this fix runs (the flow records it first), so the cache stays
-        // consent-tied; a consent record that goes stale hides it again (`readLastKnownLocation`).
-        saveLastKnownLocation({ lat, lng });
-        applyGeoFilter({
-          lat,
-          lng,
-          radiusKm: NEAR_ME_RADIUS_KM,
-          source: 'gps',
+  /**
+   * The one place Near Me asks the browser for a device fix. It goes through the shared seam
+   * (`requestDevicePosition`, `lib/photoMetadata.ts`) with the feed's cheaper options, saves the
+   * fix for the next cold start, and names the failure kind (`denied` / `unavailable` / `timeout`)
+   * on the `[near-me]` line instead of collapsing every rejection into one state. `fresh` asks for
+   * a brand-new position (`maximumAge: 0`) for the pull-to-refresh gesture, in the same document —
+   * never a reload, which on iOS Safari would drop the geolocation grant. One request at a time.
+   */
+  const runNativeGeolocation = useCallback(
+    async (
+      options: { fresh?: boolean; failureStatus?: NearMeStatus } = {}
+    ): Promise<DevicePositionOutcome | { kind: 'busy' }> => {
+      if (nearMeRequestRef.current) return { kind: 'busy' };
+      nearMeRequestRef.current = true;
+      setNearMeStatus('locating');
+      try {
+        const outcome = await requestDevicePosition({
+          enableHighAccuracy: false,
+          timeoutMs: NEAR_ME_POSITION_TIMEOUT_MS,
+          maxAgeMs: NEAR_ME_POSITION_MAX_AGE_MS,
+          fresh: options.fresh,
         });
-      },
-      () => {
-        setNearMeStatus('denied');
-      },
-      {
-        enableHighAccuracy: false,
-        timeout: 9000,
-        maximumAge: 120_000,
+        if (outcome.kind === 'fix') {
+          const { lat, lng } = outcome.fix;
+          // Consent is live whenever this fix runs (the flow records it first), so the cache stays
+          // consent-tied; a consent record that goes stale hides it again (`readLastKnownLocation`).
+          saveLastKnownLocation({ lat, lng });
+          applyGeoFilter({
+            lat,
+            lng,
+            radiusKm: NEAR_ME_RADIUS_KM,
+            source: 'gps',
+          });
+          return outcome;
+        }
+        console.info(
+          `[near-me] locate fresh=${options.fresh ? 'yes' : 'no'} err=${outcome.kind}`
+        );
+        setNearMeStatus(options.failureStatus ?? 'denied');
+        return outcome;
+      } finally {
+        nearMeRequestRef.current = false;
       }
-    );
-  }, [applyGeoFilter]);
+    },
+    [applyGeoFilter]
+  );
+
+  const triggerNativeGeolocation = useCallback(
+    (options?: { fresh?: boolean; failureStatus?: NearMeStatus }) => {
+      void runNativeGeolocation(options);
+    },
+    [runNativeGeolocation]
+  );
 
   /**
    * The one entry into Near Me geolocation: hydration restores an IndexedDB-mirrored consent
@@ -288,6 +333,37 @@ export function useExploreFilters(reports: UrbanReport[]) {
     triggerNativeGeolocation();
   }, [triggerNativeGeolocation]);
 
+  /**
+   * Pull-to-refresh's location half: a gesture-driven fresh fix (`maximumAge: 0`) in the same
+   * document. It runs the same permission × consent decision as `requestNearMeLocation`, so a
+   * blocked browser is reported without a prompt, an unconsented one opens the explanation sheet
+   * from a real gesture, and an already-`granted` permission heals a lost consent record. A failed
+   * fix keeps the geo filter the feed is already showing.
+   */
+  const refreshNearMeLocation = useCallback(async (): Promise<
+    DevicePositionOutcome | { kind: 'blocked' } | { kind: 'sheet' } | { kind: 'busy' }
+  > => {
+    const permission = await getGeolocationPermissionState();
+    if (permission !== 'denied' && permission !== 'unsupported') {
+      await hydrateLocationConsent();
+    }
+    const decision = decideNearMeStartup({ permission, hasConsent: hasLocationConsent() });
+    if (decision.kind === 'blocked') {
+      setNearMeStatus('blocked');
+      return { kind: 'blocked' };
+    }
+    if (decision.kind === 'sheet') {
+      setNearMeStatus('prompting');
+      setIsNearMeConsentOpen(true);
+      return { kind: 'sheet' };
+    }
+    if (decision.kind === 'locate' && decision.healConsent) recordLocationConsent();
+    return runNativeGeolocation({
+      fresh: true,
+      failureStatus: geoFilter ? 'ready' : 'denied',
+    });
+  }, [geoFilter, runNativeGeolocation]);
+
   // The feed opens on Near Me: restore the list automatically when this browser already
   // granted geolocation and the citizen has consented (or the native grant heals a lost
   // stored consent), otherwise open the explanation sheet. A browser permission already
@@ -315,11 +391,25 @@ export function useExploreFilters(reports: UrbanReport[]) {
       }
       if (decision.kind === 'locate') {
         if (decision.healConsent) recordLocationConsent();
-        triggerNativeGeolocation();
+        // Render the consent-tied cached fix immediately so the feed is never blank while a slow
+        // GPS fix resolves; the fresh fix replaces it when it arrives (the `locate` line below
+        // records `cached=yes`). A failed fix keeps the cached filter in place.
+        const cached = readLastKnownLocation();
+        if (cached) {
+          applyGeoFilter({
+            lat: cached.lat,
+            lng: cached.lng,
+            radiusKm: NEAR_ME_RADIUS_KM,
+            source: 'pin',
+            label: LAST_KNOWN_LOCATION_LABEL,
+          });
+        }
+        triggerNativeGeolocation({ failureStatus: cached ? 'ready' : 'denied' });
         logNearMeStartup({
           permission,
           consent: decision.healConsent ? 'no' : 'yes',
           healedConsent: decision.healConsent,
+          cached: Boolean(cached),
           sheetOpened: false,
           status: 'locating',
         });
@@ -336,7 +426,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
             lng: cached.lng,
             radiusKm: NEAR_ME_RADIUS_KM,
             source: 'pin',
-            label: 'your last known location',
+            label: LAST_KNOWN_LOCATION_LABEL,
           });
           logNearMeStartup({
             permission,
@@ -366,6 +456,35 @@ export function useExploreFilters(reports: UrbanReport[]) {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [applyGeoFilter, triggerNativeGeolocation]);
+
+  // Recover from a browser permission change without a reload: the Permissions API reports
+  // `granted` the moment the citizen allows location in browser settings (or answers our own
+  // native prompt — guarded by the in-flight ref, so it never stacks a second request), and
+  // `denied` as soon as they turn it off. A live fix (`ready`), an in-flight one (`locating`) or
+  // an open explanation sheet (which owns its own Allow/Dismiss flow) is never overridden.
+  useEffect(() => {
+    return watchGeolocationPermission((state) => {
+      if (nearMeRequestRef.current || isNearMeConsentOpenRef.current) return;
+      const status = nearMeStatusRef.current;
+      if (status === 'locating' || status === 'ready') return;
+      if (state === 'granted') {
+        const hadConsent = hasLocationConsent();
+        if (!hadConsent) recordLocationConsent();
+        triggerNativeGeolocation();
+        logNearMeStartup({
+          permission: state,
+          consent: hadConsent ? 'yes' : 'no',
+          healedConsent: !hadConsent,
+          sheetOpened: false,
+          status: 'locating',
+        });
+        return;
+      }
+      if (state === 'denied') {
+        setNearMeStatus('blocked');
+      }
+    });
+  }, [triggerNativeGeolocation]);
 
   // Preset-controlled filters that must not carry over when switching feed views.
   const resetFeedFilters = useCallback(() => {
@@ -686,6 +805,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
     applyGeoFilter,
     triggerNativeGeolocation,
     requestNearMeLocation,
+    refreshNearMeLocation,
     handleSelectPreset,
     handleSelectRegion,
     handleSelectProvince,

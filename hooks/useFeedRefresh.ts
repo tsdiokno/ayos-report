@@ -1,10 +1,19 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { syncReportsFromServer } from '@/lib/storage';
 
 /** Authoritative re-sync runs at most once per window, however often focus fires. */
 const MIN_REFRESH_INTERVAL_MS = 30_000;
+
+export interface FeedRefreshControls {
+  /**
+   * Manual authoritative re-sync (pull-to-refresh). It bypasses the focus throttle — a gesture
+   * must do something even right after a focus refresh — but shares the in-flight promise, so a
+   * pull never stacks a second fetch and resolves only when the sync settles.
+   */
+  refreshFeedNow: () => Promise<void>;
+}
 
 /**
  * Keeps the reports cache current while the app stays open.
@@ -14,23 +23,32 @@ const MIN_REFRESH_INTERVAL_MS = 30_000;
  * (it is edge-cached). Installed web apps and long-lived tabs never remounted, so they never
  * refreshed — which made a server-confirmed report look like it had never been posted.
  */
-export function useFeedRefresh(): void {
+export function useFeedRefresh(): FeedRefreshControls {
+  const refreshNowRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     let lastRunAt = 0;
-    let inFlight = false;
+    let inFlightPromise: Promise<void> | null = null;
+
+    const runSync = (options: { authoritative: boolean }): Promise<void> => {
+      if (inFlightPromise) return inFlightPromise;
+      lastRunAt = Date.now();
+      inFlightPromise = syncReportsFromServer(options).finally(() => {
+        inFlightPromise = null;
+      });
+      return inFlightPromise;
+    };
 
     const refresh = (options: { authoritative: boolean }) => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (inFlight || now - lastRunAt < MIN_REFRESH_INTERVAL_MS) return;
-      inFlight = true;
-      lastRunAt = now;
-      void syncReportsFromServer(options).finally(() => {
-        inFlight = false;
-      });
+      if (inFlightPromise || now - lastRunAt < MIN_REFRESH_INTERVAL_MS) return;
+      void runSync(options);
     };
+
+    refreshNowRef.current = () => runSync({ authoritative: true });
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') refresh({ authoritative: true });
@@ -51,6 +69,11 @@ export function useFeedRefresh(): void {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
+      refreshNowRef.current = () => Promise.resolve();
     };
   }, []);
+
+  const refreshFeedNow = useCallback(() => refreshNowRef.current(), []);
+
+  return { refreshFeedNow };
 }

@@ -1,6 +1,11 @@
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { PH_DEFAULT_CENTER, formatCoordPair, isWithinPhilippines } from './phBounds';
-import { DEFAULT_PH_COORDS, GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS } from './constants';
+import {
+  DEFAULT_PH_COORDS,
+  DEVICE_POSITION_MAX_AGE_MS,
+  DEVICE_POSITION_TIMEOUT_MS,
+  GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS,
+} from './constants';
 import { withTimeoutOutcome } from './asyncTimeout';
 import type { ReverseGeocodeRoadClass } from './types';
 import {
@@ -230,10 +235,44 @@ export async function getGeolocationPermissionState(): Promise<
   }
 }
 
-/** One-shot device GPS fix. Resolves null on denial, timeout, or missing support. */
-export function getDeviceCurrentPosition(): Promise<DevicePositionFix | null> {
+/** Options for one device GPS fix. Defaults are the ones the photo/pin flows already used. */
+export interface DevicePositionRequestOptions {
+  /** Force a brand-new GPS fix (`maximumAge: 0`) — an explicit refresh gesture, same document. */
+  fresh?: boolean;
+  /** Whether to ask for high-accuracy GPS. Near Me's feed fix stays cheap and passes `false`. */
+  enableHighAccuracy?: boolean;
+  /** Bound for the browser's fix; defaults to `DEVICE_POSITION_TIMEOUT_MS`. */
+  timeoutMs?: number;
+  /** How old a cached browser fix may be; ignored when `fresh` is set. */
+  maxAgeMs?: number;
+}
+
+/**
+ * The outcome of one device GPS fix, with the reason the bound lost kept apart.
+ *
+ * `denied` (the browser refused), `unavailable` (no position could be determined) and `timeout`
+ * (the bound expired first) are three different facts — collapsing them into one `null` hides
+ * which side the wait lost on. `unsupported` means there is no Geolocation API at all.
+ */
+export type DevicePositionOutcome =
+  | { kind: 'fix'; fix: DevicePositionFix }
+  | { kind: 'denied' }
+  | { kind: 'unavailable' }
+  | { kind: 'timeout' }
+  | { kind: 'unsupported' };
+
+/**
+ * One-shot device GPS fix through the single geolocation seam.
+ *
+ * `fresh: true` sets `maximumAge: 0` so an explicit refresh gesture gets a brand-new position
+ * instead of a cached browser answer — still inside the same document, so iOS Safari's per-document
+ * grant is not lost to a page reload.
+ */
+export function requestDevicePosition(
+  options: DevicePositionRequestOptions = {}
+): Promise<DevicePositionOutcome> {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-    return Promise.resolve(null);
+    return Promise.resolve({ kind: 'unsupported' });
   }
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
@@ -243,16 +282,71 @@ export function getDeviceCurrentPosition(): Promise<DevicePositionFix | null> {
         // either no precision claim or an invented one.
         const accuracy = position.coords.accuracy;
         resolve({
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracyMeters:
-            Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : undefined,
+          kind: 'fix',
+          fix: {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracyMeters:
+              Number.isFinite(accuracy) && accuracy > 0 ? Math.round(accuracy) : undefined,
+          },
         });
       },
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }
+      (error) => {
+        // 1 PERMISSION_DENIED, 2 POSITION_UNAVAILABLE, 3 TIMEOUT (GeolocationPositionError).
+        if (error?.code === 1) resolve({ kind: 'denied' });
+        else if (error?.code === 3) resolve({ kind: 'timeout' });
+        else resolve({ kind: 'unavailable' });
+      },
+      {
+        enableHighAccuracy: options.enableHighAccuracy ?? true,
+        timeout: options.timeoutMs ?? DEVICE_POSITION_TIMEOUT_MS,
+        maximumAge: options.fresh ? 0 : (options.maxAgeMs ?? DEVICE_POSITION_MAX_AGE_MS),
+      }
     );
   });
+}
+
+/**
+ * Subscribes to browser geolocation permission changes (`PermissionStatus.onchange`), so a
+ * citizen who allows or blocks location in browser settings recovers without a reload.
+ *
+ * Returns an unsubscribe that is always safe to call: a missing/unsupported Geolocation API, a
+ * missing Permissions API, a throwing query, or a query that never settles (bounded by
+ * `GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS`) leaves nothing to watch, and the browser's own grant
+ * still governs every fix. Only the three real PermissionState values are reported.
+ */
+export function watchGeolocationPermission(
+  onChange: (state: PermissionState) => void
+): () => void {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return () => {};
+  if (!navigator.permissions?.query) return () => {};
+  let disposed = false;
+  let status: PermissionStatus | null = null;
+  const handleChange = () => {
+    if (disposed || !status) return;
+    if (status.state === 'granted' || status.state === 'prompt' || status.state === 'denied') {
+      onChange(status.state);
+    }
+  };
+  void withTimeoutOutcome(
+    navigator.permissions.query({ name: 'geolocation' }),
+    GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS
+  ).then((outcome) => {
+    if (disposed || outcome.kind !== 'settled') return;
+    status = outcome.value;
+    status.onchange = handleChange;
+  });
+  return () => {
+    disposed = true;
+    if (status) status.onchange = null;
+    status = null;
+  };
+}
+
+/** One-shot device GPS fix. Resolves null on denial, timeout, or missing support. */
+export async function getDeviceCurrentPosition(): Promise<DevicePositionFix | null> {
+  const outcome = await requestDevicePosition();
+  return outcome.kind === 'fix' ? outcome.fix : null;
 }
 
 /**

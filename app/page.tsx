@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useSyncExternalStore } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { Header } from '@/components/Header';
 import { FloatingDock, PrimaryNavTab } from '@/components/MobileTabBar';
@@ -9,6 +9,7 @@ import { FilterBar } from '@/components/FilterBar';
 import { ExploreEmptyState } from '@/components/ExploreEmptyState';
 import { InstallAppBanner } from '@/components/InstallAppBanner';
 import { FeedTipNote } from '@/components/FeedTipNote';
+import { PullToRefreshIndicator } from '@/components/PullToRefreshIndicator';
 import { AlertBanner } from '@/components/ModalPrimitives';
 import { AsyncView } from '@/components/AsyncView';
 import { ViewErrorBoundary } from '@/components/ViewErrorBoundary';
@@ -58,6 +59,10 @@ const InstallAppModal = dynamic(
   { ssr: false }
 );
 import { useExploreFilters } from '@/hooks/useExploreFilters';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { PULL_TO_REFRESH_SETTLE_TIMEOUT_MS } from '@/lib/constants';
+import { LAST_KNOWN_LOCATION_LABEL } from '@/lib/lastKnownLocation';
+import { withTimeoutOutcome } from '@/lib/asyncTimeout';
 import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { useFilterPresets } from '@/hooks/useFilterPresets';
 import { useHandleStateSync } from '@/hooks/useHandleStateSync';
@@ -118,7 +123,56 @@ export default function HomePage() {
   // Re-reads the authoritative report snapshot on focus/resume: the local database is a
   // cache and the CDN feed can be minutes behind, so a long-lived tab or an installed app
   // would otherwise never show a report posted elsewhere.
-  useFeedRefresh();
+  const feedRefresh = useFeedRefresh();
+  const { refreshFeedNow } = feedRefresh;
+
+  /**
+   * Pull-to-refresh's work under the filters: one authoritative feed re-sync plus — on Near Me,
+   * unless the filter is a hand-placed pin — a brand-new device fix (`maximumAge: 0`) in the same
+   * document, never a page reload (which on iOS Safari would drop the geolocation grant). Both run
+   * concurrently and are bounded by `PULL_TO_REFRESH_SETTLE_TIMEOUT_MS` so the indicator can never
+   * hang; the outcome is named in the `[pull-refresh]` line instead of collapsed into a boolean.
+   */
+  const handlePullRefresh = useCallback(async (): Promise<boolean> => {
+    const shouldRefreshLocation =
+      explore.activePreset === 'near_me' &&
+      (!explore.geoFilter ||
+        explore.geoFilter.source === 'gps' ||
+        explore.geoFilter.label === LAST_KNOWN_LOCATION_LABEL);
+    const locationPromise: Promise<
+      Awaited<ReturnType<typeof explore.refreshNearMeLocation>> | { kind: 'skipped' }
+    > = shouldRefreshLocation
+      ? explore.refreshNearMeLocation()
+      : Promise.resolve({ kind: 'skipped' } as const);
+    const [feedOutcome, locationOutcome] = await Promise.all([
+      withTimeoutOutcome(refreshFeedNow(), PULL_TO_REFRESH_SETTLE_TIMEOUT_MS),
+      withTimeoutOutcome(locationPromise, PULL_TO_REFRESH_SETTLE_TIMEOUT_MS),
+    ]);
+    const feedResult = feedOutcome.kind === 'settled' ? 'ok' : feedOutcome.kind;
+    const locationResult =
+      locationOutcome.kind === 'settled' ? locationOutcome.value.kind : locationOutcome.kind;
+    console.info(`[pull-refresh] feed=${feedResult} location=${locationResult}`);
+    const feedOk = feedResult === 'ok';
+    // A blocked browser or an opened consent sheet did its job; a lost fix did not.
+    const locationOk =
+      !shouldRefreshLocation ||
+      (locationResult !== 'denied' &&
+        locationResult !== 'unavailable' &&
+        locationResult !== 'timeout' &&
+        locationResult !== 'unsupported');
+    return feedOk && locationOk;
+  }, [explore, refreshFeedNow]);
+
+  // The refresh gesture lives on the content UNDER the filters (`FilterBar` stays untouched), and
+  // only in list view — the map surface owns touch there via Leaflet's cooperative gestures.
+  const {
+    hostRef: pullRefreshHostRef,
+    phase: pullRefreshPhase,
+    pullOffsetPx: pullRefreshOffsetPx,
+  } = usePullToRefresh({
+    enabled: currentTab === 'explore' && viewMode === 'list',
+    onRefresh: handlePullRefresh,
+  });
 
   const handleUpvote = (
     reportId: string,
@@ -299,62 +353,72 @@ export default function HomePage() {
               onDeletePreset={filterPresets.removePreset}
             />
 
-            <FeedTipNote
-              isVisible={feedTip.shouldShowNote}
-              onDismiss={feedTip.dismissNote}
-            />
+            {/* The pull-to-refresh host: everything UNDER the filters, so FilterBar touches never
+                arm the gesture. In list view it re-syncs the feed and, on Near Me, requests a fresh
+                device fix without a reload (`hooks/usePullToRefresh.ts`). */}
+            <div ref={pullRefreshHostRef} className="space-y-3 sm:space-y-4">
+              <PullToRefreshIndicator
+                phase={pullRefreshPhase}
+                pullOffsetPx={pullRefreshOffsetPx}
+              />
 
-            <ViewErrorBoundary
-              key={`explore-${viewAttempt}`}
-              label="explore"
-              attempt={viewAttempt}
-              onRetry={handleRetryView}
-            >
-              {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (
-                viewMode === 'map' ? (
-                  <AsyncView
-                    load={ExploreMapViewLoader}
-                    componentProps={{
-                      items: explore.filteredItems,
-                      geoFilter: explore.geoFilter,
-                      onSelectAgency: (agencyId: string) => {
-                        explore.setSelectedAgency(agencyId);
-                        setViewMode('list');
-                      },
-                    }}
-                  />
+              <FeedTipNote
+                isVisible={feedTip.shouldShowNote}
+                onDismiss={feedTip.dismissNote}
+              />
+
+              <ViewErrorBoundary
+                key={`explore-${viewAttempt}`}
+                label="explore"
+                attempt={viewAttempt}
+                onRetry={handleRetryView}
+              >
+                {!explore.isNearMeAwaitingLocation && explore.filteredItems.length > 0 ? (
+                  viewMode === 'map' ? (
+                    <AsyncView
+                      load={ExploreMapViewLoader}
+                      componentProps={{
+                        items: explore.filteredItems,
+                        geoFilter: explore.geoFilter,
+                        onSelectAgency: (agencyId: string) => {
+                          explore.setSelectedAgency(agencyId);
+                          setViewMode('list');
+                        },
+                      }}
+                    />
+                  ) : (
+                    <div className="space-y-2.5 sm:space-y-4">
+                      {explore.filteredItems.map(({ report, distanceKm }, index) => (
+                        <ReportCard
+                          key={report.id}
+                          report={report}
+                          rankIndex={index}
+                          onUpvote={handleUpvote}
+                          onVoteFixed={handleVoteFixed}
+                          onToggleSave={handleToggleSave}
+                          distanceKm={distanceKm}
+                          onSelectAgency={(agencyId) => explore.setSelectedAgency(agencyId)}
+                        />
+                      ))}
+                    </div>
+                  )
                 ) : (
-                  <div className="space-y-2.5 sm:space-y-4">
-                    {explore.filteredItems.map(({ report, distanceKm }, index) => (
-                      <ReportCard
-                        key={report.id}
-                        report={report}
-                        rankIndex={index}
-                        onUpvote={handleUpvote}
-                        onVoteFixed={handleVoteFixed}
-                        onToggleSave={handleToggleSave}
-                        distanceKm={distanceKm}
-                        onSelectAgency={(agencyId) => explore.setSelectedAgency(agencyId)}
-                      />
-                    ))}
-                  </div>
-                )
-              ) : (
-                <ExploreEmptyState
-                  isNearMeAwaitingLocation={explore.isNearMeAwaitingLocation}
-                  nearMeStatus={explore.nearMeStatus}
-                  activePreset={explore.activePreset}
-                  savedCount={explore.savedCount}
-                  geoFilter={explore.geoFilter}
-                  totalReportsCount={reports.length}
-                  onRequestNearMeLocation={explore.requestNearMeLocation}
-                  onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
-                  onSelectPreset={explore.handleSelectPreset}
-                  onClearAllFilters={explore.handleClearAllFilters}
-                  onOpenUploadModal={() => void openReportComposer()}
-                />
-              )}
-            </ViewErrorBoundary>
+                  <ExploreEmptyState
+                    isNearMeAwaitingLocation={explore.isNearMeAwaitingLocation}
+                    nearMeStatus={explore.nearMeStatus}
+                    activePreset={explore.activePreset}
+                    savedCount={explore.savedCount}
+                    geoFilter={explore.geoFilter}
+                    totalReportsCount={reports.length}
+                    onRequestNearMeLocation={explore.requestNearMeLocation}
+                    onOpenDropPinModal={() => setIsDropPinModalOpen(true)}
+                    onSelectPreset={explore.handleSelectPreset}
+                    onClearAllFilters={explore.handleClearAllFilters}
+                    onOpenUploadModal={() => void openReportComposer()}
+                  />
+                )}
+              </ViewErrorBoundary>
+            </div>
           </div>
         ) : (
           <ViewErrorBoundary

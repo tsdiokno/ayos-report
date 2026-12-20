@@ -41,3 +41,17 @@ export const FEED_ACTION_TIP = {
  * them directly is the faster path. Built from `APP_NAME` so it stays brand-consistent.
  */
 export const REPORT_NOW_CONTACT_NOTE = `${APP_NAME} automatically contacts the agency for you. Contact them directly to fix it sooner.`;
+
+/**
+ * Pull-to-refresh copy, shown under the filters panel by `components/PullToRefreshIndicator.tsx`.
+ * `idle` has no copy: the indicator is collapsed and unmounted at rest, so the Explore baselines
+ * are unchanged. Keyed by `PullToRefreshPhase`.
+ */
+export const PULL_TO_REFRESH_COPY = {
+  idle: '',
+  pulling: 'Pull down to refresh',
+  armed: 'Release to refresh',
+  refreshing: 'Refreshing…',
+  done: 'Updated',
+  failed: 'Couldn’t refresh',
+} as const;
