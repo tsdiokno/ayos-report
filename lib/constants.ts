@@ -556,6 +556,17 @@ export const APP_SPLASH_FAILSAFE_MS = 6_000;
 // IndexedDB open cannot hold the first consent decision indefinitely.
 export const LOCATION_CONSENT_HYDRATION_TIMEOUT_MS = 1_000;
 
+// A stalled `navigator.permissions.query` must not hold the Near Me cold-start decision. A timed-out
+// or rejected query is `'unknown'` (never `'blocked'`), so the flow falls through to the consent
+// sheet or the one-tap button instead of claiming the browser denied location.
+export const GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS = 750;
+
+// The last device fix Near Me resolved (device-local, only with consent — `lib/lastKnownLocation.ts`)
+// so the Near Me feed stays usable when the browser will not hand out a fresh position: consent
+// recorded but the browser permission is still `prompt`. One day: fresh enough to be the same
+// neighborhood, old enough that clearing the filter to re-ask is obvious.
+export const LAST_KNOWN_LOCATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.

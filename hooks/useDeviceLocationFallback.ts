@@ -11,6 +11,7 @@ import {
   hydrateLocationConsent,
   recordLocationConsent,
 } from '@/lib/locationConsent';
+import { decideNearMeStartup } from '@/lib/nearMeStartup';
 
 export interface UseDeviceLocationFallbackOptions {
   /**
@@ -78,22 +79,26 @@ export function useDeviceLocationFallback({
       // The stored consent is the single record shared with Explore's Near Me flow
       // (`lib/locationConsent.ts`), so consent given once is not asked again here — while the
       // browser's own permission is still the gate on every fix. Hydration restores a consent
-      // lost from localStorage, and an already-granted browser permission is itself consent, so
-      // it heals the stored record instead of reopening the explanation sheet. A blocked or
-      // missing Geolocation API cannot be prompted for at all, so the manual pin stands.
-      if (permission === 'denied' || permission === 'unsupported') return;
-      await hydrateLocationConsent();
-      if (!isCurrent()) return;
-      const hasConsent = hasLocationConsent();
-      if (permission === 'granted' || hasConsent) {
-        if (permission === 'granted' && !hasConsent) {
-          recordLocationConsent();
-        }
-        await applyDeviceLocation(isCurrent);
+      // lost from localStorage, and the shared startup decision
+      // (`lib/nearMeStartup.ts`) turns permission × consent into one action: blocked leaves the
+      // manual pin, an already-granted browser permission heals the stored record, and only
+      // `sheet` reopens the explanation.
+      if (permission !== 'denied' && permission !== 'unsupported') {
+        await hydrateLocationConsent();
+        if (!isCurrent()) return;
+      }
+      const decision = decideNearMeStartup({ permission, hasConsent: hasLocationConsent() });
+      if (decision.kind === 'blocked') return;
+      if (decision.kind === 'sheet') {
+        pendingIsCurrentRef.current = isCurrent;
+        setIsLocationPermissionOpen(true);
         return;
       }
-      pendingIsCurrentRef.current = isCurrent;
-      setIsLocationPermissionOpen(true);
+      // `locate` and `idle` both proceed: this call is already a user gesture.
+      if (decision.kind === 'locate' && decision.healConsent) {
+        recordLocationConsent();
+      }
+      await applyDeviceLocation(isCurrent);
     },
     [applyDeviceLocation]
   );

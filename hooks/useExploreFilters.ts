@@ -30,15 +30,53 @@ import {
   hydrateLocationConsent,
   recordLocationConsent,
 } from '@/lib/locationConsent';
+import { readLastKnownLocation, saveLastKnownLocation } from '@/lib/lastKnownLocation';
+import { decideNearMeStartup } from '@/lib/nearMeStartup';
 import { formatReportIdForSearch } from '@/lib/reportId';
 import { reconcileAgencyForCategory } from '@/lib/agencies';
 import { useAreaBoundaryMatcher } from '@/hooks/useAreaBoundaryMatcher';
 import type { FilterPresetFilters } from '@/lib/filterPresets';
 
-export type NearMeStatus = 'idle' | 'prompting' | 'locating' | 'denied' | 'ready';
+/**
+ * `loading` is the tri-state's third value: the cold-start consent decision (permission query +
+ * consent hydration) is still pending, so the surface must neither show the explanation sheet nor
+ * claim the location is needed. Only the decision itself may leave `loading`.
+ */
+export type NearMeStatus =
+  | 'loading'
+  | 'idle'
+  | 'prompting'
+  | 'locating'
+  | 'blocked'
+  | 'denied'
+  | 'ready';
 
 /** The feed opens on Near Me; other presets are explicit opt-ins. */
 const DEFAULT_EXPLORE_PRESET: ExplorePreset = 'near_me';
+
+/**
+ * One ledger line per cold start: the permission state, the consent record, whether the
+ * explanation sheet opened, and the status the feed ended on. It is the only way to tell a lost
+ * consent record from a browser that is blocking location on a citizen's device.
+ */
+function logNearMeStartup(params: {
+  permission: string;
+  consent: 'yes' | 'no' | 'unknown';
+  sheetOpened: boolean;
+  status: NearMeStatus;
+  healedConsent?: boolean;
+  cached?: boolean;
+}): void {
+  const parts = [
+    `permission=${params.permission}`,
+    `consent=${params.consent}`,
+    ...(params.healedConsent ? ['healed=yes'] : []),
+    ...(params.cached ? ['cached=yes'] : []),
+    `sheet=${params.sheetOpened ? 'yes' : 'no'}`,
+    `status=${params.status}`,
+  ];
+  console.info(`[near-me] ${parts.join(' ')}`);
+}
 
 /**
  * The catalog entry a report belongs to, resolving by PSGC city code first and by name for
@@ -61,7 +99,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
 
   const [activePreset, setActivePreset] = useState<ExplorePreset>(DEFAULT_EXPLORE_PRESET);
   const [geoFilter, setGeoFilter] = useState<NormalizedGeoFilter | null>(null);
-  const [nearMeStatus, setNearMeStatus] = useState<NearMeStatus>('idle');
+  const [nearMeStatus, setNearMeStatus] = useState<NearMeStatus>('loading');
   const [lastGeoCenter, setLastGeoCenter] = useState<{ lat: number; lng: number } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -196,9 +234,14 @@ export function useExploreFilters(reports: UrbanReport[]) {
     setNearMeStatus('locating');
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        // Consent is live whenever this fix runs (the flow records it first), so the cache stays
+        // consent-tied; a consent record that goes stale hides it again (`readLastKnownLocation`).
+        saveLastKnownLocation({ lat, lng });
         applyGeoFilter({
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
+          lat,
+          lng,
           radiusKm: NEAR_ME_RADIUS_KM,
           source: 'gps',
         });
@@ -218,28 +261,38 @@ export function useExploreFilters(reports: UrbanReport[]) {
    * The one entry into Near Me geolocation: hydration restores an IndexedDB-mirrored consent
    * when localStorage was lost (`lib/locationConsent.ts`), then the in-app explanation sheet
    * opens only while neither a stored consent nor an already-granted browser permission exists.
-   * Used by the preset select, the empty-state "Share my location" button and the first-load
-   * effect below.
+   * A browser permission that is blocked (or a missing Geolocation API) cannot be prompted for
+   * at all, so it reports `blocked` without reopening the explanation sheet — the same terminal
+   * branch `useDeviceLocationFallback` takes, and the reason a blocked browser stops asking on
+   * every launch. Used by the preset select, the empty-state "Share my location" button and the
+   * first-load effect below.
    */
   const requestNearMeLocation = useCallback(async () => {
-    await hydrateLocationConsent();
-    if (hasLocationConsent()) {
-      triggerNativeGeolocation();
-      return;
-    }
+    setNearMeStatus('loading');
     const permission = await getGeolocationPermissionState();
-    if (permission === 'granted') {
-      recordLocationConsent();
-      triggerNativeGeolocation();
+    if (permission !== 'denied' && permission !== 'unsupported') {
+      await hydrateLocationConsent();
+    }
+    const decision = decideNearMeStartup({ permission, hasConsent: hasLocationConsent() });
+    if (decision.kind === 'blocked') {
+      setNearMeStatus('blocked');
       return;
     }
-    setNearMeStatus('prompting');
-    setIsNearMeConsentOpen(true);
+    if (decision.kind === 'sheet') {
+      setNearMeStatus('prompting');
+      setIsNearMeConsentOpen(true);
+      return;
+    }
+    // This is already a user gesture, so `locate` and `idle` both go straight to the browser flow.
+    if (decision.kind === 'locate' && decision.healConsent) recordLocationConsent();
+    triggerNativeGeolocation();
   }, [triggerNativeGeolocation]);
 
   // The feed opens on Near Me: restore the list automatically when this browser already
   // granted geolocation and the citizen has consented (or the native grant heals a lost
-  // stored consent), otherwise open the explanation sheet. Opening the sheet yields out of the
+  // stored consent), otherwise open the explanation sheet. A browser permission already
+  // blocked reports `blocked` instead: the sheet could never succeed, and reopening it on
+  // every cold start is what read as lost consent. Opening the sheet yields out of the
   // mount task: a synchronous setState from an effect body is forbidden (and would block the
   // first paint), and the cleanup makes StrictMode's double mount schedule exactly one open.
   useEffect(() => {
@@ -247,22 +300,63 @@ export function useExploreFilters(reports: UrbanReport[]) {
     let timer: number | undefined;
 
     const resolveInitialConsent = async () => {
-      await hydrateLocationConsent();
-      if (cancelled) return;
       const permission = await getGeolocationPermissionState();
       if (cancelled) return;
+      if (permission !== 'denied' && permission !== 'unsupported') {
+        await hydrateLocationConsent();
+        if (cancelled) return;
+      }
+      const decision = decideNearMeStartup({ permission, hasConsent: hasLocationConsent() });
 
-      if (permission === 'granted') {
-        if (!hasLocationConsent()) recordLocationConsent();
-        triggerNativeGeolocation();
+      if (decision.kind === 'blocked') {
+        setNearMeStatus('blocked');
+        logNearMeStartup({ permission, consent: 'unknown', sheetOpened: false, status: 'blocked' });
         return;
       }
-      if (hasLocationConsent()) return;
+      if (decision.kind === 'locate') {
+        if (decision.healConsent) recordLocationConsent();
+        triggerNativeGeolocation();
+        logNearMeStartup({
+          permission,
+          consent: decision.healConsent ? 'no' : 'yes',
+          healedConsent: decision.healConsent,
+          sheetOpened: false,
+          status: 'locating',
+        });
+        return;
+      }
+      if (decision.kind === 'idle') {
+        // Consented, but the browser would still prompt: never open the sheet for that. A recent
+        // cached fix keeps Near Me usable without the permission; otherwise leave `loading` for
+        // the neutral card whose one-tap "Share my location" makes the native prompt reliable.
+        const cached = readLastKnownLocation();
+        if (cached) {
+          applyGeoFilter({
+            lat: cached.lat,
+            lng: cached.lng,
+            radiusKm: NEAR_ME_RADIUS_KM,
+            source: 'pin',
+            label: 'your last known location',
+          });
+          logNearMeStartup({
+            permission,
+            consent: 'yes',
+            cached: true,
+            sheetOpened: false,
+            status: 'ready',
+          });
+          return;
+        }
+        setNearMeStatus('idle');
+        logNearMeStartup({ permission, consent: 'yes', sheetOpened: false, status: 'idle' });
+        return;
+      }
 
       timer = window.setTimeout(() => {
         if (cancelled) return;
         setNearMeStatus('prompting');
         setIsNearMeConsentOpen(true);
+        logNearMeStartup({ permission, consent: 'no', sheetOpened: true, status: 'prompting' });
       }, 0);
     };
 
@@ -271,7 +365,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [triggerNativeGeolocation]);
+  }, [applyGeoFilter, triggerNativeGeolocation]);
 
   // Preset-controlled filters that must not carry over when switching feed views.
   const resetFeedFilters = useCallback(() => {

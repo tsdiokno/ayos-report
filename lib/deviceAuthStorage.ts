@@ -102,6 +102,24 @@ export function clearLocalMeta(): void {
   }
 }
 
+/**
+ * Asks the browser to keep this origin's storage (device keys, verification credential, consent
+ * mirrors) out of eviction. Best-effort and never awaited: an unsupported browser or a declined
+ * request changes nothing here, and the localStorage/IndexedDB mirrors still cover the device.
+ */
+export function requestPersistentStorage(): void {
+  if (typeof navigator === 'undefined') return;
+  const storage = navigator.storage;
+  if (!storage || typeof storage.persist !== 'function') return;
+  try {
+    void Promise.resolve(storage.persist()).catch(() => {
+      // Persistence declined or unsupported; the storage mirrors remain the durability story.
+    });
+  } catch {
+    // Synchronous throw from a partial implementation: same as unsupported.
+  }
+}
+
 function openAuthDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {

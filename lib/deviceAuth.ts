@@ -8,6 +8,7 @@ import {
   LS_META_KEY,
   readIdbRecord,
   readLocalMeta,
+  requestPersistentStorage,
   StoredIdbDeviceRecord,
   utf8ToBytes,
   writeIdbRecord,
@@ -200,6 +201,9 @@ async function persistVerifyCredential(token: string, expiresAt?: number): Promi
 export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT;
   if (initPromise) return initPromise;
+
+  // Once per page load: ask the browser not to evict the device identity and its mirrors.
+  requestPersistentStorage();
 
   initPromise = (async () => {
     const isProd = isProdEnv();

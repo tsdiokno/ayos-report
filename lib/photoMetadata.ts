@@ -1,6 +1,7 @@
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { PH_DEFAULT_CENTER, formatCoordPair, isWithinPhilippines } from './phBounds';
-import { DEFAULT_PH_COORDS } from './constants';
+import { DEFAULT_PH_COORDS, GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS } from './constants';
+import { withTimeoutOutcome } from './asyncTimeout';
 import type { ReverseGeocodeRoadClass } from './types';
 import {
   CITY_COORDINATE_ANCHORS,
@@ -205,15 +206,25 @@ export function buildDeviceFallbackLocationMeta(
   };
 }
 
-/** Current permission state for the Geolocation API; 'unknown' when the Permissions API is missing. */
+/**
+ * Current permission state for the Geolocation API.
+ *
+ * `'unsupported'` means there is no Geolocation API at all; `'unknown'` means the Permissions API
+ * is missing, its query threw, or it did not answer inside
+ * `GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS` — the browser never said no, so callers must not treat
+ * it as blocked. The bounded wait is what keeps a hung query from holding the consent decision.
+ */
 export async function getGeolocationPermissionState(): Promise<
   PermissionState | 'unsupported' | 'unknown'
 > {
   if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return 'unsupported';
   try {
     if (!navigator.permissions?.query) return 'unknown';
-    const status = await navigator.permissions.query({ name: 'geolocation' });
-    return status.state;
+    const outcome = await withTimeoutOutcome(
+      navigator.permissions.query({ name: 'geolocation' }),
+      GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS
+    );
+    return outcome.kind === 'settled' ? outcome.value.state : 'unknown';
   } catch {
     return 'unknown';
   }

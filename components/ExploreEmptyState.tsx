@@ -51,7 +51,7 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
   );
 
   if (isNearMeAwaitingLocation) {
-    if (nearMeStatus === 'locating') {
+    if (nearMeStatus === 'locating' || nearMeStatus === 'loading') {
       return (
         <EmptyStateCard
           paddingClass="p-8 sm:p-10"
@@ -77,6 +77,48 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
       );
     }
 
+    // Shared by the plain and blocked cards: the retry re-queries the browser permission, so a
+    // citizen who allows location in browser settings recovers on the next tap without a reload.
+    const locationActions = (
+      <>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1 max-w-sm mx-auto">
+          <Button
+            variant="default"
+            size="md"
+            onClick={onRequestNearMeLocation}
+            className="flex-1 text-xs whitespace-nowrap"
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            <span>Share my location</span>
+          </Button>
+          <Button
+            variant="default"
+            size="md"
+            onClick={onOpenDropPinModal}
+            className="flex-1 text-xs whitespace-nowrap"
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            <span>Drop a pin</span>
+          </Button>
+        </div>
+        {feedTip}
+      </>
+    );
+
+    if (nearMeStatus === 'blocked') {
+      return (
+        <EmptyStateCard
+          paddingClass="p-8 sm:p-10"
+          spaceClass="space-y-3.5"
+          descriptionWidthClass="max-w-sm"
+          icon={<Navigation className="w-9 h-9 text-stone-500 mx-auto" />}
+          title="Location access is blocked"
+          description="Your browser is blocking location for this site. Allow location in your browser's site settings, then tap Share my location again, or drop a pin on OpenStreetMap to see nearby issues."
+          action={locationActions}
+        />
+      );
+    }
+
     return (
       <EmptyStateCard
         paddingClass="p-8 sm:p-10"
@@ -85,31 +127,7 @@ export const ExploreEmptyState: React.FC<ExploreEmptyStateProps> = ({
         icon={<Navigation className="w-9 h-9 text-stone-500 mx-auto" />}
         title="Location needed for Near Me"
         description="Share your current location or drop a pin on OpenStreetMap to see nearby issues."
-        action={
-          <>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1 max-w-sm mx-auto">
-              <Button
-                variant="default"
-                size="md"
-                onClick={onRequestNearMeLocation}
-                className="flex-1 text-xs whitespace-nowrap"
-              >
-                <Navigation className="w-3.5 h-3.5" />
-                <span>Share my location</span>
-              </Button>
-              <Button
-                variant="default"
-                size="md"
-                onClick={onOpenDropPinModal}
-                className="flex-1 text-xs whitespace-nowrap"
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span>Drop a pin</span>
-              </Button>
-            </div>
-            {feedTip}
-          </>
-        }
+        action={locationActions}
       />
     );
   }

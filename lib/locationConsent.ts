@@ -16,6 +16,11 @@
  *
  * A stored consent skips the in-app explanation sheet only; `getCurrentPosition` still runs
  * through the browser's permission flow, so revoking the browser grant wins every time.
+ *
+ * Every stored copy carries `LOCATION_CONSENT_VERSION` — bump it when the explanation's terms
+ * change and every older record (in either layer) stops counting as consent, so the sheet asks
+ * once more. The storage key names stay stable on purpose: bumping the key instead would orphan
+ * the IndexedDB record, which `hydrateLocationConsent` would then resurrect as live consent.
  */
 import { withTimeout, withTimeoutOutcome } from './asyncTimeout';
 import { LOCATION_CONSENT_HYDRATION_TIMEOUT_MS } from './constants';
@@ -25,10 +30,38 @@ const LOCATION_CONSENT_IDB_NAME = 'civicreporter_location_consent_db';
 const LOCATION_CONSENT_IDB_STORE = 'location_consent';
 const LOCATION_CONSENT_IDB_KEY = 'location_consent';
 
-interface StoredLocationConsent {
+/** Version of the consent terms the citizen agreed to. Bump when the sheet's promises change. */
+export const LOCATION_CONSENT_VERSION = 1;
+
+interface StoredConsentFields {
+  consented: boolean;
+  version: number;
+  timestamp: number;
+}
+
+interface StoredLocationConsent extends StoredConsentFields {
   key: string;
-  granted: boolean;
-  recordedAt: number;
+}
+
+/** Pre-versioning records (localStorage `'1'`, IndexedDB without `version`) were agreed to v1. */
+const LEGACY_CONSENT_VERSION = 1;
+
+function isCurrentConsent(record: Partial<StoredConsentFields> | null | undefined): boolean {
+  if (!record || record.consented !== true) return false;
+  const version = typeof record.version === 'number' ? record.version : LEGACY_CONSENT_VERSION;
+  return version === LOCATION_CONSENT_VERSION;
+}
+
+function parseLocalConsent(raw: string | null): Partial<StoredConsentFields> | null {
+  if (!raw) return null;
+  if (raw === '1') return { consented: true, version: LEGACY_CONSENT_VERSION };
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredConsentFields>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 let cachedConsent = false;
@@ -37,7 +70,7 @@ let hydrationPromise: Promise<void> | null = null;
 function readLocalConsent(): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    return window.localStorage.getItem(LOCATION_CONSENT_STORAGE_KEY) === '1';
+    return isCurrentConsent(parseLocalConsent(window.localStorage.getItem(LOCATION_CONSENT_STORAGE_KEY)));
   } catch {
     return false;
   }
@@ -46,7 +79,14 @@ function readLocalConsent(): boolean {
 function writeLocalConsent(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOCATION_CONSENT_STORAGE_KEY, '1');
+    window.localStorage.setItem(
+      LOCATION_CONSENT_STORAGE_KEY,
+      JSON.stringify({
+        consented: true,
+        version: LOCATION_CONSENT_VERSION,
+        timestamp: Date.now(),
+      } satisfies StoredConsentFields)
+    );
   } catch {
     // Storage unavailable (private mode): the other layer or the in-memory cache still covers
     // this session, and the sheet simply asks again next time.
@@ -105,8 +145,20 @@ async function readIdbConsent(): Promise<boolean> {
       const tx = activeDb.transaction(LOCATION_CONSENT_IDB_STORE, 'readonly');
       const request = tx.objectStore(LOCATION_CONSENT_IDB_STORE).get(LOCATION_CONSENT_IDB_KEY);
       request.onsuccess = () => {
-        const record = request.result as Partial<StoredLocationConsent> | undefined;
-        resolve(record?.granted === true);
+        const record = request.result as
+          | Partial<StoredLocationConsent>
+          | Partial<{ granted: boolean; recordedAt: number }>
+          | undefined;
+        // A pre-versioning row stored `granted` instead of `consented`; both are judged by version.
+        const fields = record
+          ? 'consented' in record
+            ? (record as Partial<StoredConsentFields>)
+            : {
+                consented: (record as { granted?: boolean }).granted === true,
+                version: LEGACY_CONSENT_VERSION,
+              }
+          : null;
+        resolve(isCurrentConsent(fields));
       };
       request.onerror = () => resolve(false);
       tx.oncomplete = () => activeDb.close();
@@ -135,8 +187,9 @@ async function writeIdbConsent(): Promise<void> {
       const tx = activeDb.transaction(LOCATION_CONSENT_IDB_STORE, 'readwrite');
       tx.objectStore(LOCATION_CONSENT_IDB_STORE).put({
         key: LOCATION_CONSENT_IDB_KEY,
-        granted: true,
-        recordedAt: Date.now(),
+        consented: true,
+        version: LOCATION_CONSENT_VERSION,
+        timestamp: Date.now(),
       } satisfies StoredLocationConsent);
       tx.oncomplete = () => {
         activeDb.close();
