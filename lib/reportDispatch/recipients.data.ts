@@ -1,13 +1,13 @@
 import type { AgencyId } from '../types';
 
 /**
- * Jurisdiction -> inbox rows, fed by the agency-email CSV.
+ * Jurisdiction -> inbox rows, generated from `data/agency-contacts.json` by
+ * `scripts/build-dispatch-recipients.mjs` (`pnpm contacts:build`). Do not edit by hand.
  *
- * The CSV pairs an address with a geography (`regionId`, `province`, `cityCode`/`city`) and an
- * office scope, and every address is pre-validated before it reaches this table. It is loaded
- * at build time into this module — the Worker never parses a CSV — so adding an office is a
- * data-only change. Empty until the full list is ready; the resolver then falls back to the
- * existing agency addresses and finally to the national 8888 dispatch default.
+ * Each row pairs an address with a geography (`regionId`, `province`, `cityCode`/`city`) and an
+ * office scope. Only registry entries marked active are emitted, so an unverified
+ * discovery never reaches live routing; the verification trail lives in the registry. The Worker
+ * never parses a data file at runtime — adding an office is a data-only change plus a rebuild.
  */
 export type DispatchRecipientScope = 'city' | 'province' | 'region' | 'national' | 'utility';
 

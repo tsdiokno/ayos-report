@@ -1,0 +1,85 @@
+name: Agency Contacts Refresh
+
+on:
+  schedule:
+    # Weekly, Monday 03:17 UTC (~11:17 PHT): re-check registry entries that are flagged,
+    # bounced, never checked, or last checked more than 90 days ago.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Job mode (dry-run prints proposed changes without opening a PR)'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - refresh
+
+concurrency:
+  group: agency-contacts-refresh
+  cancel-in-progress: false
+
+# `contents: write` pushes the auto branch; `pull-requests: write` opens the review PR.
+# PRs opened with the default GITHUB_TOKEN do not trigger other workflows, so the working-tree
+# checks that matter for this script (the generator `--check`) run inside this job instead.
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    name: Check agency contact pages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check required secrets
+        id: check
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "gemini_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "gemini_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Agency contacts skipped::Repository secret GEMINI_API_KEY resolves empty, so the weekly agency-contact check cannot pick a contact. Add it under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow."
+          fi
+
+      - name: Setup Node.js
+        if: steps.check.outputs.gemini_ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Restore check state
+        if: steps.check.outputs.gemini_ready == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/agency-contacts-state.json
+          key: agency-contacts-state-${{ github.run_id }}
+          restore-keys: |
+            agency-contacts-state-
+
+      - name: Run agency-contact refresh
+        if: steps.check.outputs.gemini_ready == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_CONTACTS_MODEL: ${{ vars.GEMINI_CONTACTS_MODEL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CONTACTS_STATE_FILE: .cache/agency-contacts-state.json
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node scripts/build-dispatch-recipients.mjs --check
+          node scripts/refresh-agency-contacts.mjs ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run') && '--dry-run' || '' }}
+
+      - name: Save check state
+        if: always() && steps.check.outputs.gemini_ready == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/agency-contacts-state.json
+          key: agency-contacts-state-${{ github.run_id }}
