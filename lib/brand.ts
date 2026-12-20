@@ -34,3 +34,10 @@ export const FEED_ACTION_TIP = {
   report: '+ Report',
   tail: ' to add one.',
 } as const;
+
+/**
+ * The one-line note at the top of `AgencyContactActions` ("Report Now" / "Contact Now"),
+ * shown before the primary call button: the app already e-mailed the agency, and reaching
+ * them directly is the faster path. Built from `APP_NAME` so it stays brand-consistent.
+ */
+export const REPORT_NOW_CONTACT_NOTE = `${APP_NAME} automatically contacts the agency for you. Contact them directly to fix it sooner.`;

@@ -13,7 +13,7 @@ import { UrbanReport, AgencyInfo, AgencyId } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { Button, buttonVariants } from './Button';
-import { APP_NAME } from '@/lib/brand';
+import { APP_NAME, REPORT_NOW_CONTACT_NOTE } from '@/lib/brand';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatLandmarkProximity } from '@/lib/reportTitle';
 
@@ -149,6 +149,11 @@ Logged via ${APP_NAME}`;
           {heading || 'Report Now'}
         </h3>
       </div>
+
+      {/* Plain-text note before the primary button */}
+      <p className="text-xs text-stone-600 leading-relaxed">
+        {REPORT_NOW_CONTACT_NOTE}
+      </p>
 
       {/* Primary Action: Automatically Trigger Phone Contact */}
       <a
