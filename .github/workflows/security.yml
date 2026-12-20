@@ -82,7 +82,7 @@ jobs:
     # ADVISORY until the baseline is triaged: every finding is still listed, but the
     # job does not gate the PR. Flip to blocking by deleting `continue-on-error` below
     # once a run reports zero findings.
-    continue-on-error: true
+    # continue-on-error: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
