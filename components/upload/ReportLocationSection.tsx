@@ -2,10 +2,7 @@
 
 import React from 'react';
 import { Check } from 'lucide-react';
-import type { AddressSearchSuggestion } from '@/lib/geo/addressSearch/addressSearchContract';
 import type { ReportLocationView } from '@/lib/reportLocationDisclosure';
-import { useAddressSearch } from '@/hooks/useAddressSearch';
-import { AddressSearchBar } from '../map/AddressSearchBar';
 import { LocationMapPicker } from '../LocationMapPicker';
 import { LocationSummaryCard } from './LocationSummaryCard';
 import { Button } from '../Button';
@@ -18,12 +15,12 @@ interface ReportLocationSectionProps {
  * The report form's location disclosure: a pre-filled summary card, or the correction drawer.
  *
  * Which one is decided once, in `lib/reportLocationDisclosure.ts`. This component only renders that
- * decision, so the modal body stays free of location branching and `MarkFixedModal` /
- * `DropPinFilterModal` keep the bare `LocationMapPicker` they already use.
+ * decision, so the modal body stays free of location branching.
  *
- * The street search lives inside the drawer because it is a correction tool, not an acquisition one:
- * a hit supplies a target only, and the picker re-settles the address through PSGC + one reverse
- * geocode, so street and barangay always come from the same authoritative pipeline.
+ * The street search lives inside `LocationMapPicker` alongside "Use my location", so the drawer,
+ * `MarkFixedModal` and `DropPinFilterModal` all carry the same autocomplete. A hit supplies a target
+ * only, and the picker re-settles the address through PSGC + one reverse geocode, so street and
+ * barangay always come from the same authoritative pipeline.
  *
  * `Confirm` is the only way back to the card, and the only way a pin becomes a committed location.
  * A search hit moves the pin and nothing else: the map, the street search and the address readout
@@ -33,9 +30,6 @@ interface ReportLocationSectionProps {
  * exists, which is the same pair of facts the submit gate reads.
  */
 export const ReportLocationSection: React.FC<ReportLocationSectionProps> = ({ location }) => {
-  const isDrawer = location.mode === 'drawer';
-  const search = useAddressSearch({ bias: location.coordinates, enabled: isDrawer });
-
   if (location.mode === 'hidden') return null;
 
   if (location.mode === 'card') {
@@ -55,23 +49,8 @@ export const ReportLocationSection: React.FC<ReportLocationSectionProps> = ({ lo
 
   const canConfirm = location.isPinInPh && location.hasUserPinned;
 
-  const handleSelectSuggestion = (suggestion: AddressSearchSuggestion) => {
-    location.onSearchPick(suggestion);
-    search.clear();
-  };
-
   return (
     <div className="space-y-2">
-      <AddressSearchBar
-        query={search.query}
-        onQueryChange={search.setQuery}
-        suggestions={search.suggestions}
-        status={search.status}
-        degraded={search.degraded}
-        onSelect={handleSelectSuggestion}
-        onClear={search.clear}
-      />
-
       <LocationMapPicker
         initialCoordinates={location.coordinates}
         initialAddress={location.initialAddress}
@@ -79,7 +58,6 @@ export const ReportLocationSection: React.FC<ReportLocationSectionProps> = ({ lo
         onLocationChange={location.onLocationChange}
         requiresExplicitPin={location.requiresExplicitPin}
         hasUserPinned={location.hasUserPinned}
-        searchTarget={location.searchTarget}
       />
 
       <div className="flex items-center gap-2.5">

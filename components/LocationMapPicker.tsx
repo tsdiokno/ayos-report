@@ -14,10 +14,12 @@ import {
   toMapOptions,
 } from '@/hooks/useLeafletMap';
 import { useMapGestureHint } from '@/hooks/useMapGestureHint';
-import type { ReportLocationSearchTarget } from '@/lib/reportLocationDisclosure';
+import { useAddressSearch } from '@/hooks/useAddressSearch';
+import type { AddressSearchSuggestion } from '@/lib/geo/addressSearch/addressSearchContract';
 import { formatLandmarkProximity } from '@/lib/reportTitle';
 import type * as LeafletType from 'leaflet';
 import { Button } from './Button';
+import { AddressSearchBar } from './map/AddressSearchBar';
 import { MapGestureHint } from './map/MapGestureHint';
 import { StatusPill } from './StatusPill';
 
@@ -32,6 +34,16 @@ function formatRoadClassLabel(roadClass?: GeocodedAddress['roadClass']): string 
   if (roadClass === 'city_arterial') return 'City arterial';
   if (roadClass === 'local_street_or_alley') return 'Local street / alley';
   return null;
+}
+
+/** A search hit handed to the map: coordinates and a label, never an address. */
+interface LocationSearchTarget {
+  lat: number;
+  lng: number;
+  /** Display only: what the citizen typed or picked. */
+  label: string;
+  /** Monotonic marker, so picking the same hit twice still moves the map. */
+  nonce: number;
 }
 
 /**
@@ -55,19 +67,23 @@ function formatRoadClassLabel(roadClass?: GeocodedAddress['roadClass']): string 
  * moves the map there as a citizen pin, so the same reverse-geocode + PSGC pipeline names the street
  * and barangay. A refused or unavailable fix leaves the pin untouched and says so; it never nudges
  * the map to a place the device did not report.
+ *
+ * The street search sits at the top of the picker beside `Use my location`, so every surface that
+ * mounts the picker carries the same autocomplete: a picked suggestion only moves the pin, and the
+ * settled centre still re-derives the address through the reverse-geocode + PSGC pipeline.
  */
 interface LocationMapPickerProps {
   initialCoordinates: { lat: number; lng: number };
   initialAddress?: GeocodedAddress | null;
   onLocationChange: (
     address: GeocodedAddress & { lat: number; lng: number },
-    isUserAction: boolean
+    isUserAction: boolean,
+    /** Set when the pin came from a street-search hit, so the caller can tag `search_pin`. */
+    origin?: 'search'
   ) => void;
   originalPhotoCoordinates?: { lat: number; lng: number };
   requiresExplicitPin?: boolean;
   hasUserPinned?: boolean;
-  /** A street-search hit to jump to. Coordinates only: the address is re-derived here. */
-  searchTarget?: ReportLocationSearchTarget | null;
 }
 
 interface PinOverrideState {
@@ -84,7 +100,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   originalPhotoCoordinates,
   requiresExplicitPin = false,
   hasUserPinned = false,
-  searchTarget = null,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   /** Wraps the Leaflet container: the cooperative gesture gate listens here (see useLeafletMap). */
@@ -99,7 +114,9 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   /** A search hit already turned into a citizen pin; the nonce stops a re-render re-applying it. */
   const consumedSearchNonceRef = useRef<number | null>(null);
   /** A hit that arrived before the lazy Leaflet import finished, applied once the map exists. */
-  const pendingSearchTargetRef = useRef<ReportLocationSearchTarget | null>(null);
+  const pendingSearchTargetRef = useRef<LocationSearchTarget | null>(null);
+  /** Monotonic marker so picking the same suggestion twice still moves the map. */
+  const searchNonceRef = useRef(0);
   /** A device fix that resolved before the map existed, applied once the map is created. */
   const pendingLocateRef = useRef<{ lat: number; lng: number } | null>(null);
   /** One in-flight fix at a time: a second tap must not stack two geolocation requests. */
@@ -110,6 +127,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const [geocodingForKey, setGeocodingForKey] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [locateFailed, setLocateFailed] = useState<boolean>(false);
+  /** A picked street-search hit that drives the map jump; the search bar clears once picked. */
+  const [searchTarget, setSearchTarget] = useState<LocationSearchTarget | null>(null);
   // Transient cooperative-gesture guidance: shown only when the map blocks a page scroll.
   const gestureHint = useMapGestureHint();
 
@@ -118,6 +137,22 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const addressDetails = activeOverride ? activeOverride.address : initialAddress;
   const isMovedByHand = Boolean(activeOverride?.isMovedByHand);
   const isGeocoding = geocodingForKey === externalKey;
+
+  // Street search lives on the picker so every surface that mounts it (the report drawer,
+  // MarkFixedModal, DropPinFilterModal) carries the same autocomplete beside "Use my location".
+  // The picker only mounts when its surface is open, so there is nothing to gate with `enabled`.
+  const search = useAddressSearch({ bias: currentCoords, enabled: true });
+
+  const handleSelectSearchSuggestion = (suggestion: AddressSearchSuggestion) => {
+    searchNonceRef.current += 1;
+    setSearchTarget({
+      lat: suggestion.lat,
+      lng: suggestion.lng,
+      label: suggestion.label,
+      nonce: searchNonceRef.current,
+    });
+    search.clear();
+  };
 
   const geocodeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeAbortRef = useRef<AbortController | null>(null);
@@ -155,7 +190,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
   // Handle position change and debounced server reverse geotagging
   const handlePositionChange = useCallback(
-    (lat: number, lng: number, isUserAction = true) => {
+    (lat: number, lng: number, isUserAction = true, origin?: 'search') => {
       const targetKey = externalKeyRef.current;
       if (isUserAction) {
         setOverrideState({
@@ -194,7 +229,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               lat,
               lng,
             },
-            isUserAction
+            isUserAction,
+            origin
           );
         } catch (err) {
           if ((err as { name?: string })?.name === 'AbortError') return;
@@ -306,7 +342,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     consumedSearchNonceRef.current = searchTarget.nonce;
     pendingSearchTargetRef.current = null;
     moveMapTo(searchTarget.lat, searchTarget.lng);
-    handlePositionChange(searchTarget.lat, searchTarget.lng, true);
+    handlePositionChange(searchTarget.lat, searchTarget.lng, true, 'search');
   }, [searchTarget, moveMapTo, handlePositionChange]);
 
   // Initialize Leaflet Map once on mount
@@ -375,7 +411,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         pendingSearchTargetRef.current = null;
         consumedSearchNonceRef.current = pendingSearch.nonce;
         moveMapTo(pendingSearch.lat, pendingSearch.lng);
-        handlePositionChange(pendingSearch.lat, pendingSearch.lng, true);
+        handlePositionChange(pendingSearch.lat, pendingSearch.lng, true, 'search');
       }
 
       // Same for a device fix that arrived before the map existed: the citizen's tap is honoured
@@ -471,6 +507,18 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
   return (
     <div className="space-y-2">
+      {/* Street search: a hit only moves the pin; the address below is re-derived from PSGC + one
+          reverse geocode, never taken from the search provider. */}
+      <AddressSearchBar
+        query={search.query}
+        onQueryChange={search.setQuery}
+        suggestions={search.suggestions}
+        status={search.status}
+        degraded={search.degraded}
+        onSelect={handleSelectSearchSuggestion}
+        onClear={search.clear}
+      />
+
       {/* Label, pin status and the locate shortcut */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <label className="text-xs font-bold text-stone-950 flex items-center gap-1.5">

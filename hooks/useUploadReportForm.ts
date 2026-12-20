@@ -27,11 +27,9 @@ import {
   describeLocationSource,
   formatLocationSummaryLines,
   resolveLocationDisclosure,
-  type ReportLocationSearchTarget,
   type ReportLocationSource,
   type ReportLocationView,
 } from '@/lib/reportLocationDisclosure';
-import type { AddressSearchSuggestion } from '@/lib/geo/addressSearch/addressSearchContract';
 import { resolvePinAddress } from '@/lib/geo/pinAddress';
 import { isMobileCaptureDevice } from '@/lib/installPlatform';
 import type { PhotoCaptureMeta } from '@/lib/photoCaptureMeta';
@@ -240,14 +238,10 @@ export function useUploadReportForm({
   const [isEditingLocation, setIsEditingLocation] = useState(false);
   /** Non-null only when the drawer opened on an already-valid location: the one Cancel case. */
   const [locationSnapshot, setLocationSnapshot] = useState<LocationSnapshot | null>(null);
-  const [searchTarget, setSearchTarget] = useState<ReportLocationSearchTarget | null>(null);
   /** Address resolved for an acquired fix, so the drawer opens warm instead of geocoding again. */
   const [acquiredAddress, setAcquiredAddress] = useState<GeocodedAddress | null>(null);
   /** True while that resolve is in flight; the summary card says "Finding the address…". */
   const [isResolvingAddress, setIsResolvingAddress] = useState(false);
-  /** Tags the next citizen pin as `search_pin` (a picked suggestion) instead of `manual_pin`. */
-  const pendingSearchPickRef = useRef(false);
-  const searchNonceRef = useRef(0);
   /** One in-flight automatic address resolve at a time; a new one aborts the previous. */
   const locationResolveAbortRef = useRef<AbortController | null>(null);
   const locationResolveSeqRef = useRef(0);
@@ -600,7 +594,6 @@ export function useUploadReportForm({
     setLocationAccuracyMeters(null);
     setIsEditingLocation(false);
     setLocationSnapshot(null);
-    setSearchTarget(null);
     setSelectedRegionId(resetMeta.regionId);
     setSelectedCityName(resetMeta.city);
     setSelectedProvince(resetMeta.province);
@@ -849,7 +842,8 @@ export function useUploadReportForm({
 
   const handleMapLocationChange = (
     loc: GeocodedAddress & { lat: number; lng: number },
-    isUserAction: boolean
+    isUserAction: boolean,
+    origin?: 'search'
   ) => {
     const pinInPh = isWithinPhilippines(loc.lat, loc.lng) && loc.isInPhilippines !== false;
     setIsMapPinInPh(pinInPh);
@@ -864,10 +858,9 @@ export function useUploadReportForm({
       // fix's accuracy radius must not survive on the card. An out-of-PH pan records no source at
       // all: there is nothing to stand behind yet.
       if (pinInPh) {
-        setLocationSource(pendingSearchPickRef.current ? 'search_pin' : 'manual_pin');
+        setLocationSource(origin === 'search' ? 'search_pin' : 'manual_pin');
         setLocationAccuracyMeters(null);
       }
-      pendingSearchPickRef.current = false;
     }
     const nextRoadClass = loc.roadClass || 'unknown';
     setRoadClass(nextRoadClass);
@@ -1107,7 +1100,6 @@ export function useUploadReportForm({
     const snapshot = locationSnapshot;
     setIsEditingLocation(false);
     setLocationSnapshot(null);
-    setSearchTarget(null);
     if (!snapshot) return;
 
     setLocationSource(snapshot.source);
@@ -1124,21 +1116,6 @@ export function useUploadReportForm({
     setRoadType(snapshot.roadType);
     setHasUserPinnedInPh(snapshot.hasUserPinnedInPh);
     setIsLocationCommitted(snapshot.isCommitted);
-  };
-
-  /**
-   * A search hit carries coordinates and a display label; the picker re-settles the address from
-   * PSGC + one reverse geocode. The flag only makes the resulting pin report `search_pin`.
-   */
-  const handleSearchPick = (suggestion: AddressSearchSuggestion) => {
-    pendingSearchPickRef.current = true;
-    searchNonceRef.current += 1;
-    setSearchTarget({
-      lat: suggestion.lat,
-      lng: suggestion.lng,
-      label: suggestion.label,
-      nonce: searchNonceRef.current,
-    });
   };
 
   const locationSummary = formatLocationSummaryLines({
@@ -1169,12 +1146,10 @@ export function useUploadReportForm({
     // the drawer never geocodes the same pin a second time.
     initialAddress: presetLocationAddress ?? acquiredAddress,
     originalPhotoCoordinates: photoOriginalCoords,
-    searchTarget,
     beginEdit: beginLocationEdit,
     confirmEdit: confirmLocationEdit,
     cancelEdit: cancelLocationEdit,
     onLocationChange: handleMapLocationChange,
-    onSearchPick: handleSearchPick,
   };
 
   /**

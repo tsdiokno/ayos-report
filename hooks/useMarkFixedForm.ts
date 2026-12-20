@@ -372,7 +372,8 @@ interface UseMarkFixedFormOptions {
 
   const handleFixPinChange = (
     loc: GeocodedAddress & { lat: number; lng: number },
-    isUserAction: boolean
+    isUserAction: boolean,
+    origin?: 'search'
   ) => {
     const pinInPh = isWithinPhilippines(loc.lat, loc.lng) && loc.isInPhilippines !== false;
     setIsFixPinInPh(pinInPh);
@@ -380,7 +381,7 @@ interface UseMarkFixedFormOptions {
       setHasUserPinnedFixInPh(pinInPh);
       if (pinInPh && errorMessage) setErrorMessage('');
       if (pinInPh) {
-        setFixLocationSource('manual_pin');
+        setFixLocationSource(origin === 'search' ? 'search_pin' : 'manual_pin');
         setFixLocationAccuracyMeters(null);
         const inferred: FixPhotoGeoInference = {
           hasGps: true,

@@ -26,23 +26,12 @@
  * acquired for the photo) or the drawer's explicit `Confirm`; nothing else collapses it, and a live
  * pin therefore renders as a draft the citizen can keep adjusting.
  */
-import type { AddressSearchSuggestion } from './geo/addressSearch/addressSearchContract';
 import type { GeocodedAddress } from './photoMetadata';
 import type { ReportLocationSource } from './types';
 
 export type { ReportLocationSource };
 
 export type LocationDisclosureMode = 'hidden' | 'card' | 'drawer';
-
-/** A search hit handed to the picker: coordinates and a label, never an address. */
-export interface ReportLocationSearchTarget {
-  lat: number;
-  lng: number;
-  /** Display only: what the citizen typed or picked. */
-  label: string;
-  /** Monotonic marker, so picking the same hit twice still moves the map. */
-  nonce: number;
-}
 
 export function resolveLocationDisclosure(input: {
   isPhotoVerified: boolean;
@@ -133,13 +122,12 @@ export interface ReportLocationView {
   canCancel: boolean;
   initialAddress: GeocodedAddress | null;
   originalPhotoCoordinates: { lat: number; lng: number };
-  searchTarget: ReportLocationSearchTarget | null;
   beginEdit: () => void;
   confirmEdit: () => void;
   cancelEdit: () => void;
   onLocationChange: (
     address: GeocodedAddress & { lat: number; lng: number },
-    isUserAction: boolean
+    isUserAction: boolean,
+    origin?: 'search'
   ) => void;
-  onSearchPick: (suggestion: AddressSearchSuggestion) => void;
 }
