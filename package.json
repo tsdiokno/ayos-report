@@ -7,8 +7,8 @@
     "node": ">=24.13.1"
   },
   "scripts": {
-    "dev": "node scripts/sync-redaction-assets.mjs && next dev",
-    "build": "node scripts/sync-redaction-assets.mjs && next build",
+    "dev": "node scripts/sync-redaction-assets.mjs && next dev --webpack",
+    "build": "node scripts/sync-redaction-assets.mjs && next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/",

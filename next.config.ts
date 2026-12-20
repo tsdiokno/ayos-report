@@ -74,9 +74,12 @@ export default function nextConfig(phase: string): NextConfig {
     // deployed fix indistinguishable from the bug (see `lib/buildInfo.ts`).
     env: { NEXT_PUBLIC_BUILD_ID: process.env.NEXT_PUBLIC_BUILD_ID || 'dev' },
     poweredByHeader: false,
-    eslint: {
-      ignoreDuringBuilds: false,
-    },
+    // Next 16 removed lint-during-build (`next lint` and the `eslint` config key are gone), so
+    // linting runs only through `pnpm check` / `pnpm check:ci`.
+    // Next 16's `next dev` appends its own managed blocks to `AGENTS.md` (agent rules + upgrade
+    // reminders). This repo's AGENTS.md is hand-curated and edited only on request, so both
+    // writers are off: a dev run must never rewrite the file.
+    agentRules: false,
   typescript: {
     ignoreBuildErrors: false,
   },
@@ -88,6 +91,7 @@ export default function nextConfig(phase: string): NextConfig {
     ? { output: 'standalone' as const }
     : {}),
   experimental: {
+    agentUpgrade: false,
     webpackMemoryOptimizations: true,
     optimizePackageImports: ['lucide-react', 'motion'],
   },
