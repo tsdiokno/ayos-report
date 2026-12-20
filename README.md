@@ -57,6 +57,9 @@ cp .env.example .env.local
 # Install dependencies
 pnpm install
 
+# Activate the pre-commit secret scan hook (once per clone; needs gitleaks on PATH)
+git config core.hooksPath .githooks
+
 # Run the development server
 pnpm dev
 

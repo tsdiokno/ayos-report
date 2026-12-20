@@ -1,0 +1,137 @@
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Weekly full-repo re-scan: new CVEs appear against old dependencies, and PR runs
+  # only look at the diff.
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks, history)
+    runs-on: ubuntu-latest
+    env:
+      # Same pin as check.yml. Local pre-commit hook uses whatever gitleaks is on PATH.
+      GITLEAKS_VERSION: '8.30.1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Full history so the history scan (and the PR base sha) is actually present.
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+
+      # A PR answers for its own commits only: legacy findings in history must never gate new work.
+      - name: Scan commits in this PR
+        if: github.event_name == 'pull_request'
+        run: ./gitleaks git --redact --config .gitleaks.toml --no-banner --exit-code 1 --log-opts="${{ github.event.pull_request.base.sha }}..HEAD"
+
+      - name: Scan full history
+        if: github.event_name != 'pull_request'
+        run: ./gitleaks git --redact --config .gitleaks.toml --no-banner --exit-code 1
+
+  dependencies:
+    name: Dependency audit (high/critical)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      # Reads the lockfile against the advisory database; no install step needed.
+      # Blocks on high/critical only (moderate and low are triaged via Dependabot alerts).
+      # Known advisories are pinned in pnpm-workspace.yaml's `overrides` block.
+      - name: pnpm audit
+        run: |
+          set -o pipefail
+          pnpm audit --audit-level=high 2>&1 | tee "$RUNNER_TEMP/audit.txt"
+          {
+            echo "### pnpm audit (high/critical gate)"
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/audit.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sast:
+    name: Semgrep (p/default, ERROR only)
+    runs-on: ubuntu-latest
+    # ADVISORY until the baseline is triaged: every finding is still listed, but the
+    # job does not gate the PR. Flip to blocking by deleting `continue-on-error` below
+    # once a run reports zero findings.
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Semgrep (pinned)
+        run: python -m pip install --disable-pip-version-check "semgrep==1.190.0"
+
+      # `p/default` only: gitleaks owns secrets (no p/secrets), and one SAST tool is
+      # enough early on. Scan scope comes from .semgrepignore. Metrics off: no data
+      # leaves the runner.
+      - name: Run Semgrep
+        env:
+          SEMGREP_SEND_METRICS: 'off'
+        run: |
+          semgrep scan --config p/default --severity ERROR --metrics=off --error \
+            --sarif --output "$RUNNER_TEMP/semgrep.sarif"
+
+      # Runs even when the scan above failed, so an advisory run still lists what to
+      # triage in the job summary.
+      - name: Summarise findings
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, pathlib
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "semgrep.sarif"
+          print("### Semgrep (p/default, ERROR)")
+          if not path.exists():
+              print("no SARIF produced (scan did not run or crashed)")
+              raise SystemExit(0)
+          doc = json.loads(path.read_text(encoding="utf-8"))
+          results = doc.get("runs", [{}])[0].get("results", [])
+          print(f"findings: {len(results)} (advisory job: does not fail the workflow yet)")
+          for r in results[:25]:
+              loc = (r.get("locations") or [{}])[0].get("physicalLocation", {})
+              region = loc.get("region", {})
+              print(f"- `{r.get('ruleId')}` {loc.get('artifactLocation', {}).get('uri')}:{region.get('startLine')}")
+          if len(results) > 25:
+              print(f"... and {len(results) - 25} more (see the semgrep-sarif artifact)")
+          PY
+
+      - name: Upload SARIF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: ${{ runner.temp }}/semgrep.sarif
+          if-no-files-found: ignore

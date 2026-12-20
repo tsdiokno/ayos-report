@@ -9,3 +9,14 @@ allowBuilds:
   esbuild: true
   workerd: true
   protobufjs: true
+
+# `pnpm audit --audit-level=high` gates CI (.github/workflows/security.yml), so the
+# advisories it reports are pinned up here. Each entry is a patched version that
+# already exists in the tree; re-check with `pnpm audit` before removing one.
+#   postcss    <8.5.18  next@15.5.29 pins postcss@8.4.31 exactly (direct dep is 8.5.34)
+#   ws         <8.23.0  miniflare (wrangler -> @opennextjs/cloudflare) pins ws@8.21.0
+#   cross-spawn<7.1.1   eslint@9.39.5 pulls cross-spawn@7.0.6 (dev only)
+overrides:
+  cross-spawn: ^7.1.1
+  postcss: ^8.5.34
+  ws: ^8.23.1

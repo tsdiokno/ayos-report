@@ -1,0 +1,31 @@
+version: 2
+updates:
+  # Alerts on new CVEs hit old dependencies for free; the PRs below keep the lockfile
+  # moving. The `dependencies` job in security.yml is the actual PR gate.
+  - package-ecosystem: "pnpm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      patch-and-minor:
+        update-types: ["minor", "patch"]
+    ignore:
+      # Deliberately exact-pinned (build-sensitive or pre-release); a bump deserves a
+      # human reading the changelog, not an automated PR.
+      - dependency-name: "onnxruntime-web"
+      - dependency-name: "tailwindcss"
+      - dependency-name: "@tailwindcss/postcss"
+      - dependency-name: "typescript"
+      - dependency-name: "eslint"
+      - dependency-name: "eslint-config-next"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      actions-patch-and-minor:
+        update-types: ["minor", "patch"]

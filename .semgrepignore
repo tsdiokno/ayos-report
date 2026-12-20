@@ -1,0 +1,25 @@
+# Semgrep scan scope for `.github/workflows/security.yml` (config p/default).
+# Same idea as .gitleaks.toml's allowlist: generated, vendored and local-state paths
+# are not first-party source.
+.git/
+node_modules/
+.next/
+.next-dev/
+.open-next/
+.wrangler/
+.civicreporter-db/
+.ayusin-db/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+public/
+data/
+tools/class-audit/node_modules/
+tools/class-audit/out/
+**/__tests__/**
+**/*.test.ts
+**/*.test.tsx
+**/*.d.ts
+pnpm-lock.yaml
+*.tsbuildinfo
