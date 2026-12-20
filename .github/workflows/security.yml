@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       # No `cache: 'pnpm'` here on purpose: this job never runs `pnpm install`, so the
       # pnpm store directory is never created and the post-job cache save fails the run
