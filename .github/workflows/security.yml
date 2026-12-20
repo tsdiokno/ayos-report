@@ -60,7 +60,7 @@ jobs:
       # pnpm store directory is never created and the post-job cache save fails the run
       # with a path validation error. `pnpm audit` needs only the lockfile.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
 
