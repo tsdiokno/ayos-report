@@ -2,7 +2,8 @@ version: 2
 updates:
   # Alerts on new CVEs hit old dependencies for free; the PRs below keep the lockfile
   # moving. The `dependencies` job in security.yml is the actual PR gate.
-  - package-ecosystem: "pnpm"
+  # "npm" also covers pnpm-lock.yaml (Dependabot has no "pnpm" ecosystem value).
+  - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
