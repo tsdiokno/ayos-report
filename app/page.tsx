@@ -18,8 +18,12 @@ const NearMeConsentModal = dynamic(
   { ssr: false }
 );
 
+// One loader for the composer chunk, shared by `next/dynamic` and the prefetch below so webpack
+// resolves a single module (and therefore a single chunk) instead of one id per import form.
+const loadUploadModal = () => import('@/components/UploadModal');
+
 const UploadModal = dynamic(
-  () => import('@/components/UploadModal').then((m) => m.UploadModal),
+  () => loadUploadModal().then((m) => m.UploadModal),
   { ssr: false }
 );
 // The two views the tab switch swaps between, loaded lazily but retryably: `AsyncView` owns the
@@ -128,12 +132,32 @@ export default function HomePage() {
 
   const handleVoteFixed = async (params: VoteFixedPayload) => voteReportFixed(params);
 
+  // Warm the composer chunk on idle: the picker-first flow mounts `UploadModal` only after a photo
+  // comes back, so a cold chunk fetch there would sit between the selection and the sheet.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const start = () => {
+      void loadUploadModal();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(start, { timeout: 2_000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = window.setTimeout(start, 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   /**
    * Picker-first entry for the composer (`lib/photoPicker.ts`): the OS sheet opens before any
    * modal exists, and the composer mounts only once a photo comes back. Read-only mode opens
    * the sheet directly so the paused notice stays reachable without a pointless pick.
+   *
+   * The modal chunk prefetch starts (never awaited) before the sheet opens, so the download
+   * overlaps the time the citizen spends picking instead of following the selection. The
+   * `input.click()` still runs synchronously inside the tap task.
    */
   const openReportComposer = async () => {
+    void loadUploadModal();
     if (!systemStatus.canSubmit) {
       setIsUploadOpen(true);
       return;

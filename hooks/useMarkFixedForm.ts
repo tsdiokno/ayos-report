@@ -8,6 +8,7 @@ import { sanitizeUsername } from '@/lib/security';
 import type { ModerationErrorCode, ModerationField } from '@/lib/moderation/types';
 import { formatCoordPair, isWithinPhilippines } from '@/lib/phBounds';
 import { DevicePositionFix, GeocodedAddress, getCoordinatesForReport, PhotoMetadataStatus } from '@/lib/photoMetadata';
+import { preloadExifr } from '@/lib/photoCaptureMeta';
 import type { PhotoCaptureSource } from '@/lib/photoLocationData';
 import { resolveLocationAcquisition } from '@/lib/photoLocationSource';
 import { isMobileCaptureDevice } from '@/lib/installPlatform';
@@ -322,6 +323,20 @@ interface UseMarkFixedFormOptions {
       cleanupDraftPhoto();
     };
   }, [cleanupDraftPhoto]);
+
+  // Warm the lazy EXIF chunk while this modal is open, the same way the report sheet does: stage 0
+  // is the only automatic location source, and a cold fetch there delays the first preview pixel.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const supportsIdleCallback = typeof window.requestIdleCallback === 'function';
+    const handle = supportsIdleCallback
+      ? window.requestIdleCallback(() => preloadExifr(), { timeout: 2_000 })
+      : window.setTimeout(preloadExifr, 500);
+    return () => {
+      if (supportsIdleCallback) window.cancelIdleCallback(handle);
+      else window.clearTimeout(handle);
+    };
+  }, []);
 
   const resetFixLocationState = () => {
     fixGeoInferenceRef.current = null;

@@ -38,6 +38,15 @@ export function RedactionWarmup() {
         .catch(() => {
           // A missing chunk is not worth an error surface: the modal mount retries the same seam.
         });
+      // Stage 0 (`lib/photoCaptureMeta.ts`) lazy-imports `exifr`; a cold fetch there sits directly
+      // between the selection and the first preview pixel, so warm it with the same idle budget.
+      void import('@/lib/photoCaptureMeta')
+        .then((mod) => {
+          if (!cancelled) mod.preloadExifr();
+        })
+        .catch(() => {
+          // Stage 0 owns its own bounded wait and falls back to the JPEG reader.
+        });
     };
 
     if (typeof window.requestIdleCallback === 'function') {

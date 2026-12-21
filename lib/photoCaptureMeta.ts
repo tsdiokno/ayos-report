@@ -282,9 +282,13 @@ function normalizeCapturedAt(raw: unknown): string | null {
  * Never throws: an unreadable file yields `{ gps: null, reason: 'no_exif_segment' }`.
  */
 export async function extractPhotoCaptureMeta(file: File): Promise<PhotoCaptureMeta> {
-  const container = await detectImageContainer(file);
+  // The 32-byte container sniff and the lazy `exifr` import are independent I/O; start both
+  // before awaiting either so a cold chunk never waits behind the header read.
+  const containerPromise = detectImageContainer(file);
+  const exifrPromise = loadExifr();
+  const container = await containerPromise;
 
-  let exifr = await loadExifr();
+  let exifr = await exifrPromise;
   let tags = exifr ? await readExifTags(exifr, file) : EMPTY_EXIF_TAGS;
   let exifReadable = hasExifTags(tags);
 
