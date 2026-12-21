@@ -31,7 +31,7 @@
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
-    "@google/genai": "^2.32.0",
+    "@google/genai": "^3.12.0",
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@opennextjs/cloudflare": "^1.21.1",
     "@supabase/supabase-js": "^2.120.1",
