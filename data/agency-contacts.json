@@ -1,1 +1,58 @@
-[]
+[
+  {
+    "id": "mmda-ncr",
+    "email": "email@mmda.gov.ph",
+    "scope": "region",
+    "regionId": "NCR",
+    "agencyIds": ["MMDA"],
+    "officeName": "Metropolitan Manila Development Authority",
+    "status": "needs_check",
+    "contactPageUrl": "https://mmda.gov.ph/"
+  },
+  {
+    "id": "bfp-pnp-national",
+    "email": "ofcbfp@gmail.com",
+    "scope": "national",
+    "agencyIds": ["BFP_PNP"],
+    "officeName": "Bureau of Fire Protection & Philippine National Police Local Stations",
+    "status": "unverified",
+    "contactPageUrl": "https://bfp.gov.ph/"
+  },
+  {
+    "id": "denr-emb-national",
+    "email": "web@denr.gov.ph",
+    "scope": "national",
+    "agencyIds": ["DENR_EMB"],
+    "officeName": "Department of Environment and Natural Resources & Environmental Management Bureau",
+    "status": "unverified",
+    "contactPageUrl": "https://denr.gov.ph/"
+  },
+  {
+    "id": "dotr-ltfrb-national",
+    "email": "actioncenter@dotr.gov.ph",
+    "scope": "national",
+    "agencyIds": ["DOTR_LTFRB"],
+    "officeName": "Department of Transportation & Land Transportation Franchising and Regulatory Board",
+    "status": "unverified",
+    "contactPageUrl": "https://dotr.gov.ph/"
+  },
+  {
+    "id": "dpwh-national",
+    "email": "citizens_feedback@dpwh.gov.ph",
+    "scope": "national",
+    "agencyIds": ["DPWH"],
+    "officeName": "Department of Public Works and Highways",
+    "status": "unverified",
+    "contactPageUrl": "https://www.dpwh.gov.ph/dpwh/announcements/18790"
+  },
+  {
+    "id": "ntc-telco-national",
+    "email": "consumer@ntc.gov.ph",
+    "scope": "national",
+    "agencyIds": ["TELCO_DICT"],
+    "officeName": "Telecommunications Concessionaires & Department of Information and Communications Technology",
+    "status": "unverified",
+    "contactPageUrl": "https://ntc.gov.ph/"
+  }
+]
+
