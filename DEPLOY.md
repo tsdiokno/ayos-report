@@ -278,7 +278,7 @@ Required schema: migrations **`0014_dispatch_ledger.sql`** and **`0015_followup_
 ### 7. Bounce webhook (Resend → `/api/internal/dispatch-bounce`)
 Resend reports every bounce and spam complaint as a signed webhook event. The app records the two events that mean "this agency inbox cannot receive our mail" — `email.bounced` and `email.complained` — in the `dispatch_bounces` table (migration **`0016_dispatch_bounce.sql`**), and the weekly contact refresh (Step 3.3) reads that table to flag the matching registry entry for a re-check. Nothing in the dispatch path changes: the initial e-mail is still sent once, and a bounce never blocks or retries a report.
 
-Setup (one dashboard step plus one Worker secret):
+Setup (one dashboard step plus one Worker secret; the ordered checklist for the whole feature is **Step 3.3 §0** below):
 1. Apply migration `0016_dispatch_bounce.sql` (Step 1).
 2. In the Resend dashboard open **Webhooks → Add Endpoint**:
    - Endpoint URL: `https://<your-domain>/api/internal/dispatch-bounce`
@@ -313,6 +313,22 @@ The jurisdiction table that automated dispatch consults (`DISPATCH_RECIPIENTS`, 
 - **Source of truth:** `data/agency-contacts.json` — one entry per office (`id`, `email`, `scope`, `regionId`/`province`/`cityCode`/`city`, `agencyIds`, `officeName`, `status`, `contactPageUrl`, `source` {url, quote, checkedAt}).
 - **Generated table:** `lib/reportDispatch/recipients.data.ts`, produced by `pnpm contacts:build` (`node scripts/build-dispatch-recipients.mjs`). Only entries with `status: "active"` are emitted, so an `unverified` or `needs_check` discovery can never change live routing until a human merges the PR that marks it active. `node scripts/build-dispatch-recipients.mjs --check` exits `1` when the generated file is stale.
 - **An empty registry is the default.** With `[]`, `DISPATCH_RECIPIENTS` stays empty and dispatch behaves exactly as it does without this section (LGU / Provincial LGU reports fall to the 8888 default; national and utility agencies use their resolved address). Seeding rows is a separate, reviewed data PR.
+
+### 0. Manual steps checklist (in order)
+These are the only human actions; everything else (the weekly run, the candidate checks, the PR) is automated. Resend sending is already live, so the webhook is one dashboard step and one secret.
+1. **Deploy the code and migration.** Merge the feature branch to `main`: `.github/workflows/ci-deploy.yml` then runs `pnpm run check:ci`, applies **`supabase/migrations/0016_dispatch_bounce.sql`** via `supabase db push`, and deploys the Worker including `/api/internal/dispatch-bounce`. *(Manual alternative: run `0016_dispatch_bounce.sql` in Supabase SQL Editor per Step 1, then `pnpm run deploy`.)*
+2. **Create the Resend webhook.** Resend dashboard → **Webhooks → Add Endpoint** → URL `https://<your-domain>/api/internal/dispatch-bounce` → events `email.bounced` + `email.complained` → create, then copy its signing secret (`whsec_…`). Full detail and the verification queries are in **Step 3.2 §7**.
+3. **Store the webhook secret on the Worker** (and in `.env.local` for local testing):
+   ```bash
+   pnpm exec wrangler secret put RESEND_WEBHOOK_SECRET
+   ```
+   No redeploy is required after `wrangler secret put`; the endpoint answers `503` until the secret exists. (`ci-deploy.yml` does not sync this secret — it is a one-time manual step that survives later deploys.)
+4. **Enable Actions pull requests.** Repository **Settings → Actions → General → Workflow permissions** → check **"Allow GitHub Actions to create and approve pull requests"**. Without it the weekly job fails at `gh pr create` (`pr_failed`).
+5. **Confirm the repository-level secrets** that the weekly job reads (none is new): `GEMINI_API_KEY` (**required**; the preflight skips the run and names it when empty) and, optionally, `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` (already set for Step 5; used to read `dispatch_bounces` — absent them the run notes `bounce source skipped`).
+6. **Optional variable:** repository variable `GEMINI_CONTACTS_MODEL` if you need a different free-tier flash model than the script default (`gemini-3.8-flash`).
+7. **First run — dry run.** Actions → **Agency Contacts Refresh** → *Run workflow* → mode `dry-run`. Read the job Summary (candidate list + outcomes); nothing is written. Then run mode `refresh` to confirm the PR path. *(With the registry at `[]` there are 0 candidates and the run is a no-op — expected until rows are seeded.)*
+8. **Seed the registry (optional, separate PR).** Add offices to `data/agency-contacts.json` with `"status": "unverified"` and their `contactPageUrl` (or `"active"` with a verified source quote), `pnpm contacts:build`, and merge. The next run checks them and proposes PRs for any confirmed address.
+9. **Ongoing (only when a change is proposed):** review the auto PR (Old / New / Source / Quote) and tap **Merge** or close it. Nothing auto-merges and no further setup is needed for that run.
 
 ### 1. Weekly refresh (`.github/workflows/agency-contacts.yml`)
 - Runs **weekly on Mondays 03:17 UTC (~11:17 PHT)** and on manual `workflow_dispatch` with a `dry-run` / `refresh` mode. A run checks at most **20** candidates, sequentially.
