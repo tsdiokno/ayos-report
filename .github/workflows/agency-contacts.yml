@@ -71,11 +71,17 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CONTACTS_STATE_FILE: .cache/agency-contacts-state.json
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Passed via env, never interpolated into the run script (run-shell-injection).
+          REFRESH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'refresh' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           node scripts/build-dispatch-recipients.mjs --check
-          node scripts/refresh-agency-contacts.mjs ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run') && '--dry-run' || '' }}
+          if [ "$REFRESH_MODE" = "dry-run" ]; then
+            node scripts/refresh-agency-contacts.mjs --dry-run
+          else
+            node scripts/refresh-agency-contacts.mjs
+          fi
 
       - name: Save check state
         if: always() && steps.check.outputs.gemini_ready == 'true'
