@@ -60,9 +60,6 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
       const LModule = await import('leaflet');
       const L = LModule.default;
-      // Ensure global L exists for leaflet.markercluster UMD plugin attachment
-      (globalThis as unknown as { L?: typeof L }).L = L;
-      await import('leaflet.markercluster');
 
       if (isCancelled || !mapContainerRef.current) return;
 
@@ -129,8 +126,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       if (!map) return;
 
       const L = (await import('leaflet')).default;
-      (globalThis as unknown as { L?: typeof L }).L = L;
-      await import('leaflet.markercluster');
+      const { MarkerClusterGroup } = await import('leaflet.markercluster');
       if (cancelled || !mapInstanceRef.current) return;
 
       if (clusterGroupRef.current) {
@@ -138,19 +134,16 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         clusterGroupRef.current = null;
       }
 
-      const LeafletWithCluster = L as unknown as typeof L & {
-        markerClusterGroup: (opts?: Record<string, unknown>) => LeafletType.LayerGroup;
-      };
-
-      const clusteredGroup =
-        typeof LeafletWithCluster.markerClusterGroup === 'function'
-          ? LeafletWithCluster.markerClusterGroup({
-              chunkedLoading: true,
-              maxClusterRadius: 48,
-              spiderfyOnMaxZoom: true,
-              showCoverageOnHover: false,
-            })
-          : L.layerGroup();
+      // leaflet.markercluster 2.0 ships types generated against Leaflet 2's three-parameter
+      // `FeatureGroup<M, P, E>`, which does not resolve against @types/leaflet 1.9's
+      // `FeatureGroup<P>`; the runtime group is a Leaflet 1.9 layer, so it is typed through
+      // the Leaflet 1.9 surface this file already uses.
+      const clusteredGroup = new MarkerClusterGroup({
+        chunkedLoading: true,
+        maxClusterRadius: 48,
+        spiderfyOnMaxZoom: true,
+        showCoverageOnHover: false,
+      }) as unknown as LeafletType.LayerGroup;
 
       const pinIcon = createAccentPinIcon(L, 'sm');
       const bounds = L.latLngBounds([]);
