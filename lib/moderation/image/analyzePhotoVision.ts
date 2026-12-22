@@ -19,6 +19,7 @@ import {
 } from '@/lib/moderation/schemas';
 import { ISSUE_CATEGORIES, type IssueCategory, type VisualRoadEnvironment } from '@/lib/types';
 import {
+  GEMINI_API_VERSION,
   GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MEDIA_RESOLUTION,
   GEMINI_VISION_MODEL,
@@ -347,7 +348,7 @@ export async function runSingleCallVisionAnalysis(params: {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION });
     // Gemini enforces the category/environment taxonomy via `responseSchema`, so its system
     // instruction omits the duplicated enum prose that prompt-only providers still need.
     const systemInstruction = buildGeminiSystemInstruction();
