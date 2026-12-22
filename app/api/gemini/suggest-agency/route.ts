@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
-import { GEMINI_MODEL } from '@/lib/constants';
+import { GEMINI_API_VERSION, GEMINI_MODEL } from '@/lib/constants';
 import { deduceAccountableAgency, AGENCIES } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { AgencyId, ISSUE_CATEGORIES, IssueCategory, ReportSeverity } from '@/lib/types';
@@ -114,6 +114,7 @@ export async function POST(req: NextRequest) {
 
     const ai = new GoogleGenAI({
       apiKey,
+      apiVersion: GEMINI_API_VERSION,
       httpOptions: {
         timeout: GEMINI_HTTP_TIMEOUT_MS,
       },

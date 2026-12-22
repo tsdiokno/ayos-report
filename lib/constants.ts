@@ -597,6 +597,11 @@ export const PULL_TO_REFRESH_RESULT_HOLD_MS = 900;
 export const PULL_TO_REFRESH_INDICATOR_OFFSET_PX = 40;
 
 
+// API version passed to the server-side `@google/genai` client. SDK v3 changed the Gemini
+// Developer API default from `v1beta` (v2) to `v1`; the app sends beta-surface request fields
+// (`thinkingConfig.thinkingLevel`, per-part `mediaResolution`) that v2 defaulted to `v1beta`
+// for, so the version is pinned explicitly rather than left to the SDK default.
+export const GEMINI_API_VERSION = 'v1beta';
 // Server-only Gemini model ID (read only in server modules; never expose via NEXT_PUBLIC_*).
 // Override with GEMINI_MODEL in .env.local. Falls back to the previously hardcoded ID.
 export const GEMINI_MODEL = (process.env.GEMINI_MODEL || '').trim() || 'gemini-4-hydrogen';
