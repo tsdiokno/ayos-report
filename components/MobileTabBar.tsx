@@ -12,8 +12,9 @@ interface FloatingDockProps {
   onOpenReportModal: () => void;
   isReadOnly?: boolean;
   /**
-   * Optional controls anchored above the dock's right end (the floating Locate me button and,
-   * on the explore map, the map attribution (i) directly under it).
+   * Optional controls (the floating Locate me button and, on the explore map, the map
+   * attribution (i) directly under it). Anchored above the dock's right end on mobile; pinned
+   * to the viewport's lower-right corner from `sm` up, where the centered dock leaves it free.
    */
   overlay?: React.ReactNode;
 }
@@ -86,9 +87,10 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
           </Button>
         </div>
 
-        {/* Anchored above the dock's right end; never swallows dock taps. */}
+        {/* Above the dock's right end on mobile; the viewport's lower-right from `sm` up, where
+            the centered dock leaves that corner free. Never swallows dock taps. */}
         {overlay && (
-          <div className="absolute bottom-full right-0 mb-3 pointer-events-auto">
+          <div className="absolute bottom-full right-0 mb-3 pointer-events-auto sm:fixed sm:bottom-6 sm:right-6 sm:mb-0">
             {overlay}
           </div>
         )}

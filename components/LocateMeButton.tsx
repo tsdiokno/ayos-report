@@ -15,7 +15,8 @@ interface LocateMeButtonProps {
 }
 
 /**
- * The one-tap fresh device fix, anchored at the upper-right of the navigation dock.
+ * The one-tap fresh device fix, anchored above the navigation dock's right end on mobile and at
+ * the viewport's lower-right on `sm` and up (via the dock's `overlay` slot).
  *
  * Always visible, so locating is never conditional on the current feed preset. A failed fresh
  * fix keeps the anchor the feed is already showing, so the failure is recorded against that
