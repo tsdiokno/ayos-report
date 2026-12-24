@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { LocateFixed } from 'lucide-react';
+import { LocateFixed, RefreshCw } from 'lucide-react';
 import type { NearMeRefreshOutcome, NearMeStatus } from '@/hooks/useExploreFilters';
 import type { NormalizedGeoFilter } from '@/lib/types';
 import { Button } from './Button';
@@ -68,10 +68,11 @@ export const LocateMeButton: React.FC<LocateMeButtonProps> = ({
         aria-label={isLocating ? 'Locating…' : 'Locate me'}
         title={isLocating ? 'Locating…' : 'Locate me'}
       >
-        <LocateFixed
-          aria-hidden="true"
-          className={`w-5 h-5 shrink-0 ${isLocating ? 'animate-spin' : ''}`}
-        />
+        {isLocating ? (
+          <RefreshCw aria-hidden="true" className="w-5 h-5 shrink-0 animate-spin" />
+        ) : (
+          <LocateFixed aria-hidden="true" className="w-5 h-5 shrink-0" />
+        )}
       </Button>
     </div>
   );
