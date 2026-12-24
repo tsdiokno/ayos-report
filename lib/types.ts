@@ -217,6 +217,12 @@ export interface NormalizedGeoFilter {
   radiusKm: number;
   source: 'gps' | 'pin';
   label?: string;
+  /**
+   * Epoch ms when the anchored device fix was retrieved (a live fix, or the `savedAt` of a
+   * restored last-known-location cache). Absent on a hand-dropped pin: a pin was never
+   * "retrieved", so it carries no freshness claim (`lib/nearMeAnchor.ts`).
+   */
+  capturedAt?: number;
 }
 
 export interface SystemConfigLimits {

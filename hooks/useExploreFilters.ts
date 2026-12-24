@@ -62,6 +62,17 @@ export type NearMeStatus =
   | 'denied'
   | 'ready';
 
+/**
+ * The answer a gesture-driven fresh fix (`refreshNearMeLocation`) gives its caller: every
+ * `requestDevicePosition` outcome, plus the three states that end before a fix is attempted
+ * (`blocked` browser, explanation `sheet` opened, or `busy` while another fix is in flight).
+ */
+export type NearMeRefreshOutcome =
+  | DevicePositionOutcome
+  | { kind: 'blocked' }
+  | { kind: 'sheet' }
+  | { kind: 'busy' };
+
 /** The feed opens on Near Me; other presets are explicit opt-ins. */
 const DEFAULT_EXPLORE_PRESET: ExplorePreset = 'near_me';
 
@@ -272,14 +283,18 @@ export function useExploreFilters(reports: UrbanReport[]) {
         });
         if (outcome.kind === 'fix') {
           const { lat, lng } = outcome.fix;
-          // Consent is live whenever this fix runs (the flow records it first), so the cache stays
-          // consent-tied; a consent record that goes stale hides it again (`readLastKnownLocation`).
-          saveLastKnownLocation({ lat, lng });
+          // One clock read for both the cache and the geo filter, so the freshness chip and the
+          // stored `savedAt` can never disagree. Consent is live whenever this fix runs (the flow
+          // records it first), so the cache stays consent-tied; a consent record that goes stale
+          // hides it again (`readLastKnownLocation`).
+          const capturedAt = Date.now();
+          saveLastKnownLocation({ lat, lng, capturedAt });
           applyGeoFilter({
             lat,
             lng,
             radiusKm: NEAR_ME_RADIUS_KM,
             source: 'gps',
+            capturedAt,
           });
           return outcome;
         }
@@ -334,15 +349,14 @@ export function useExploreFilters(reports: UrbanReport[]) {
   }, [triggerNativeGeolocation]);
 
   /**
-   * Pull-to-refresh's location half: a gesture-driven fresh fix (`maximumAge: 0`) in the same
-   * document. It runs the same permission × consent decision as `requestNearMeLocation`, so a
-   * blocked browser is reported without a prompt, an unconsented one opens the explanation sheet
-   * from a real gesture, and an already-`granted` permission heals a lost consent record. A failed
-   * fix keeps the geo filter the feed is already showing.
+   * The gesture-driven fresh fix (`maximumAge: 0`) in the same document, shared by pull-to-refresh
+   * and the FilterBar "Locate me" control (`components/FilterBar.tsx`). It runs the same permission
+   * × consent decision as `requestNearMeLocation`, so a blocked browser is reported without a
+   * prompt, an unconsented one opens the explanation sheet from a real gesture, and an
+   * already-`granted` permission heals a lost consent record. A failed fix keeps the geo filter
+   * the feed is already showing, and the caller receives the named outcome so it can say so.
    */
-  const refreshNearMeLocation = useCallback(async (): Promise<
-    DevicePositionOutcome | { kind: 'blocked' } | { kind: 'sheet' } | { kind: 'busy' }
-  > => {
+  const refreshNearMeLocation = useCallback(async (): Promise<NearMeRefreshOutcome> => {
     const permission = await getGeolocationPermissionState();
     if (permission !== 'denied' && permission !== 'unsupported') {
       await hydrateLocationConsent();
@@ -402,6 +416,8 @@ export function useExploreFilters(reports: UrbanReport[]) {
             radiusKm: NEAR_ME_RADIUS_KM,
             source: 'pin',
             label: LAST_KNOWN_LOCATION_LABEL,
+            // The real retrieval time, never "now": the chip must not pass a cache off as live.
+            capturedAt: cached.savedAt,
           });
         }
         triggerNativeGeolocation({ failureStatus: cached ? 'ready' : 'denied' });
@@ -427,6 +443,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
             radiusKm: NEAR_ME_RADIUS_KM,
             source: 'pin',
             label: LAST_KNOWN_LOCATION_LABEL,
+            capturedAt: cached.savedAt,
           });
           logNearMeStartup({
             permission,

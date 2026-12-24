@@ -346,6 +346,8 @@ export default function HomePage() {
               onClearGeoFilter={explore.handleClearGeoFilter}
               onOpenPinModal={() => setIsDropPinModalOpen(true)}
               savedCount={explore.savedCount}
+              nearMeStatus={explore.nearMeStatus}
+              onLocateMe={explore.refreshNearMeLocation}
               searchQuery={explore.searchQuery}
               setSearchQuery={explore.setSearchQuery}
               selectedRegion={explore.selectedRegion}

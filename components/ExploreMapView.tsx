@@ -39,6 +39,21 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   const [mapInstance, setMapInstance] = useState<LeafletType.Map | null>(null);
   const [detailsReport, setDetailsReport] = useState<UrbanReport | null>(null);
 
+  // A geo filter's presence (not its identity) decides whether the map instance exists: an anchor
+  // move within the same filter recenters the live map below instead of tearing it down and
+  // refetching every tile on each fresh fix.
+  const hasGeoFilter = geoFilter !== null;
+  const anchorLat = geoFilter?.lat;
+  const anchorLng = geoFilter?.lng;
+  const anchorCapturedAt = geoFilter?.capturedAt;
+
+  // Latest filter for the init effect to read once per map creation, without re-running on every
+  // anchor move.
+  const geoFilterRef = useRef(geoFilter);
+  useEffect(() => {
+    geoFilterRef.current = geoFilter;
+  }, [geoFilter]);
+
   useEffect(() => {
     let isCancelled = false;
     let detachGestures: (() => void) | null = null;
@@ -51,8 +66,9 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
       if (isCancelled || !mapContainerRef.current) return;
 
-      const startCenter: [number, number] = geoFilter
-        ? [geoFilter.lat, geoFilter.lng]
+      const initialGeo = geoFilterRef.current;
+      const startCenter: [number, number] = initialGeo
+        ? [initialGeo.lat, initialGeo.lng]
         : [DEFAULT_PH_COORDS.lat, DEFAULT_PH_COORDS.lng];
 
       const gesturePolicy = resolveMapGesturePolicy('explore');
@@ -60,7 +76,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         // Carries the shared zoom ceiling plus the full-viewport gesture policy.
         ...toMapOptions(gesturePolicy),
         center: startCenter,
-        zoom: geoFilter ? 13 : 11,
+        zoom: initialGeo ? 13 : 11,
         // The top of the viewport is the overlaid header + filter chrome, so the default
         // top-left zoom control would sit underneath it. Placed bottom-right instead.
         zoomControl: false,
@@ -104,7 +120,17 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       }
       setMapInstance(null);
     };
-  }, [geoFilter]);
+  }, [hasGeoFilter]);
+
+  // Center on the anchor whenever it moves or is freshly retrieved. `anchorCapturedAt` is in the
+  // dependency list on purpose: a fresh fix at the same coordinates must still recenter after the
+  // citizen panned away (tapping "Locate me" returns the map to them).
+  useEffect(() => {
+    if (!mapInstance || !hasGeoFilter || anchorLat === undefined || anchorLng === undefined) return;
+    mapInstance.setView([anchorLat, anchorLng], Math.max(mapInstance.getZoom(), 13), {
+      animate: false,
+    });
+  }, [mapInstance, hasGeoFilter, anchorLat, anchorLng, anchorCapturedAt]);
 
   useEffect(() => {
     if (!mapInstance) return;
@@ -116,8 +142,8 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
       const L = (await import('leaflet')).default;
       const { MarkerClusterGroup } = await import('leaflet.markercluster');
-      // The map can be torn down while the imports resolve (a geoFilter change recreates it,
-      // and an unmount removes it). `map.remove()` empties Leaflet's panes, so adding a layer
+      // The map can be torn down while the imports resolve (a filter appearance or clear recreates
+      // it, and an unmount removes it). `map.remove()` empties Leaflet's panes, so adding a layer
       // to that stale map throws inside Leaflet — the map must still be the live instance.
       if (cancelled || mapInstanceRef.current !== map) return;
 
@@ -175,7 +201,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       }
       clusterGroupRef.current = clusterGroup;
 
-      if (items.length > 0 && bounds.isValid() && !geoFilter) {
+      if (items.length > 0 && bounds.isValid() && !hasGeoFilter) {
         map.fitBounds(bounds.pad(0.15), { maxZoom: 14, animate: false });
       }
     }
@@ -185,7 +211,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [mapInstance, items, geoFilter]);
+  }, [mapInstance, items, hasGeoFilter]);
 
   return (
     // `-z-10` inside the page's map-view stacking context keeps the map behind the filter bar,

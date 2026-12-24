@@ -10,8 +10,10 @@ import {
   Compass,
   ChevronDown,
   Map as MapIcon,
+  RefreshCw,
 } from 'lucide-react';
 import { useJurisdictionOptions } from '@/hooks/useJurisdictionOptions';
+import type { NearMeRefreshOutcome, NearMeStatus } from '@/hooks/useExploreFilters';
 import {
   DateRangePreset,
   ExplorePreset,
@@ -27,6 +29,7 @@ import {
 } from '@/lib/filterPresets';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
+import { NearMeAnchorChip } from './NearMeAnchorChip';
 
 const FilterDrawerModal = dynamic(
   () => import('./filter/FilterDrawerModal').then((m) => m.FilterDrawerModal),
@@ -50,6 +53,10 @@ interface FilterBarProps {
   onClearGeoFilter: () => void;
   onOpenPinModal: () => void;
   savedCount: number;
+  /** Near Me's live status, so the Locate me control can show its in-flight state. */
+  nearMeStatus: NearMeStatus;
+  /** One-tap fresh consent/GPS check (`refreshNearMeLocation`); shared by the map and list views. */
+  onLocateMe: () => Promise<NearMeRefreshOutcome>;
 
   searchQuery: string;
   setSearchQuery: (query: string) => void;
@@ -93,6 +100,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onClearGeoFilter,
   onOpenPinModal,
   savedCount,
+  nearMeStatus,
+  onLocateMe,
   searchQuery,
   setSearchQuery,
   selectedRegion,
@@ -131,6 +140,31 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const [isSavePresetOpen, setIsSavePresetOpen] = useState(false);
   const [isDeletePresetOpen, setIsDeletePresetOpen] = useState(false);
   const [isDraftVisible, setIsDraftVisible] = useState(false);
+
+  // Near Me's anchor row: the freshness chip plus the one-tap "Locate me" control. A failed fresh
+  // fix keeps the current anchor, so the failure is recorded against that anchor's identity and
+  // clears itself as soon as a successful fix replaces it (new `capturedAt` → new identity).
+  const anchorIdentity = geoFilter
+    ? `${geoFilter.lat},${geoFilter.lng},${geoFilter.capturedAt ?? ''}`
+    : null;
+  const [failedAnchorIdentity, setFailedAnchorIdentity] = useState<string | null>(null);
+  const showLocateFailed =
+    failedAnchorIdentity !== null && failedAnchorIdentity === anchorIdentity;
+  const isLocating = nearMeStatus === 'locating';
+
+  const handleLocateMe = async () => {
+    setFailedAnchorIdentity(null);
+    const outcome = await onLocateMe();
+    if (
+      outcome.kind === 'denied' ||
+      outcome.kind === 'unavailable' ||
+      outcome.kind === 'timeout' ||
+      outcome.kind === 'unsupported' ||
+      outcome.kind === 'blocked'
+    ) {
+      setFailedAnchorIdentity(anchorIdentity);
+    }
+  };
 
   // Cascading Region → Province → City → Barangay options from the PSGC catalog (the same
   // dataset the pin resolver reads). Loaded when the drawer opens, or earlier when a saved view
@@ -286,9 +320,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           )}
         </div>
 
-        {/* Quiet Count Footer */}
-        <div className="flex items-center gap-3 min-w-0 text-xs text-stone-500 pt-1.5 border-t border-stone-200/70">
-          <div>
+        {/* Quiet Count Footer: one row — Near Me's freshness chip, the report count, Clear filters,
+            and (far right) the one-tap "Locate me" control. Rendered once here, so the map and
+            list views share the same controls. */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 text-xs text-stone-500 pt-1.5 border-t border-stone-200/70">
+          {activePreset === 'near_me' && geoFilter && <NearMeAnchorChip geoFilter={geoFilter} />}
+
+          <div className="min-w-0 truncate">
             <strong className="text-stone-950 font-bold tabular-nums">{totalFilteredCount}</strong>
             <span> {totalFilteredCount === 1 ? 'report' : 'reports'} shown</span>
           </div>
@@ -298,13 +336,38 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               variant="link"
               size="inline"
               onClick={onClearAllFilters}
-              className="text-stone-700 font-bold filter-control-text gap-1"
+              className="text-stone-700 font-bold filter-control-text gap-1 shrink-0"
             >
               <X className="w-3.5 h-3.5" />
               <span>Clear filters</span>
             </Button>
           )}
+
+          {activePreset === 'near_me' && geoFilter && (
+            <Button
+              variant="subtle"
+              size="xs"
+              onClick={() => void handleLocateMe()}
+              disabled={isLocating}
+              aria-busy={isLocating}
+              className="ml-auto shrink-0 whitespace-nowrap filter-control-text"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={`w-3.5 h-3.5 shrink-0 ${isLocating ? 'animate-spin' : ''}`}
+              />
+              <span>{isLocating ? 'Locating…' : 'Locate me'}</span>
+            </Button>
+          )}
         </div>
+
+        {/* A failed fresh fix keeps the current anchor, so the failure is a quiet line under the
+            row and clears itself once a successful fix replaces the anchor. */}
+        {showLocateFailed && (
+          <span role="status" className="text-[11px] text-stone-600">
+            Couldn&apos;t update location
+          </span>
+        )}
       </SurfaceCard>
 
       {/* Secondary Granular Filters Drawer Modal */}

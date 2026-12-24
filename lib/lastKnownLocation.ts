@@ -29,8 +29,12 @@ interface StoredLastKnownLocation extends LastKnownLocation {
   consentVersion: number;
 }
 
-/** Remembers a fresh device fix (called only after the fix itself succeeded). */
-export function saveLastKnownLocation(fix: { lat: number; lng: number }): void {
+/**
+ * Remembers a fresh device fix (called only after the fix itself succeeded). `capturedAt` lets
+ * the caller hand over the timestamp it also attaches to the geo filter, so the cache age and
+ * the freshness chip read the same clock value.
+ */
+export function saveLastKnownLocation(fix: { lat: number; lng: number; capturedAt?: number }): void {
   if (typeof window === 'undefined') return;
   if (!Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) return;
   if (!hasLocationConsent()) return;
@@ -40,7 +44,7 @@ export function saveLastKnownLocation(fix: { lat: number; lng: number }): void {
       JSON.stringify({
         lat: fix.lat,
         lng: fix.lng,
-        savedAt: Date.now(),
+        savedAt: fix.capturedAt ?? Date.now(),
         consentVersion: LOCATION_CONSENT_VERSION,
       } satisfies StoredLastKnownLocation)
     );

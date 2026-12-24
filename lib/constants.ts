@@ -573,6 +573,12 @@ export const GEOLOCATION_PERMISSION_QUERY_TIMEOUT_MS = 750;
 // neighborhood, old enough that clearing the filter to re-ask is obvious.
 export const LAST_KNOWN_LOCATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+// Near Me's anchor freshness chip (`components/NearMeAnchorChip.tsx`): the age text re-reads the
+// clock on this cadence (text only — it never calls geolocation), and an anchor older than the
+// stale bound switches the chip to its warning tone so an old fix is never read as live.
+export const NEAR_ME_ANCHOR_TICK_MS = 60_000;
+export const NEAR_ME_ANCHOR_STALE_MS = 30 * 60 * 1000;
+
 // One-shot device GPS fix (`requestDevicePosition` in `lib/photoMetadata.ts`). The defaults are the
 // photo/pin budget; Near Me passes cheaper options (no high-accuracy GPS), because a neighborhood
 // radius is all the feed needs.
