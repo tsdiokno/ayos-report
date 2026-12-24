@@ -11,7 +11,10 @@ interface FloatingDockProps {
   setCurrentTab: (tab: PrimaryNavTab) => void;
   onOpenReportModal: () => void;
   isReadOnly?: boolean;
-  /** Optional control anchored at the dock's upper-right (the floating Locate me button). */
+  /**
+   * Optional controls anchored above the dock's right end (the floating Locate me button and,
+   * on the explore map, the map attribution (i) directly under it).
+   */
   overlay?: React.ReactNode;
 }
 
@@ -42,15 +45,15 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
       aria-label="Primary Navigation Dock"
       className="fixed bottom-4 sm:bottom-6 inset-x-0 z-40 px-3 flex justify-center pointer-events-none select-none"
     >
-      <div className="relative max-w-full">
-        <div className="pointer-events-auto max-w-full neu-well backdrop-blur-md rounded-full shadow-2xl p-1.5 flex items-center gap-1.5 sm:gap-2">
+      <div className="relative w-full sm:w-auto max-w-full">
+        <div className="pointer-events-auto w-full sm:w-auto max-w-full neu-well backdrop-blur-md rounded-full shadow-2xl p-1.5 flex items-center gap-1.5 sm:gap-2">
           {/* Tab 1: Explore */}
           <Button
             variant="segment"
             size="md"
             active={currentTab === 'explore'}
             onClick={() => handleSelectTab('explore')}
-            className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
+            className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap flex-1 sm:flex-none"
             aria-current={currentTab === 'explore' ? 'page' : undefined}
           >
             <Compass className={`w-4 h-4 shrink-0 ${currentTab === 'explore' ? 'text-stone-950' : 'text-stone-500'}`} />
@@ -75,7 +78,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
             size="md"
             active={currentTab === 'activity'}
             onClick={() => handleSelectTab('activity')}
-            className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
+            className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap flex-1 sm:flex-none"
             aria-current={currentTab === 'activity' ? 'page' : undefined}
           >
             <ClipboardList className={`w-4 h-4 shrink-0 ${currentTab === 'activity' ? 'text-stone-950' : 'text-stone-500'}`} />

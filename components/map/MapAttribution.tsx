@@ -10,6 +10,14 @@ interface MapAttributionProps {
   attribution: string;
   /** Optional deep link (e.g. the pin's OpenStreetMap URL) rendered under the credits. */
   detailsHref?: string;
+  /**
+   * `corner` anchors itself bottom-left (the default for maps mounted in a card); `inline`
+   * drops the corner anchor so a parent stack (the navigation dock overlay) owns the placement,
+   * and opens the credits panel left-aligned so it cannot overflow the right edge.
+   */
+  position?: 'corner' | 'inline';
+  /** Button size. `md` matches the dock's Locate me control (44 px). Default `sm`. */
+  size?: 'sm' | 'md';
   /** Positioning utilities; the wrapper already owns `absolute`, a default corner and a z index. */
   className?: string;
 }
@@ -28,6 +36,8 @@ interface MapAttributionProps {
 export const MapAttribution: React.FC<MapAttributionProps> = ({
   attribution,
   detailsHref,
+  position = 'corner',
+  size = 'sm',
   className,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -58,10 +68,16 @@ export const MapAttribution: React.FC<MapAttributionProps> = ({
   }, [isOpen]);
 
   return (
-    <div ref={rootRef} className={cn('absolute bottom-3 left-3 z-[400]', className)}>
+    <div
+      ref={rootRef}
+      className={cn(
+        position === 'inline' ? 'relative' : 'absolute bottom-3 left-3 z-[400]',
+        className
+      )}
+    >
       <Button
         variant="subtle"
-        size="icon-sm"
+        size={size === 'md' ? 'icon-md' : 'icon-sm'}
         active={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
         aria-label="Map attribution"
@@ -71,7 +87,7 @@ export const MapAttribution: React.FC<MapAttributionProps> = ({
         title="Map attribution"
         className="text-stone-700"
       >
-        <Info className="w-4 h-4" />
+        <Info className={size === 'md' ? 'w-5 h-5' : 'w-4 h-4'} />
       </Button>
 
       {isOpen && (
@@ -79,7 +95,10 @@ export const MapAttribution: React.FC<MapAttributionProps> = ({
           id={panelId}
           role="dialog"
           aria-label="Map attribution"
-          className="absolute bottom-full left-0 mb-2 w-max max-w-[min(18rem,calc(100vw-2rem))] bg-stone-50 border border-stone-200 rounded-modal squircle shadow-lg px-3 py-2 text-[10px] font-semibold text-stone-700 leading-snug space-y-1"
+          className={cn(
+            'absolute bottom-full mb-2 w-max max-w-[min(18rem,calc(100vw-2rem))] bg-stone-50 border border-stone-200 rounded-modal squircle shadow-lg px-3 py-2 text-[10px] font-semibold text-stone-700 leading-snug space-y-1',
+            position === 'inline' ? 'right-0' : 'left-0'
+          )}
         >
           <p>{attribution}</p>
           {detailsHref && (

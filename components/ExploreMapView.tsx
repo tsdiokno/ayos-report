@@ -16,7 +16,6 @@ import {
 import { DEFAULT_PH_COORDS } from '@/lib/constants';
 import { isDeviceLocationAnchor } from '@/lib/nearMeAnchor';
 import { createCivicPinIcon } from './map/civicIcons';
-import { MapAttribution } from './map/MapAttribution';
 
 const ReportDetailsModal = dynamic(
   () => import('./ReportDetailsModal').then((m) => m.ReportDetailsModal),
@@ -27,12 +26,18 @@ interface ExploreMapViewProps {
   items: { report: UrbanReport; distanceKm?: number }[];
   geoFilter: NormalizedGeoFilter | null;
   onSelectAgency?: (agencyId: string) => void;
+  /**
+   * Reports the active basemap's attribution (or `null` when the map unmounts) so the
+   * navigation dock overlay can render the (i) under the Locate me control.
+   */
+  onAttributionChange?: (attribution: string | null) => void;
 }
 
 export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   items,
   geoFilter,
   onSelectAgency,
+  onAttributionChange,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -43,8 +48,11 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   // Mirrors mapInstanceRef in state so the marker effect re-runs once the async map init completes.
   const [mapInstance, setMapInstance] = useState<LeafletType.Map | null>(null);
   const [detailsReport, setDetailsReport] = useState<UrbanReport | null>(null);
-  // The active basemap's attribution, from the tile-layer seam; the compact (i) renders it.
-  const [attribution, setAttribution] = useState<string | null>(null);
+  // Latest attribution callback for the init effect, without re-running it on every render.
+  const onAttributionChangeRef = useRef(onAttributionChange);
+  useEffect(() => {
+    onAttributionChangeRef.current = onAttributionChange;
+  }, [onAttributionChange]);
 
   // A geo filter's presence (not its identity) decides whether the map instance exists: an anchor
   // move within the same filter recenters the live map below instead of tearing it down and
@@ -97,7 +105,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         map.remove();
         return;
       }
-      setAttribution(activeAttribution);
+      onAttributionChangeRef.current?.(activeAttribution);
 
       // The full-viewport explore surface owns its gestures, so this seam resolves to a no-op;
       // it stays wired so every map is created through the same path.
@@ -129,7 +137,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         currentLocationLayerRef.current = null;
       }
       setMapInstance(null);
-      setAttribution(null);
+      onAttributionChangeRef.current?.(null);
     };
   }, [hasGeoFilter]);
 
@@ -263,8 +271,6 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
     // tips and banners while still painting above the app background.
     <div ref={wrapperRef} className="fixed inset-0 -z-10 pointer-events-auto">
       <div ref={mapContainerRef} className="w-full h-full z-0" />
-
-      {attribution && <MapAttribution attribution={attribution} />}
 
       {detailsReport && (
         <ReportDetailsModal

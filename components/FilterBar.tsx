@@ -201,7 +201,13 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
   return (
     <>
-      <SurfaceCard as="section" padding="sm" aria-label="Explore Reports Omnibar" className="transition-all space-y-3">
+      <SurfaceCard
+        as="section"
+        padding="sm"
+        variant="floating"
+        aria-label="Explore Reports Omnibar"
+        className="transition-all space-y-3"
+      >
         {/* Row 1: Preset View Select + Filters Button */}
         <div className="flex items-center justify-between gap-2">
           <div className="relative flex-1 min-w-0">

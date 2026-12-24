@@ -7,6 +7,7 @@ import { FloatingDock, PrimaryNavTab } from '@/components/MobileTabBar';
 import { ReportCard } from '@/components/ReportCard';
 import { FilterBar } from '@/components/FilterBar';
 import { LocateMeButton } from '@/components/LocateMeButton';
+import { MapAttribution } from '@/components/map/MapAttribution';
 import { ExploreEmptyState } from '@/components/ExploreEmptyState';
 import { InstallAppBanner } from '@/components/InstallAppBanner';
 import { FeedTipNote } from '@/components/FeedTipNote';
@@ -111,6 +112,8 @@ export default function HomePage() {
   // Bumped by a `ViewErrorBoundary` retry: the new key rebuilds the lazy view, which re-runs the
   // import that failed (React.lazy would otherwise rethrow the cached rejection forever).
   const [viewAttempt, setViewAttempt] = useState(0);
+  // The explore map's basemap attribution, shown as the (i) under the dock's Locate me button.
+  const [mapAttribution, setMapAttribution] = useState<string | null>(null);
   const handleRetryView = () => setViewAttempt((attempt) => attempt + 1);
 
   const systemStatus = useSystemStatus();
@@ -416,6 +419,7 @@ export default function HomePage() {
                           explore.setSelectedAgency(agencyId);
                           setViewMode('list');
                         },
+                        onAttributionChange: setMapAttribution,
                       }}
                     />
                   ) : (
@@ -485,11 +489,16 @@ export default function HomePage() {
         onOpenReportModal={openReportModal}
         isReadOnly={!systemStatus.canSubmit}
         overlay={
-          <LocateMeButton
-            nearMeStatus={explore.nearMeStatus}
-            onLocateMe={explore.refreshNearMeLocation}
-            geoFilter={explore.geoFilter}
-          />
+          <div className="flex flex-col items-end gap-1.5">
+            <LocateMeButton
+              nearMeStatus={explore.nearMeStatus}
+              onLocateMe={explore.refreshNearMeLocation}
+              geoFilter={explore.geoFilter}
+            />
+            {mapAttribution && (
+              <MapAttribution attribution={mapAttribution} position="inline" size="md" />
+            )}
+          </div>
         }
       />
 

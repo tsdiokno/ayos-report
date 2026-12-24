@@ -641,6 +641,10 @@ const SURFACE_CARD_BASE =
 /** `SurfaceCard` defaults to squircle corners; the report card is the one shell that opts out. */
 const SURFACE_CARD_SQUIRCLE = `${SURFACE_CARD_BASE} squircle`;
 
+/** The `floating` variant: the same card with its radius and full border on phones too. */
+const FLOATING_SURFACE_CARD_BASE =
+  'w-full bg-stone-50 rounded-xl overflow-hidden shadow-2xs border border-stone-200';
+
 /**
  * `ReportCard` renders its photo at `aspect-[4/3]` until the image's `onLoad` measures it
  * and switches to `aspect-[3/4]` for a portrait capture. The photo is `loading="lazy"`, so
@@ -738,13 +742,16 @@ test.describe('surface cards (mobile)', () => {
   test('feed/list-shell@mobile', async ({ page }) => {
     await openExploreFeed(page);
     const shell = page.getByRole('region', { name: 'Explore Reports Omnibar' });
-    await expectClassSet(shell, `${SURFACE_CARD_SQUIRCLE} transition-all p-3.5 sm:p-4 space-y-3`);
+    await expectClassSet(
+      shell,
+      `${FLOATING_SURFACE_CARD_BASE} squircle transition-all p-3.5 sm:p-4 space-y-3`
+    );
 
-    // The edge-to-edge treatment no desktop screenshot can see: side borders and the
-    // radius are gone, the top border stays.
+    // The omnibar is the one `floating` card: the radius and the full border survive on
+    // phones instead of the edge-to-edge treatment every other card keeps.
     await expect(shell).toHaveCSS('border-top-width', '1px');
-    await expect(shell).toHaveCSS('border-left-width', '0px');
-    await expect(shell).toHaveCSS('border-top-left-radius', '0px');
+    await expect(shell).toHaveCSS('border-left-width', '1px');
+    await expect(shell).toHaveCSS('border-top-left-radius', '12px');
 
     // The Map toggle lives inside the shell, so its pressed state is reachable from here
     // without opening a sheet. The default view is the list, so Map starts unpressed.
