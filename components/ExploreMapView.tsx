@@ -116,7 +116,10 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
 
       const L = (await import('leaflet')).default;
       const { MarkerClusterGroup } = await import('leaflet.markercluster');
-      if (cancelled || !mapInstanceRef.current) return;
+      // The map can be torn down while the imports resolve (a geoFilter change recreates it,
+      // and an unmount removes it). `map.remove()` empties Leaflet's panes, so adding a layer
+      // to that stale map throws inside Leaflet — the map must still be the live instance.
+      if (cancelled || mapInstanceRef.current !== map) return;
 
       if (clusterGroupRef.current) {
         map.removeLayer(clusterGroupRef.current);
@@ -160,6 +163,9 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       try {
         clusterGroup.addTo(map);
       } catch (err) {
+        // A map that died during the await is not a clustering failure: skip instead of
+        // falling back onto a map whose panes are gone.
+        if (mapInstanceRef.current !== map) return;
         console.warn('[map] marker clustering unavailable; showing plain pins:', err);
         clusterGroup = L.layerGroup();
         for (const marker of markers) {

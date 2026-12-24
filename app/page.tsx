@@ -230,6 +230,16 @@ export default function HomePage() {
     setIsUploadOpen(true);
   };
 
+  /**
+   * Direct-open entry for the dock's main "+" button: the composer mounts first and the citizen
+   * picks from its own "Take Photo" / "Choose Photo" inputs, instead of the native picker opening
+   * ahead of any sheet.
+   */
+  const openReportModal = () => {
+    void loadUploadModal();
+    setIsUploadOpen(true);
+  };
+
   const closeReportComposer = () => {
     setIsUploadOpen(false);
     setInitialPhotoFile(null);
@@ -470,7 +480,7 @@ export default function HomePage() {
       <FloatingDock
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
-        onOpenReportModal={() => void openReportComposer()}
+        onOpenReportModal={openReportModal}
         isReadOnly={!systemStatus.canSubmit}
       />
 
