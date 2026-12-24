@@ -210,7 +210,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       currentLocationLayerRef.current.update(fix);
       return;
     }
-    const created = createCurrentLocationLayer(L, fix);
+    const created = createCurrentLocationLayer(L, map, fix);
     created.layer.addTo(map);
     currentLocationLayerRef.current = created;
   }, []);

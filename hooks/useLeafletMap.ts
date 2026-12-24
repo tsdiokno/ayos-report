@@ -5,6 +5,7 @@ import {
   CURRENT_LOCATION_HALO_FALLBACK_METERS,
   CURRENT_LOCATION_HALO_MAX_METERS,
   CURRENT_LOCATION_HALO_MIN_METERS,
+  CURRENT_LOCATION_PANE_Z_INDEX,
   MAP_GESTURE_TOUCH_PAN_TOLERANCE_PX,
   MAP_MAX_ZOOM,
   MAP_PIN_COLORS,
@@ -157,10 +158,12 @@ export interface CurrentLocationPoint {
 }
 
 /**
- * The current-location marker every map surface shares: an app-orange dot with a white outline and
- * soft shadow (styled in `app/globals.css`) over a translucent app-orange halo sized from the
- * device's broadcasted accuracy. The returned handle keeps both layers alive so a fresh fix moves
- * them in place instead of rebuilding the marker.
+ * The current-location marker every map surface shares: an app-orange dot with a theme-surface
+ * outline and soft shadow (styled in `app/globals.css`) over a translucent app-orange halo sized
+ * from the device's broadcasted accuracy. Both layers live in their own pane above the report
+ * pins (see `CURRENT_LOCATION_PANE_Z_INDEX`), so no pin or cluster can cover the device dot. The
+ * returned handle keeps both layers alive so a fresh fix moves them in place instead of rebuilding
+ * the marker.
  */
 export interface CurrentLocationLayer {
   /** Add this group to the map, and remove it when the location no longer applies. */
@@ -170,6 +173,19 @@ export interface CurrentLocationLayer {
 }
 
 const CURRENT_LOCATION_PIN_PX = 16;
+const CURRENT_LOCATION_PANE_NAME = 'current-location';
+
+/**
+ * The pane the device marker and its halo are drawn in: created once per map above the report-pin
+ * pane (600) and the tooltip pane (650), below popups (700), so pins passing over the citizen never
+ * hide where they are. Leaflet's own panes are created at map init, this one on first use.
+ */
+function resolveCurrentLocationPane(map: LeafletType.Map): string {
+  const pane =
+    map.getPane(CURRENT_LOCATION_PANE_NAME) ?? map.createPane(CURRENT_LOCATION_PANE_NAME);
+  pane.style.zIndex = String(CURRENT_LOCATION_PANE_Z_INDEX);
+  return CURRENT_LOCATION_PANE_NAME;
+}
 
 /** Clamps the broadcasted accuracy into the halo bounds; a missing reading gets the fallback. */
 function resolveCurrentLocationHaloMeters(accuracyMeters?: number): number {
@@ -188,10 +204,12 @@ function resolveCurrentLocationHaloMeters(accuracyMeters?: number): number {
 
 export function createCurrentLocationLayer(
   L: typeof LeafletType,
+  map: LeafletType.Map,
   point: CurrentLocationPoint
 ): CurrentLocationLayer {
   const group = L.layerGroup();
   const latLng: LeafletType.LatLngExpression = [point.lat, point.lng];
+  const pane = resolveCurrentLocationPane(map);
 
   const halo = L.circle(latLng, {
     radius: resolveCurrentLocationHaloMeters(point.accuracyMeters),
@@ -200,6 +218,7 @@ export function createCurrentLocationLayer(
     weight: 1,
     fillColor: MAP_PIN_COLORS.accent,
     fillOpacity: 0.16,
+    pane,
     interactive: false,
   });
 
@@ -210,6 +229,7 @@ export function createCurrentLocationLayer(
       iconSize: [CURRENT_LOCATION_PIN_PX, CURRENT_LOCATION_PIN_PX],
       iconAnchor: [CURRENT_LOCATION_PIN_PX / 2, CURRENT_LOCATION_PIN_PX / 2],
     }),
+    pane,
     interactive: false,
     keyboard: false,
   });

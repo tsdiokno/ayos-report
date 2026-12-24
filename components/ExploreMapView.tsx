@@ -175,7 +175,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
     let cancelled = false;
     void import('leaflet').then((LModule) => {
       if (cancelled || mapInstanceRef.current !== mapInstance) return;
-      const created = createCurrentLocationLayer(LModule.default, point);
+      const created = createCurrentLocationLayer(LModule.default, mapInstance, point);
       created.layer.addTo(mapInstance);
       currentLocationLayerRef.current = created;
     });

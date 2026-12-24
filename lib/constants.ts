@@ -35,6 +35,11 @@ export const CURRENT_LOCATION_HALO_FALLBACK_METERS = 40;
 export const CURRENT_LOCATION_HALO_MIN_METERS = 15;
 export const CURRENT_LOCATION_HALO_MAX_METERS = 5_000;
 
+// The device marker lives in its own Leaflet pane above the report-pin and cluster pane (600) and
+// the tooltip pane (650), below popups (700), so a pin passing over the citizen never hides where
+// they are.
+export const CURRENT_LOCATION_PANE_Z_INDEX = 680;
+
 // Cooperative map gestures (`hooks/useLeafletMap.ts`). The hint is transient guidance, not a
 // standing banner: it appears on the blocked gesture itself and clears on its own.
 export const MAP_GESTURE_HINT_VISIBLE_MS = 1500;

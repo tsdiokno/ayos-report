@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Megaphone, BarChart3, Building2, Download, Heart, HelpCircle } from 'lucide-react';
+import { BarChart3, Building2, Download, Heart, HelpCircle } from 'lucide-react';
 import { PrimaryNavTab } from './MobileTabBar';
 import { Button } from './Button';
 import { APP_NAME } from '@/lib/brand';
@@ -65,9 +65,6 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="w-full bg-stone-50 border-b border-stone-200 relative z-30">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-xl bg-yellow-400 text-white flex items-center justify-center font-black shadow-xs rotate-[-3deg]">
-            <Megaphone className="w-4 h-4 stroke-[2.5]" />
-          </div>
           <Button
             variant="link"
             size="inline"

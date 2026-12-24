@@ -320,11 +320,11 @@
 
   /*
    * Braun Accent civic pin shell for the default map view (`components/map/civicIcons.ts`):
-   * the circular badge — a cream surface with an ink hairline and soft shadow, the category icon
-   * centred inside, and an accent anchor dot below marking the pinned point. Colours stay on the
-   * app's own pin tokens (`#FAF9F6` surface, `#1C1C1B` ink, `--icon-accent` status accent), not the
-   * handoff demo's white/charcoal literals. No hover styling (a faux hover reads as a stuck state
-   * on touch). `--icon-accent` is set inline per pin from its status.
+   * the circular badge — the theme surface with an ink hairline and soft shadow, the category icon
+   * centred inside, and an accent anchor dot below marking the pinned point. Every colour is an
+   * `@theme` token: the shell reads the theme surface/ink, and the `civic-pin--*` status classes set
+   * `--icon-accent` for the icon's accent strokes and the anchor dot. No hover styling (a faux hover
+   * reads as a stuck state on touch).
    */
   .civic-pin-icon {
     background: transparent !important;
@@ -332,6 +332,7 @@
   }
 
   .civic-pin {
+    --icon-accent: var(--color-accent);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -339,17 +340,29 @@
     height: 45px;
   }
 
+  .civic-pin--open {
+    --icon-accent: var(--color-accent);
+  }
+
+  .civic-pin--in-progress {
+    --icon-accent: var(--color-yellow-600);
+  }
+
+  .civic-pin--fixed {
+    --icon-accent: var(--color-positive);
+  }
+
   .civic-pin__shell {
     width: 36px;
     height: 36px;
     border-radius: 9999px;
-    background-color: #FAF9F6;
-    border: 1px solid rgba(28, 28, 27, 0.14);
-    box-shadow: 0 2px 6px rgba(28, 28, 27, 0.18);
+    background-color: var(--color-stone-50);
+    border: 1px solid rgba(26, 26, 24, 0.14);
+    box-shadow: 0 2px 6px rgba(26, 26, 24, 0.18);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #1C1C1B;
+    color: var(--color-stone-950);
   }
 
   .civic-pin__icon {
@@ -370,13 +383,13 @@
     margin-top: 3px;
     border-radius: 9999px;
     background-color: var(--icon-accent);
-    box-shadow: 0 1px 2px rgba(28, 28, 27, 0.22);
+    box-shadow: 0 1px 2px rgba(26, 26, 24, 0.22);
   }
 
   /*
    * Current-location marker (`createCurrentLocationLayer` in `hooks/useLeafletMap.ts`): an
-   * app-orange dot with a white outline and soft shadow. The translucent accuracy halo is a
-   * Leaflet circle drawn from the same accent, so both halves read as one marker.
+   * app-orange dot with a theme-surface outline and soft shadow. The translucent accuracy halo is
+   * a Leaflet circle drawn from the same accent, so both halves read as one marker.
    */
   .current-location-pin-icon {
     background: transparent !important;
@@ -391,7 +404,7 @@
     box-sizing: border-box;
     border-radius: 9999px;
     background-color: var(--color-accent);
-    border: 3px solid #FFFFFF;
+    border: 3px solid var(--color-stone-50);
     box-shadow: 0 2px 6px rgba(26, 26, 24, 0.35);
   }
 
@@ -405,7 +418,7 @@
   .marker-cluster-small div,
   .marker-cluster-medium div,
   .marker-cluster-large div {
-    background-color: #ed8008 !important;
+    background-color: var(--color-accent) !important;
     color: #ffffff !important;
     font-weight: 800 !important;
     font-size: 12px !important;
