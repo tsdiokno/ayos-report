@@ -111,13 +111,16 @@ export function createAccentPinIcon(L: typeof LeafletType, size: 'sm' | 'md' = '
 }
 
 /**
- * Cooperative gesture handling for every Leaflet map in the app.
+ * Gesture handling for every Leaflet map in the app.
  *
- * Only the gestures that steal page scroll are gated: a bare wheel and a single-finger touch.
- * Mouse drag never competes with scrolling, so it stays on; a coarse-pointer map pans with two
- * fingers instead, because Leaflet's `TouchZoom` handler pans from the pinch midpoint as well as
- * scaling. `ReportPinMap` is the `read-only` surface: a small preview inside a scrolling sheet
- * must never swallow the sheet's scroll.
+ * The default explore map (`explore`) is full-viewport behind the header/filter/dock chrome, so
+ * it owns its gestures outright: standard wheel, drag, pinch and double-click zoom, and
+ * `attachCooperativeGestures` is a no-op for it. Every other surface gates the gestures that
+ * steal page scroll: a bare wheel and a single-finger touch. Mouse drag never competes with
+ * scrolling, so it stays on; a coarse-pointer map pans with two fingers instead, because
+ * Leaflet's `TouchZoom` handler pans from the pinch midpoint as well as scaling. `ReportPinMap`
+ * is the `read-only` surface: a small preview inside a scrolling sheet must never swallow the
+ * sheet's scroll.
  *
  * The wheel gate is a capture-phase listener on the element that *wraps* the Leaflet container.
  * Leaflet binds `wheel` to the container itself, so stopping propagation one level up means an
@@ -137,8 +140,11 @@ export interface MapGesturePolicy {
   dragPan: boolean;
   /** Two-finger pan + pinch. The coarse-pointer substitute for dragPan. */
   touchZoom: boolean;
-  /** `modifier` keeps `scrollWheelZoom` on but requires ⌘/Ctrl for the wheel to reach the map. */
-  wheelZoom: 'off' | 'modifier';
+  /**
+   * `on` is standard wheel zoom (the full-viewport explore map); `modifier` keeps
+   * `scrollWheelZoom` on but requires ⌘/Ctrl for the wheel to reach the map; `off` disables it.
+   */
+  wheelZoom: 'off' | 'modifier' | 'on';
   doubleClickZoom: boolean;
   boxZoom: false;
   keyboard: boolean;
@@ -159,6 +165,20 @@ export function resolveMapGesturePolicy(
   surface: MapGestureSurface,
   coarsePointer: boolean = readCoarsePointer()
 ): MapGesturePolicy {
+  if (surface === 'explore') {
+    // Full-viewport default map: nothing legitimately scrolls behind it, so it gets standard
+    // gestures on every input and `attachCooperativeGestures` resolves to a no-op.
+    return {
+      surface,
+      dragPan: true,
+      touchZoom: true,
+      wheelZoom: 'on',
+      doubleClickZoom: true,
+      boxZoom: false,
+      keyboard: true,
+    };
+  }
+
   if (surface === 'read-only') {
     return {
       surface,
@@ -196,7 +216,7 @@ export function toMapOptions(policy: MapGesturePolicy): LeafletType.MapOptions {
     maxZoom: MAP_MAX_ZOOM,
     dragging: policy.dragPan,
     touchZoom: policy.touchZoom,
-    scrollWheelZoom: policy.wheelZoom === 'modifier',
+    scrollWheelZoom: policy.wheelZoom !== 'off',
     doubleClickZoom: policy.doubleClickZoom,
     boxZoom: policy.boxZoom,
     keyboard: policy.keyboard,

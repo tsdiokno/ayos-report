@@ -98,7 +98,7 @@ export default function HomePage() {
   }, []);
 
   const [currentTab, setCurrentTab] = useState<PrimaryNavTab>('explore');
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('map');
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   // The photo chosen through the native picker before the composer mounts (`lib/photoPicker.ts`).
   const [initialPhotoFile, setInitialPhotoFile] = useState<File | null>(null);
@@ -114,6 +114,14 @@ export default function HomePage() {
 
   const systemStatus = useSystemStatus();
   const explore = useExploreFilters(reports);
+  // The default map view fills the viewport (`ExploreMapView` is a `fixed inset-0` layer behind
+  // the chrome). While it is on screen the flow content stops hit-testing so the map receives
+  // drags/taps, while the header, filter bar and dock stay above it and interactive.
+  const isMapView =
+    currentTab === 'explore' &&
+    viewMode === 'map' &&
+    !explore.isNearMeAwaitingLocation &&
+    explore.filteredItems.length > 0;
   const filterPresets = useFilterPresets();
   const installBanner = useInstallBanner();
   const feedTip = useFeedTipNote();
@@ -284,8 +292,16 @@ export default function HomePage() {
         }
       />
 
-      <main className="max-w-5xl w-full mx-auto px-0 sm:px-6 py-4 sm:py-6 flex-1">
-        <div className="max-w-2xl mx-auto w-full px-3 sm:px-0">
+      <main
+        className={`max-w-5xl w-full mx-auto px-0 sm:px-6 py-4 sm:py-6 flex-1 ${
+          isMapView ? 'relative z-10 pointer-events-none' : ''
+        }`}
+      >
+        <div
+          className={`max-w-2xl mx-auto w-full px-3 sm:px-0 ${
+            isMapView ? 'relative z-30 pointer-events-auto' : ''
+          }`}
+        >
           <InstallAppBanner
             isVisible={installBanner.shouldShowBanner}
             os={installBanner.detectedPlatform.os}
@@ -297,7 +313,11 @@ export default function HomePage() {
           />
         </div>
         {currentTab === 'explore' ? (
-          <div className="max-w-2xl mx-auto w-full space-y-3 sm:space-y-4">
+          <div
+            className={`max-w-2xl mx-auto w-full space-y-3 sm:space-y-4 ${
+              isMapView ? 'relative z-20 pointer-events-auto' : ''
+            }`}
+          >
             {!systemStatus.canSubmit && (
               <div className="px-3 sm:px-0">
                 <AlertBanner

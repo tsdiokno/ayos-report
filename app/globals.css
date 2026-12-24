@@ -318,6 +318,55 @@
       inset -1px -1px 3px rgba(255, 255, 255, 0.1);
   }
 
+  /*
+   * Braun Accent civic pin shell for the default map view (`components/map/civicIcons.ts`).
+   * The teardrop is a rotated square whose sharp corner lands at bottom-centre; the icon
+   * inside is rotated back so it stays upright. No hover styling (a faux hover reads as a
+   * stuck state on touch). `--icon-accent` is set inline per pin from its status.
+   */
+  .civic-pin-icon {
+    background: transparent !important;
+    border: none !important;
+  }
+
+  .civic-pin {
+    position: relative;
+    width: 44px;
+    height: 58px;
+  }
+
+  .civic-pin__shell {
+    position: absolute;
+    left: 50%;
+    top: 28px;
+    width: 40px;
+    height: 40px;
+    margin-left: -20px;
+    margin-top: -20px;
+    border-radius: 50% 50% 50% 0;
+    transform: rotate(-45deg);
+    background-color: #FAF9F6;
+    border: 1.75px solid #1C1C1B;
+    box-shadow: 2px 2px 0 rgba(28, 28, 27, 0.22);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #1C1C1B;
+  }
+
+  .civic-pin__icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transform: rotate(45deg);
+  }
+
+  .civic-pin__icon svg {
+    display: block;
+    width: 21px;
+    height: 21px;
+  }
+
   /* CivicReporter warm-stone theme for leaflet.markercluster */
   .marker-cluster-small,
   .marker-cluster-medium,
