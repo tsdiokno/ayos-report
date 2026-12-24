@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import { ExternalLink } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import type * as LeafletType from 'leaflet';
 import { DEFAULT_PH_COORDS } from '@/lib/constants';
 import {
@@ -13,6 +12,7 @@ import {
 } from '@/hooks/useLeafletMap';
 import { useMapGestureHint } from '@/hooks/useMapGestureHint';
 import { MapGestureHint } from './map/MapGestureHint';
+import { MapAttribution } from './map/MapAttribution';
 
 interface ReportPinMapProps {
   coordinates: { lat: number; lng: number };
@@ -34,6 +34,8 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
   // Transient cooperative-gesture guidance: shown only when the map blocks a page scroll.
   const gestureHint = useMapGestureHint();
+  // The active basemap's attribution, from the tile-layer seam; the compact (i) renders it.
+  const [attribution, setAttribution] = useState<string | null>(null);
 
   useEffect(() => {
     let isCancelled = false;
@@ -57,11 +59,12 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
         attributionControl: false,
       });
 
-      await addConfiguredTileLayer(L, map);
+      const { attribution: activeAttribution } = await addConfiguredTileLayer(L, map);
       if (isCancelled) {
         map.remove();
         return;
       }
+      setAttribution(activeAttribution);
 
       // Attached after the cancel check so a torn-down init never leaves listeners on the wrapper.
       detachGestures = attachCooperativeGestures(map, {
@@ -99,6 +102,7 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
+      setAttribution(null);
     };
   }, [coordinates.lat, coordinates.lng, interactive, gestureHint.onBlocked]);
 
@@ -119,17 +123,13 @@ export const ReportPinMap: React.FC<ReportPinMapProps> = ({
 
       <MapGestureHint message={gestureHint.message} className="left-12 right-2 top-2" />
 
-      {/* Attribution & OpenStreetMap Link */}
-      <a
-        href={osmUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="absolute bottom-2.5 right-2.5 z-[400] px-2 py-1 bg-stone-50/90 text-stone-700 rounded-lg text-[10px] font-bold backdrop-blur-xs flex items-center gap-1 border border-stone-200 shadow-2xs transition-colors"
-        title="View on OpenStreetMap"
-      >
-        <span>OpenStreetMap</span>
-        <ExternalLink className="w-2.5 h-2.5" />
-      </a>
+      {attribution && (
+        <MapAttribution
+          attribution={attribution}
+          detailsHref={osmUrl}
+          className="bottom-2.5 left-2.5 z-[400]"
+        />
+      )}
     </div>
   );
 };

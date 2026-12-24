@@ -15,6 +15,19 @@ import {
 import { detectClientPlatform } from '@/lib/installPlatform';
 
 /**
+ * The configured basemap and the attribution that legally belongs with it. Handed over as one
+ * value so map chrome renders the active provider's credits without re-deciding the priority
+ * order: the Carto vector basemap is a MapLibre `L.Layer` and registers no `getAttribution()` for
+ * Leaflet's own attribution control, so Leaflet cannot answer this question.
+ */
+export interface ConfiguredTileLayer {
+  /** The layer, already added to the map. */
+  layer: LeafletType.Layer;
+  /** The attribution text for whichever basemap won. */
+  attribution: string;
+}
+
+/**
  * Adds the configured Leaflet map layer, in priority order:
  * 1. Optional Protomaps vector `.pmtiles` layer when `NEXT_PUBLIC_PMTILES_URL` is configured.
  * 2. Explicit raster `NEXT_PUBLIC_TILE_URL` override.
@@ -24,18 +37,19 @@ import { detectClientPlatform } from '@/lib/installPlatform';
 export async function addConfiguredTileLayer(
   L: typeof LeafletType,
   map: LeafletType.Map
-): Promise<LeafletType.Layer> {
+): Promise<ConfiguredTileLayer> {
   const pmtilesUrl = (process.env.NEXT_PUBLIC_PMTILES_URL || '').trim();
   if (pmtilesUrl) {
     try {
       const protomaps = await import('protomaps-leaflet');
-      return protomaps
+      const layer = protomaps
         .leafletLayer({
           url: pmtilesUrl,
           flavor: 'light',
           attribution: PROTOMAPS_ATTRIBUTION,
         })
         .addTo(map);
+      return { layer, attribution: PROTOMAPS_ATTRIBUTION };
     } catch (err) {
       console.warn('PMTiles layer failed to initialize, falling back to raster tiles:', err);
     }
@@ -44,10 +58,12 @@ export async function addConfiguredTileLayer(
   const customTileUrl = (process.env.NEXT_PUBLIC_TILE_URL || '').trim();
   if (customTileUrl) {
     const isCarto = customTileUrl.includes('basemaps.cartocdn.com');
-    return L.tileLayer(customTileUrl, {
+    const attribution = isCarto ? CARTO_ATTRIBUTION : OSM_ATTRIBUTION;
+    const layer = L.tileLayer(customTileUrl, {
       maxZoom: MAP_MAX_ZOOM,
-      attribution: isCarto ? CARTO_ATTRIBUTION : OSM_ATTRIBUTION,
+      attribution,
     }).addTo(map);
+    return { layer, attribution };
   }
 
   if (CARTO_VECTOR_STYLE_URL) {
@@ -59,7 +75,8 @@ export async function addConfiguredTileLayer(
       if (!maplibregl.getWorkerUrl()) {
         maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
       }
-      return maplibreGL({ style: CARTO_VECTOR_STYLE_URL }).addTo(map);
+      const layer = maplibreGL({ style: CARTO_VECTOR_STYLE_URL }).addTo(map);
+      return { layer, attribution: CARTO_ATTRIBUTION };
     } catch (err) {
       console.warn('Carto vector basemap failed to initialize, falling back to OSM raster tiles:', err);
     }
@@ -69,10 +86,11 @@ export async function addConfiguredTileLayer(
     );
   }
 
-  return L.tileLayer(OSM_TILE_URL, {
+  const layer = L.tileLayer(OSM_TILE_URL, {
     maxZoom: MAP_MAX_ZOOM,
     attribution: OSM_ATTRIBUTION,
   }).addTo(map);
+  return { layer, attribution: OSM_ATTRIBUTION };
 }
 
 export function createAccentPinIcon(L: typeof LeafletType, size: 'sm' | 'md' = 'md') {

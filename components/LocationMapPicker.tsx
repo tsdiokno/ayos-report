@@ -23,6 +23,7 @@ import type * as LeafletType from 'leaflet';
 import { Button } from './Button';
 import { AddressSearchBar } from './map/AddressSearchBar';
 import { MapGestureHint } from './map/MapGestureHint';
+import { MapAttribution } from './map/MapAttribution';
 import { StatusPill } from './StatusPill';
 
 const REVERSE_GEOCODE_DEBOUNCE_MS = 450;
@@ -144,6 +145,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   const [searchTarget, setSearchTarget] = useState<LocationSearchTarget | null>(null);
   // Transient cooperative-gesture guidance: shown only when the map blocks a page scroll.
   const gestureHint = useMapGestureHint();
+  // The active basemap's attribution, from the tile-layer seam; the compact (i) renders it.
+  const [attribution, setAttribution] = useState<string | null>(null);
 
   const activeOverride = overrideState?.forKey === externalKey ? overrideState : null;
   const currentCoords = activeOverride ? activeOverride.coords : initialCoordinates;
@@ -408,11 +411,12 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       });
 
       // Add the configured tile layer (the pin itself is painted by the wrapper, not Leaflet)
-      await addConfiguredTileLayer(L, map);
+      const { attribution: activeAttribution } = await addConfiguredTileLayer(L, map);
       if (isCancelled) {
         map.remove();
         return;
       }
+      setAttribution(activeAttribution);
 
       // Attached after the cancel check so a torn-down init never leaves listeners on the wrapper.
       detachGestures = attachCooperativeGestures(map, {
@@ -484,6 +488,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       }
       leafletRef.current = null;
       currentLocationLayerRef.current = null;
+      setAttribution(null);
     };
   }, [
     cancelPendingGeocode,
@@ -689,6 +694,10 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
 
         <MapGestureHint message={gestureHint.message} className="left-2 right-12 top-2" />
 
+        {attribution && (
+          <MapAttribution attribution={attribution} className="bottom-10 left-2 z-10" />
+        )}
+
         {/* Zoom controls: with the wheel gated, this is the pointer-free way to fine-tune a placement. */}
         <div className="absolute top-2.5 right-2.5 z-10 flex flex-col gap-1.5">
           <Button
@@ -721,7 +730,6 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
                 ? 'Move the map into the Philippines'
                 : 'Move the map to place the pin'}
             </span>
-            <span className="text-yellow-400 font-bold ml-1 shrink-0">© OSM</span>
           </div>
         </div>
       </div>
