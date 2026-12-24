@@ -23,9 +23,10 @@ export const APP_SURFACE_HEX = '#E5E1D8';
 
 /**
  * The one-sentence feed onboarding line, split so the two action labels render bold
- * (`components/FeedActionTip.tsx`). Used by the dismissible text-only note under the filters
- * panel (`components/FeedTipNote.tsx`) and repeated inside the no-list placeholder card
- * (`components/ExploreEmptyState.tsx`). One home so the two surfaces cannot drift.
+ * (`components/FeedActionTip.tsx`). Used by the dismissible note under the filters panel
+ * (`components/FeedTipNote.tsx` — text-only in list view, its own card over the map) and
+ * repeated inside the no-list placeholder card (`components/ExploreEmptyState.tsx`). One home
+ * so the surfaces cannot drift.
  */
 export const FEED_ACTION_TIP = {
   lead: 'Tap ',

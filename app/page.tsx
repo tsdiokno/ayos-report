@@ -397,6 +397,7 @@ export default function HomePage() {
               <FeedTipNote
                 isVisible={feedTip.shouldShowNote}
                 onDismiss={feedTip.dismissNote}
+                variant={isMapView ? 'card' : 'note'}
               />
 
               <ViewErrorBoundary
