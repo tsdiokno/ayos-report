@@ -351,7 +351,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
 
   /**
    * The gesture-driven fresh fix (`maximumAge: 0`) in the same document, shared by pull-to-refresh
-   * and the FilterBar "Locate me" control (`components/FilterBar.tsx`). It runs the same permission
+   * and the floating "Locate me" control (`components/LocateMeButton.tsx`). It runs the same permission
    * × consent decision as `requestNearMeLocation`, so a blocked browser is reported without a
    * prompt, an unconsented one opens the explanation sheet from a real gesture, and an
    * already-`granted` permission heals a lost consent record. A failed fix keeps the geo filter

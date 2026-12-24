@@ -6,6 +6,7 @@ import { Header } from '@/components/Header';
 import { FloatingDock, PrimaryNavTab } from '@/components/MobileTabBar';
 import { ReportCard } from '@/components/ReportCard';
 import { FilterBar } from '@/components/FilterBar';
+import { LocateMeButton } from '@/components/LocateMeButton';
 import { ExploreEmptyState } from '@/components/ExploreEmptyState';
 import { InstallAppBanner } from '@/components/InstallAppBanner';
 import { FeedTipNote } from '@/components/FeedTipNote';
@@ -337,51 +338,51 @@ export default function HomePage() {
               </div>
             )}
 
-            <FilterBar
-              activePreset={explore.activePreset}
-              onSelectPreset={explore.handleSelectPreset}
-              geoFilter={explore.geoFilter}
-              onClearGeoFilter={explore.handleClearGeoFilter}
-              onOpenPinModal={() => setIsDropPinModalOpen(true)}
-              savedCount={explore.savedCount}
-              nearMeStatus={explore.nearMeStatus}
-              onLocateMe={explore.refreshNearMeLocation}
-              searchQuery={explore.searchQuery}
-              setSearchQuery={explore.setSearchQuery}
-              selectedRegion={explore.selectedRegion}
-              onSelectRegion={explore.handleSelectRegion}
-              selectedProvince={explore.selectedProvince}
-              onSelectProvince={explore.handleSelectProvince}
-              selectedCity={explore.selectedCity}
-              onSelectCity={explore.handleSelectCity}
-              selectedBarangay={explore.selectedBarangay}
-              onSelectBarangay={explore.handleSelectBarangay}
-              selectedCategory={explore.selectedCategory}
-              setSelectedCategory={explore.handleSelectCategory}
-              selectedAgency={explore.selectedAgency}
-              setSelectedAgency={explore.setSelectedAgency}
-              statusFilter={explore.statusFilter}
-              setStatusFilter={explore.setStatusFilter}
-              datePreset={explore.datePreset}
-              setDatePreset={explore.handleSetDatePreset}
-              customDateFrom={explore.customDateFrom}
-              setCustomDateFrom={explore.setCustomDateFrom}
-              customDateTo={explore.customDateTo}
-              setCustomDateTo={explore.setCustomDateTo}
-              sortMode={explore.sortMode}
-              setSortMode={explore.setSortMode}
-              onClearAllFilters={explore.handleClearAllFilters}
-              totalFilteredCount={explore.filteredItems.length}
-              viewMode={viewMode}
-              onChangeViewMode={setViewMode}
-              currentFilters={explore.currentFilters}
-              savedPresets={filterPresets.presets}
-              onApplyPreset={(preset) => explore.applyFilterPreset(preset.filters)}
-              onSavePreset={(label) =>
-                filterPresets.savePreset(explore.currentFilters, label)
-              }
-              onDeletePreset={filterPresets.removePreset}
-            />
+            <div className="px-3 sm:px-0">
+              <FilterBar
+                activePreset={explore.activePreset}
+                onSelectPreset={explore.handleSelectPreset}
+                geoFilter={explore.geoFilter}
+                onClearGeoFilter={explore.handleClearGeoFilter}
+                onOpenPinModal={() => setIsDropPinModalOpen(true)}
+                savedCount={explore.savedCount}
+                searchQuery={explore.searchQuery}
+                setSearchQuery={explore.setSearchQuery}
+                selectedRegion={explore.selectedRegion}
+                onSelectRegion={explore.handleSelectRegion}
+                selectedProvince={explore.selectedProvince}
+                onSelectProvince={explore.handleSelectProvince}
+                selectedCity={explore.selectedCity}
+                onSelectCity={explore.handleSelectCity}
+                selectedBarangay={explore.selectedBarangay}
+                onSelectBarangay={explore.handleSelectBarangay}
+                selectedCategory={explore.selectedCategory}
+                setSelectedCategory={explore.handleSelectCategory}
+                selectedAgency={explore.selectedAgency}
+                setSelectedAgency={explore.setSelectedAgency}
+                statusFilter={explore.statusFilter}
+                setStatusFilter={explore.setStatusFilter}
+                datePreset={explore.datePreset}
+                setDatePreset={explore.handleSetDatePreset}
+                customDateFrom={explore.customDateFrom}
+                setCustomDateFrom={explore.setCustomDateFrom}
+                customDateTo={explore.customDateTo}
+                setCustomDateTo={explore.setCustomDateTo}
+                sortMode={explore.sortMode}
+                setSortMode={explore.setSortMode}
+                onClearAllFilters={explore.handleClearAllFilters}
+                totalFilteredCount={explore.filteredItems.length}
+                viewMode={viewMode}
+                onChangeViewMode={setViewMode}
+                currentFilters={explore.currentFilters}
+                savedPresets={filterPresets.presets}
+                onApplyPreset={(preset) => explore.applyFilterPreset(preset.filters)}
+                onSavePreset={(label) =>
+                  filterPresets.savePreset(explore.currentFilters, label)
+                }
+                onDeletePreset={filterPresets.removePreset}
+              />
+            </div>
 
             {/* The pull-to-refresh host: everything UNDER the filters, so FilterBar touches never
                 arm the gesture. In list view it re-syncs the feed and, on Near Me, requests a fresh
@@ -483,6 +484,13 @@ export default function HomePage() {
         setCurrentTab={setCurrentTab}
         onOpenReportModal={openReportModal}
         isReadOnly={!systemStatus.canSubmit}
+        overlay={
+          <LocateMeButton
+            nearMeStatus={explore.nearMeStatus}
+            onLocateMe={explore.refreshNearMeLocation}
+            geoFilter={explore.geoFilter}
+          />
+        }
       />
 
       {explore.isNearMeConsentOpen && (

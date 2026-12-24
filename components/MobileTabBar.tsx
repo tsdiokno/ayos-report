@@ -11,6 +11,8 @@ interface FloatingDockProps {
   setCurrentTab: (tab: PrimaryNavTab) => void;
   onOpenReportModal: () => void;
   isReadOnly?: boolean;
+  /** Optional control anchored at the dock's upper-right (the floating Locate me button). */
+  overlay?: React.ReactNode;
 }
 
 export const FloatingDock: React.FC<FloatingDockProps> = ({
@@ -18,6 +20,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
   setCurrentTab,
   onOpenReportModal,
   isReadOnly = false,
+  overlay,
 }) => {
   // Re-pressing the tab you are already on is a "back to the top of this view" gesture instead of a
   // no-op re-render, so the two long feeds stay reachable with one thumb. Both views scroll the
@@ -39,44 +42,53 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
       aria-label="Primary Navigation Dock"
       className="fixed bottom-4 sm:bottom-6 inset-x-0 z-40 px-3 flex justify-center pointer-events-none select-none"
     >
-      <div className="pointer-events-auto max-w-full neu-well backdrop-blur-md rounded-full shadow-2xl p-1.5 flex items-center gap-1.5 sm:gap-2">
-        {/* Tab 1: Explore */}
-        <Button
-          variant="segment"
-          size="md"
-          active={currentTab === 'explore'}
-          onClick={() => handleSelectTab('explore')}
-          className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
-          aria-current={currentTab === 'explore' ? 'page' : undefined}
-        >
-          <Compass className={`w-4 h-4 shrink-0 ${currentTab === 'explore' ? 'text-stone-950' : 'text-stone-500'}`} />
-          <span>Explore</span>
-        </Button>
+      <div className="relative max-w-full">
+        <div className="pointer-events-auto max-w-full neu-well backdrop-blur-md rounded-full shadow-2xl p-1.5 flex items-center gap-1.5 sm:gap-2">
+          {/* Tab 1: Explore */}
+          <Button
+            variant="segment"
+            size="md"
+            active={currentTab === 'explore'}
+            onClick={() => handleSelectTab('explore')}
+            className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
+            aria-current={currentTab === 'explore' ? 'page' : undefined}
+          >
+            <Compass className={`w-4 h-4 shrink-0 ${currentTab === 'explore' ? 'text-stone-950' : 'text-stone-500'}`} />
+            <span>Explore</span>
+          </Button>
 
-        {/* Center Main Action: Oversized Plus Button */}
-        <Button
-          variant="accent"
-          size="fab"
-          onClick={onOpenReportModal}
-          className={`shrink-0 mx-1 -my-4 z-10 ${isReadOnly ? 'opacity-75' : ''}`}
-          title={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an Issue'}
-          aria-label={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an issue'}
-        >
-          <Plus className="w-8 h-8 stroke-[3]" />
-        </Button>
+          {/* Center Main Action: Oversized Plus Button */}
+          <Button
+            variant="accent"
+            size="fab"
+            onClick={onOpenReportModal}
+            className={`shrink-0 mx-1 -my-4 z-10 ${isReadOnly ? 'opacity-75' : ''}`}
+            title={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an Issue'}
+            aria-label={isReadOnly ? 'Submissions paused (Read-Only Mode)' : 'Report an issue'}
+          >
+            <Plus className="w-8 h-8 stroke-[3]" />
+          </Button>
 
-        {/* Tab 2: Personal Activity Hub */}
-        <Button
-          variant="segment"
-          size="md"
-          active={currentTab === 'activity'}
-          onClick={() => handleSelectTab('activity')}
-          className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
-          aria-current={currentTab === 'activity' ? 'page' : undefined}
-        >
-          <ClipboardList className={`w-4 h-4 shrink-0 ${currentTab === 'activity' ? 'text-stone-950' : 'text-stone-500'}`} />
-          <span>Activity</span>
-        </Button>
+          {/* Tab 2: Personal Activity Hub */}
+          <Button
+            variant="segment"
+            size="md"
+            active={currentTab === 'activity'}
+            onClick={() => handleSelectTab('activity')}
+            className="h-11 px-4 text-xs sm:text-sm whitespace-nowrap shrink-0"
+            aria-current={currentTab === 'activity' ? 'page' : undefined}
+          >
+            <ClipboardList className={`w-4 h-4 shrink-0 ${currentTab === 'activity' ? 'text-stone-950' : 'text-stone-500'}`} />
+            <span>Activity</span>
+          </Button>
+        </div>
+
+        {/* Anchored above the dock's right end; never swallows dock taps. */}
+        {overlay && (
+          <div className="absolute bottom-full right-0 mb-3 pointer-events-auto">
+            {overlay}
+          </div>
+        )}
       </div>
     </nav>
   );

@@ -86,12 +86,11 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         ...toMapOptions(gesturePolicy),
         center: startCenter,
         zoom: initialGeo ? 13 : 11,
-        // The top of the viewport is the overlaid header + filter chrome, so the default
-        // top-left zoom control would sit underneath it. Placed bottom-right instead.
+        // The explore map carries no +/- zoom buttons: pinch, double-click and wheel zoom are
+        // the whole control surface, and `false` also suppresses Leaflet's default pair.
         zoomControl: false,
         attributionControl: false,
       });
-      L.control.zoom({ position: 'bottomright' }).addTo(map);
 
       const { attribution: activeAttribution } = await addConfiguredTileLayer(L, map);
       if (isCancelled) {
