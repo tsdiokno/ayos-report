@@ -10,7 +10,7 @@ import {
   Compass,
   ChevronDown,
   Map as MapIcon,
-  RefreshCw,
+  LocateFixed,
 } from 'lucide-react';
 import { useJurisdictionOptions } from '@/hooks/useJurisdictionOptions';
 import type { NearMeRefreshOutcome, NearMeStatus } from '@/hooks/useExploreFilters';
@@ -346,17 +346,17 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           {activePreset === 'near_me' && geoFilter && (
             <Button
               variant="subtle"
-              size="xs"
+              size="icon-xs"
               onClick={() => void handleLocateMe()}
               disabled={isLocating}
               aria-busy={isLocating}
-              className="ml-auto shrink-0 whitespace-nowrap filter-control-text"
+              aria-label={isLocating ? 'Locating…' : 'Locate me'}
+              className="ml-auto shrink-0"
             >
-              <RefreshCw
+              <LocateFixed
                 aria-hidden="true"
                 className={`w-3.5 h-3.5 shrink-0 ${isLocating ? 'animate-spin' : ''}`}
               />
-              <span>{isLocating ? 'Locating…' : 'Locate me'}</span>
             </Button>
           )}
         </div>
