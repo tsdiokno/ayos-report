@@ -72,7 +72,10 @@ export const BuildUpdateNotice: React.FC = () => {
   if (!isStale) return null;
 
   return (
-    <div role="status" className="bg-yellow-100 border-b border-yellow-200">
+    // `relative z-40`: the explore map view mounts a `fixed inset-0` layer inside the page's
+    // `relative z-10` main, so an in-flow (z-auto) banner paints beneath that stacking context.
+    // This layer sits above the map and page chrome (z-10..z-30) and below every ModalShell (z-50+).
+    <div role="status" className="relative z-40 bg-yellow-100 border-b border-yellow-200">
       <div className="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between gap-3">
         <p className="text-[11px] font-bold text-stone-950 leading-snug">
           A newer {APP_NAME} is available.
