@@ -57,10 +57,10 @@ function resolveCivicPinStatus(
 const pinIconCache = new Map<string, LeafletType.DivIcon>();
 
 /**
- * Builds the teardrop pin shell for one report: cream `#FAF9F6` surface, `1.75px #1C1C1B`
- * stroke, a hard offset shadow, and the category's civic icon inside. The status travels on
- * the wrapper as `--icon-accent`, which the SVG's accent strokes read — no icon is swapped
- * when status changes.
+ * Builds the circular-badge pin shell for one report: a cream `#FAF9F6` circle with a hairline
+ * ink border and soft shadow, the category's civic icon centred inside, and a 6px accent anchor
+ * dot below on the pinned point. The status travels on the wrapper as `--icon-accent`, which the
+ * SVG's accent strokes and the anchor dot read — no icon is swapped when status changes.
  *
  * Icons are cached per `category|status` (at most 42 variants), so a large feed does not
  * rebuild identical `divIcon`s on every marker sync. One `divIcon` per marker still lets
@@ -84,10 +84,12 @@ export function createCivicPinIcon(
         <div class="civic-pin__shell">
           <span class="civic-pin__icon">${svg}</span>
         </div>
+        <span class="civic-pin__dot"></span>
       </div>
     `,
-    iconSize: [44, 58],
-    iconAnchor: [22, 57],
+    iconSize: [36, 45],
+    // The accent anchor dot centre is the pinned location, not the circle's bottom edge.
+    iconAnchor: [18, 42],
   });
   pinIconCache.set(cacheKey, icon);
   return icon;

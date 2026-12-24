@@ -25,7 +25,15 @@ export const MAP_PIN_COLORS = {
   accent: '#ed8008',
   neutralLight: '#F0EDE5',
   neutralShadow: 'rgba(26,26,24,0.35)',
+  outline: '#FFFFFF',
 } as const;
+
+// Current-location marker (`createCurrentLocationLayer` in `hooks/useLeafletMap.ts`). The halo
+// radius follows the platform's broadcasted accuracy, bounded so a missing reading still draws a
+// visible halo and a wild one cannot cover the visible map.
+export const CURRENT_LOCATION_HALO_FALLBACK_METERS = 40;
+export const CURRENT_LOCATION_HALO_MIN_METERS = 15;
+export const CURRENT_LOCATION_HALO_MAX_METERS = 5_000;
 
 // Cooperative map gestures (`hooks/useLeafletMap.ts`). The hint is transient guidance, not a
 // standing banner: it appears on the blocked gesture itself and clears on its own.

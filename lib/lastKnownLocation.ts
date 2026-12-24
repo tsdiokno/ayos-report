@@ -23,6 +23,8 @@ export interface LastKnownLocation {
   lat: number;
   lng: number;
   savedAt: number;
+  /** Horizontal accuracy radius in metres from the device fix, when the platform reported one. */
+  accuracyMeters?: number;
 }
 
 interface StoredLastKnownLocation extends LastKnownLocation {
@@ -34,10 +36,21 @@ interface StoredLastKnownLocation extends LastKnownLocation {
  * the caller hand over the timestamp it also attaches to the geo filter, so the cache age and
  * the freshness chip read the same clock value.
  */
-export function saveLastKnownLocation(fix: { lat: number; lng: number; capturedAt?: number }): void {
+export function saveLastKnownLocation(fix: {
+  lat: number;
+  lng: number;
+  capturedAt?: number;
+  accuracyMeters?: number;
+}): void {
   if (typeof window === 'undefined') return;
   if (!Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) return;
   if (!hasLocationConsent()) return;
+  const accuracyMeters =
+    typeof fix.accuracyMeters === 'number' &&
+    Number.isFinite(fix.accuracyMeters) &&
+    fix.accuracyMeters > 0
+      ? fix.accuracyMeters
+      : undefined;
   try {
     window.localStorage.setItem(
       LAST_KNOWN_LOCATION_STORAGE_KEY,
@@ -45,6 +58,7 @@ export function saveLastKnownLocation(fix: { lat: number; lng: number; capturedA
         lat: fix.lat,
         lng: fix.lng,
         savedAt: fix.capturedAt ?? Date.now(),
+        ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
         consentVersion: LOCATION_CONSENT_VERSION,
       } satisfies StoredLastKnownLocation)
     );
@@ -73,7 +87,18 @@ export function readLastKnownLocation(nowMs: number = Date.now()): LastKnownLoca
       return null;
     }
     if (nowMs - parsed.savedAt > LAST_KNOWN_LOCATION_MAX_AGE_MS) return null;
-    return { lat: parsed.lat, lng: parsed.lng, savedAt: parsed.savedAt };
+    const accuracyMeters =
+      typeof parsed.accuracyMeters === 'number' &&
+      Number.isFinite(parsed.accuracyMeters) &&
+      parsed.accuracyMeters > 0
+        ? parsed.accuracyMeters
+        : undefined;
+    return {
+      lat: parsed.lat,
+      lng: parsed.lng,
+      savedAt: parsed.savedAt,
+      ...(accuracyMeters !== undefined ? { accuracyMeters } : {}),
+    };
   } catch {
     return null;
   }

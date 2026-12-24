@@ -21,11 +21,11 @@
           },
           colors: {
             rams: {
-              bg: '#F4F3EF',
-              surface: '#FAF9F6',
-              border: '#E2E0D8',
-              ink: '#1C1C1B',
-              muted: '#6A675F',
+              bg: '#F5F5F4',
+              surface: '#FAFAF9',
+              border: '#E7E5E4',
+              ink: '#1F2937',
+              muted: '#6B7280',
               open: '#EA580C',
               progress: '#2563EB',
               fixed: '#16A34A',
@@ -38,13 +38,13 @@
 
   <style>
     :root {
-      /* Global dynamic CSS variable contract consumed by all 14 SVG icons */
+      /* Global dynamic CSS variable contract consumed by all 14 SVG icons & status dots */
       --icon-accent: #EA580C;
       --icon-size: 48px;
-      --rams-bg: #F4F3EF;
-      --rams-surface: #FAF9F6;
-      --rams-border: #E2E0D8;
-      --rams-ink: #1C1C1B;
+      --rams-bg: #F5F5F4;
+      --rams-surface: #FAFAF9;
+      --rams-border: #E7E5E4;
+      --rams-ink: #1F2937;
     }
 
     body {
@@ -55,13 +55,13 @@
 
     /* Stylized minimalist street grid background for Live Map Pin Preview */
     .street-map-strip {
-      background-color: #EAE8E0;
+      background-color: #ECECE9;
       background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.9) 7px, transparent 7px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.9) 7px, transparent 7px),
+        linear-gradient(to right, rgba(255, 255, 255, 0.92) 7px, transparent 7px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.92) 7px, transparent 7px),
         linear-gradient(122deg, transparent 46%, rgba(255, 255, 255, 0.72) 46%, rgba(255, 255, 255, 0.72) 49%, transparent 49%),
-        radial-gradient(circle at 20% 80%, rgba(210, 214, 200, 0.55) 0%, rgba(210, 214, 200, 0.55) 42px, transparent 43px),
-        radial-gradient(circle at 82% 24%, rgba(204, 215, 222, 0.5) 0%, rgba(204, 215, 222, 0.5) 56px, transparent 57px);
+        radial-gradient(circle at 20% 80%, rgba(212, 217, 206, 0.55) 0%, rgba(212, 217, 206, 0.55) 42px, transparent 43px),
+        radial-gradient(circle at 82% 24%, rgba(206, 216, 224, 0.5) 0%, rgba(206, 216, 224, 0.5) 56px, transparent 57px);
       background-size: 72px 72px, 72px 72px, 160px 160px, 100% 100%, 100% 100%;
     }
 
@@ -70,66 +70,104 @@
       transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
     }
     .hw-btn[aria-pressed="true"] {
-      background-color: #1C1C1B;
-      color: #FAF9F6;
+      background-color: #1F2937;
+      color: #FAFAF9;
     }
     .hw-btn:active {
       transform: translateY(1px);
     }
 
-    /* Interactive icon card */
+    /* Interactive specimen card */
     .icon-card {
       transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
     }
     .icon-card:hover {
-      border-color: #1C1C1B;
-      box-shadow: 2px 2px 0px #1C1C1B;
-      transform: translate(-1px, -1px);
-    }
-    .icon-card:active {
-      box-shadow: 0px 0px 0px #1C1C1B;
-      transform: translate(1px, 1px);
+      border-color: rgba(31, 41, 55, 0.28);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+      transform: translateY(-1px);
     }
 
-    /* Teardrop map pin shell */
-    .map-pin-teardrop {
-      width: 40px;
-      height: 40px;
-      border-radius: 50% 50% 50% 0;
-      transform: rotate(-45deg);
-      background-color: #FAF9F6;
-      border: 1.75px solid #1C1C1B;
-      box-shadow: -2px 2px 0px rgba(28, 28, 27, 0.22);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .map-pin-teardrop:hover {
-      transform: rotate(-45deg) scale(1.1);
-    }
-    .map-pin-teardrop > span {
-      transform: rotate(45deg);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    /* Circular map pin shell */
-    .map-pin-circle {
-      width: 38px;
-      height: 38px;
+    /* ----------------------------------------------------------
+       CLEAN DIETER RAMS PIN SHELLS (Hairline + Soft Shadow)
+    ----------------------------------------------------------- */
+    /* 1. Circular Badge: 36px circle, 1px hairline border, soft shadow, 6px anchor dot */
+    .pin-shell-circle {
+      width: 36px;
+      height: 36px;
       border-radius: 9999px;
-      background-color: #FAF9F6;
-      border: 1.75px solid #1C1C1B;
-      box-shadow: 2px 2px 0px #1C1C1B;
+      background-color: #FFFFFF;
+      border: 1px solid rgba(0, 0, 0, 0.1);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
     }
-    .map-pin-circle:hover {
-      transform: translateY(-3px);
+    .pin-shell-circle:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+    }
+    .pin-anchor-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background-color: var(--icon-accent);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+      margin-top: 3px;
+    }
+
+    /* 2. Squircle Token: 34px rounded square, warm matte fill, 6px top-right status dot */
+    .pin-shell-squircle {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background-color: #FAFAF9;
+      border: 1px solid rgba(0, 0, 0, 0.1);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+    }
+    .pin-shell-squircle:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+    }
+    .pin-squircle-dot {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      background-color: var(--icon-accent);
+      border: 1.5px solid #FAFAF9;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+    }
+
+    /* 3. Pill / Chip: Horizontal capsule, white surface, icon + label + status dot */
+    .pin-shell-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px 5px 7px;
+      border-radius: 9999px;
+      background-color: #FFFFFF;
+      border: 1px solid rgba(0, 0, 0, 0.1);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+    }
+    .pin-shell-pill:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+    }
+    .pin-pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background-color: var(--icon-accent);
+      flex-shrink: 0;
     }
 
     /* Toast feedback animation */
@@ -150,29 +188,43 @@
          HEADER & TOP CONTROL BAR
     =========================================================== -->
     <header class="bg-rams-surface border border-rams-border rounded-xl p-5 sm:p-6">
-      <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
+      <div class="flex flex-col gap-5">
         <!-- Title Block -->
-        <div class="space-y-1.5">
-          <div class="flex items-center gap-2">
-            <span id="header-dot" class="w-2.5 h-2.5 rounded-full transition-colors duration-150" style="background-color: var(--icon-accent);"></span>
-            <span class="font-mono text-[11px] uppercase tracking-[0.14em] text-rams-muted font-medium">
-              System Spec 02 · Braun Accent · 14 Civic Issue Keys
-            </span>
+        <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2">
+              <span id="header-dot" class="w-2.5 h-2.5 rounded-full transition-colors duration-150" style="background-color: var(--icon-accent);"></span>
+              <span class="font-mono text-[11px] uppercase tracking-[0.14em] text-rams-muted font-medium">
+                System Spec 03 · Braun Accent · Clean Pin Shells
+              </span>
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-rams-ink">
+              Braun Accent Civic Icon System
+            </h1>
+            <p class="text-sm text-rams-muted max-w-2xl">
+              Minimalist charcoal geometry (<code class="font-mono text-xs bg-rams-bg border border-rams-border px-1 py-0.5 rounded">#1F2937</code>) with one live status accent (<code class="font-mono text-xs bg-rams-bg border border-rams-border px-1 py-0.5 rounded">var(--icon-accent)</code>). Every control below updates both the map preview and all 14 specimen cards immediately.
+            </p>
           </div>
-          <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-rams-ink">
-            Braun Accent Civic Icon System
-          </h1>
-          <p class="text-sm text-rams-muted max-w-2xl">
-            Industrial minimalism (<code class="font-mono text-xs bg-rams-bg border border-rams-border px-1 py-0.5 rounded">#1C1C1B</code> structure) paired with one dynamic status accent (<code class="font-mono text-xs bg-rams-bg border border-rams-border px-1 py-0.5 rounded">var(--icon-accent)</code>). Designed for human inspection and direct AI agent ingestion.
-          </p>
+
+          <!-- Export / Handoff Actions -->
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" onclick="copyTsMap()"
+              class="hw-btn font-mono text-xs font-medium px-3 py-2 rounded-lg bg-rams-ink text-rams-surface hover:opacity-90 border border-rams-ink">
+              Copy JSON / TS Map
+            </button>
+            <button type="button" onclick="copySvgSprite()"
+              class="hw-btn font-mono text-xs font-medium px-3 py-2 rounded-lg bg-white text-rams-ink border border-rams-border hover:border-rams-ink">
+              Copy SVG Sprite
+            </button>
+          </div>
         </div>
 
-        <!-- Controls Row -->
-        <div class="flex flex-wrap items-end gap-3 pt-4 xl:pt-0 border-t xl:border-t-0 border-rams-border">
-          <!-- Status Accent Switcher -->
+        <!-- Live Interactive Controls Bar -->
+        <div class="flex flex-wrap items-end gap-4 pt-4 border-t border-rams-border">
+          <!-- Status Accent Toggle -->
           <div class="space-y-1.5">
             <span class="block font-mono text-[10px] uppercase tracking-widest text-rams-muted">
-              --icon-accent
+              Status Accent (--icon-accent)
             </span>
             <div class="inline-flex bg-rams-bg border border-rams-border rounded-lg p-1 gap-1" role="group" aria-label="Status Accent Color">
               <button type="button" id="status-open" aria-pressed="true" onclick="setAccent('#EA580C', 'open')"
@@ -193,10 +245,31 @@
             </div>
           </div>
 
-          <!-- Scale Switcher -->
+          <!-- Pin Shell Switcher -->
           <div class="space-y-1.5">
             <span class="block font-mono text-[10px] uppercase tracking-widest text-rams-muted">
-              Scale
+              Pin Shell Style
+            </span>
+            <div class="inline-flex bg-rams-bg border border-rams-border rounded-lg p-1 gap-1" role="group" aria-label="Pin Shell Style">
+              <button type="button" id="shell-circle" aria-pressed="true" onclick="setPinShell('circle')"
+                class="hw-btn font-mono text-xs px-2.5 py-1.5 rounded-md text-rams-ink">
+                Circular Badge
+              </button>
+              <button type="button" id="shell-squircle" aria-pressed="false" onclick="setPinShell('squircle')"
+                class="hw-btn font-mono text-xs px-2.5 py-1.5 rounded-md text-rams-ink">
+                Squircle Token
+              </button>
+              <button type="button" id="shell-pill" aria-pressed="false" onclick="setPinShell('pill')"
+                class="hw-btn font-mono text-xs px-2.5 py-1.5 rounded-md text-rams-ink">
+                Pill / Chip
+              </button>
+            </div>
+          </div>
+
+          <!-- Icon Scale Toggle -->
+          <div class="space-y-1.5">
+            <span class="block font-mono text-[10px] uppercase tracking-widest text-rams-muted">
+              Specimen Scale
             </span>
             <div class="inline-flex bg-rams-bg border border-rams-border rounded-lg p-1 gap-1" role="group" aria-label="Icon Scale">
               <button type="button" id="scale-16" aria-pressed="false" onclick="setScale(16)"
@@ -206,18 +279,6 @@
               <button type="button" id="scale-48" aria-pressed="true" onclick="setScale(48)"
                 class="hw-btn font-mono text-xs px-2.5 py-1.5 rounded-md text-rams-ink">48px</button>
             </div>
-          </div>
-
-          <!-- Export / Handoff Actions -->
-          <div class="flex items-center gap-2 pb-0.5">
-            <button type="button" onclick="copyTsMap()"
-              class="hw-btn font-mono text-xs font-medium px-3 py-2 rounded-lg bg-rams-ink text-rams-surface hover:bg-black/85 border border-rams-ink">
-              Copy JSON / TS Map
-            </button>
-            <button type="button" onclick="copySvgSprite()"
-              class="hw-btn font-mono text-xs font-medium px-3 py-2 rounded-lg bg-rams-surface text-rams-ink border border-rams-ink hover:bg-rams-bg">
-              Copy SVG Sprite
-            </button>
           </div>
         </div>
       </div>
@@ -232,27 +293,25 @@
           <span class="font-mono text-[11px] font-semibold uppercase tracking-widest text-rams-ink">
             Live Map Pin Preview
           </span>
-          <span class="font-mono text-[10px] text-rams-muted">
-            · Cream/White surface · 1.75px #1C1C1B stroke · Optional 2px hard shadow
+          <span id="active-shell-label" class="font-mono text-[10px] text-rams-muted">
+            · Circular Badge · 1px hairline border · Soft ambient shadow
           </span>
         </div>
-        <div class="flex items-center gap-3 font-mono text-[10px] text-rams-muted">
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#EA580C]"></span>OPEN (#EA580C)</span>
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#2563EB]"></span>IN PROGRESS (#2563EB)</span>
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#16A34A]"></span>FIXED (#16A34A)</span>
+        <div class="font-mono text-[10px] text-rams-muted uppercase tracking-wider" id="active-status-label">
+          Active Accent: #EA580C (Open)
         </div>
       </div>
 
-      <!-- Stylized Street Grid with Mixed-Status Pins -->
-      <div class="street-map-strip relative px-6 py-8 overflow-x-auto">
-        <div id="map-preview-pins" class="flex items-center justify-around gap-8 min-w-[680px]">
-          <!-- Rendered by JS so pins pull directly from CIVIC_ICONS -->
+      <!-- Stylized Street Grid with Live Pins -->
+      <div class="street-map-strip relative px-6 py-9 overflow-x-auto">
+        <div id="map-preview-pins" class="flex items-center justify-around gap-8 min-w-[760px]">
+          <!-- Rendered live by JS -->
         </div>
       </div>
     </section>
 
     <!-- ==========================================================
-         14-ICON INTERACTIVE GRID
+         14-ICON INTERACTIVE SPECIMEN GRID
     =========================================================== -->
     <section aria-label="14 Civic Infrastructure Icons" class="space-y-3">
       <div class="flex items-center justify-between px-1">
@@ -270,63 +329,64 @@
     </section>
 
     <!-- ==========================================================
-         AGENT IMPLEMENTATION SPEC (MACHINE-READABLE HANDOFF)
+         COLLAPSIBLE AGENT IMPLEMENTATION SPEC
     =========================================================== -->
-    <section id="agent-spec" class="bg-rams-surface border border-rams-border rounded-xl p-5 sm:p-6 space-y-5">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-rams-border pb-4">
+    <details class="bg-rams-surface border border-rams-border rounded-xl group" open>
+      <summary class="px-5 py-4 cursor-pointer list-none flex items-center justify-between gap-3 select-none">
         <div>
-          <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-rams-muted">
+          <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-rams-muted block">
             Handoff Documentation · For Humans &amp; AI Coding Agents
           </span>
-          <h2 class="text-lg font-semibold text-rams-ink mt-0.5">
+          <h2 class="text-base sm:text-lg font-semibold text-rams-ink">
             Agent Implementation Spec
           </h2>
         </div>
-        <button type="button" onclick="copyTsMap()"
-          class="self-start sm:self-auto font-mono text-xs px-3 py-1.5 rounded-lg border border-rams-border bg-rams-bg hover:border-rams-ink text-rams-ink transition-colors">
-          Copy TypeScript Record
-        </button>
-      </div>
+        <span class="font-mono text-xs text-rams-muted border border-rams-border bg-rams-bg px-2.5 py-1 rounded-md group-open:bg-rams-ink group-open:text-rams-surface transition-colors">
+          Toggle Spec
+        </span>
+      </summary>
 
-      <!-- Concise Integration Rules -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-        <div class="bg-rams-bg border border-rams-border rounded-lg p-3.5 space-y-1.5">
-          <div class="font-mono font-semibold text-rams-ink uppercase tracking-wider text-[10px]">
-            01 · CSS Variable Contract
+      <div class="px-5 pb-5 sm:px-6 sm:pb-6 pt-2 border-t border-rams-border space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div class="bg-rams-bg border border-rams-border rounded-lg p-3.5 space-y-1.5">
+            <div class="font-mono font-semibold text-rams-ink uppercase tracking-wider text-[10px]">
+              01 · CSS Variable Contract
+            </div>
+            <p class="text-rams-muted leading-relaxed">
+              Every icon uses <code class="font-mono text-rams-ink">#1F2937</code> (<code class="font-mono text-rams-ink">currentColor</code>) for base strokes and <code class="font-mono text-rams-ink">var(--icon-accent, #EA580C)</code> for the functional accent. Set <code class="font-mono text-rams-ink">--icon-accent</code> on the pin wrapper to switch status without swapping SVGs.
+            </p>
           </div>
-          <p class="text-rams-muted leading-relaxed">
-            Every icon uses <code class="font-mono text-rams-ink">currentColor</code> (default <code class="font-mono text-rams-ink">#1C1C1B</code>) for primary structure and <code class="font-mono text-rams-ink">var(--icon-accent, #EA580C)</code> for the single functional accent. Set <code class="font-mono text-rams-ink">--icon-accent</code> on the pin wrapper to change status without swapping SVGs.
-          </p>
+
+          <div class="bg-rams-bg border border-rams-border rounded-lg p-3.5 space-y-1.5">
+            <div class="font-mono font-semibold text-rams-ink uppercase tracking-wider text-[10px]">
+              02 · Pin Shell CSS Tokens
+            </div>
+            <p class="text-rams-muted leading-relaxed">
+              Replace heavy dark outlines with <code class="font-mono text-rams-ink">border: 1px solid rgba(0,0,0,0.1)</code> and <code class="font-mono text-rams-ink">box-shadow: 0 2px 6px rgba(0,0,0,0.12)</code>. Pair with a <code class="font-mono text-rams-ink">6px</code> status dot using <code class="font-mono text-rams-ink">var(--icon-accent)</code>.
+            </p>
+          </div>
+
+          <div class="bg-rams-bg border border-rams-border rounded-lg p-3.5 space-y-1.5">
+            <div class="font-mono font-semibold text-rams-ink uppercase tracking-wider text-[10px]">
+              03 · Strict Key Mapping
+            </div>
+            <p class="text-rams-muted leading-relaxed">
+              All 14 keys match verbatim across <code class="font-mono text-rams-ink">data-issue-key</code>, <code class="font-mono text-rams-ink">CIVIC_ICONS</code>, SVG sprite <code class="font-mono text-rams-ink">&lt;symbol id&gt;</code>, and the TypeScript <code class="font-mono text-rams-ink">CivicIssueKey</code> union.
+            </p>
+          </div>
         </div>
 
-        <div class="bg-rams-bg border border-rams-border rounded-lg p-3.5 space-y-1.5">
-          <div class="font-mono font-semibold text-rams-ink uppercase tracking-wider text-[10px]">
-            02 · Map Pin Container Sizing
+        <div class="relative bg-[#1F2937] text-[#F5F5F4] rounded-lg border border-rams-ink overflow-hidden">
+          <div class="flex items-center justify-between px-4 py-2 border-b border-white/10 font-mono text-[10px] text-white/60 uppercase tracking-widest">
+            <span>civic-icons.ts — Ready-to-Paste Contract</span>
+            <button type="button" onclick="copyTsMap()" class="text-white/80 hover:text-white underline underline-offset-2">
+              Copy Full Record
+            </button>
           </div>
-          <p class="text-rams-muted leading-relaxed">
-            Render icons inside a <code class="font-mono text-rams-ink">#FAF9F6</code> (cream) or <code class="font-mono text-rams-ink">#FFFFFF</code> pin shell with a <code class="font-mono text-rams-ink">1.5px–1.75px solid #1C1C1B</code> border. Outer pin size: <code class="font-mono text-rams-ink">36px–40px</code>; inner icon: <code class="font-mono text-rams-ink">20px–22px</code>. Optional hard shadow: <code class="font-mono text-rams-ink">2px 2px 0 #1C1C1B</code>.
-          </p>
-        </div>
-
-        <div class="bg-rams-bg border border-rams-border rounded-lg p-3.5 space-y-1.5">
-          <div class="font-mono font-semibold text-rams-ink uppercase tracking-wider text-[10px]">
-            03 · Strict Key Mapping
-          </div>
-          <p class="text-rams-muted leading-relaxed">
-            All 14 keys match verbatim across <code class="font-mono text-rams-ink">data-issue-key</code> attributes, <code class="font-mono text-rams-ink">CIVIC_ICONS</code> JS registry, SVG sprite <code class="font-mono text-rams-ink">&lt;symbol id&gt;</code>, and the TypeScript <code class="font-mono text-rams-ink">CivicIssueKey</code> union below.
-          </p>
+          <pre class="p-4 overflow-x-auto font-mono text-[11px] leading-relaxed"><code id="ts-spec-code"></code></pre>
         </div>
       </div>
-
-      <!-- Ready-to-Paste TypeScript Snippet -->
-      <div class="relative bg-[#1C1C1B] text-[#F4F3EF] rounded-lg border border-rams-ink overflow-hidden">
-        <div class="flex items-center justify-between px-4 py-2 border-b border-white/10 font-mono text-[10px] text-white/60 uppercase tracking-widest">
-          <span>civic-icons.ts — Ready-to-Paste TypeScript Contract</span>
-          <span>viewBox="0 0 24 24"</span>
-        </div>
-        <pre class="p-4 overflow-x-auto font-mono text-[11px] leading-relaxed"><code id="ts-spec-code"></code></pre>
-      </div>
-    </section>
+    </details>
 
     <footer class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 font-mono text-[10px] text-rams-muted uppercase tracking-wider">
       <span>Braun Accent Civic Icon System · Self-Contained Single HTML Artifact</span>
@@ -343,66 +403,78 @@
 
   <script>
     /**
-     * =========================================================================
      * CIVIC_ICONS — Machine-readable registry of all 14 Braun Accent SVG icons.
-     * Primary stroke: #1C1C1B (or currentColor), stroke-width="1.75", round caps/joins.
+     * Primary stroke: #1F2937 (currentColor), stroke-width="1.75", round caps/joins.
      * Functional accent: var(--icon-accent, #EA580C)
-     * =========================================================================
      */
     const CIVIC_ICONS = {
       roads_potholes: {
+        shortLabel: 'Pothole',
         description: 'Cracked road surface with crater pothole & accent fill inside pit',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h3.5l1.8-2.2 2.9 3.2 2.6-2.8 2.2 1.8H21"/><path d="M6.5 16c1 2.4 3.1 3.5 5.5 3.5s4.5-1.1 5.5-3.5" fill="var(--icon-accent, #EA580C)" stroke="currentColor"/><path d="M5 7h14"/><path d="M9.5 10.5l-1.5 3.3M14.5 10.5l1.2 3.5"/></svg>`
       },
       spaghetti_wires: {
+        shortLabel: 'Wires',
         description: 'Utility pole & crossarm with tangled drooping wires & accent spark node',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 21h8M6 6.5h12"/><path d="M6.5 6.5c1 4.5 5 3 5.5 5.5s-3.5 3.5-5 1.5"/><path d="M17.5 6.5c-1.5 5-5.5 2-5.5 5.5s4.5 4.2 6.5 1.5"/><circle cx="15.5" cy="11.5" r="2" fill="var(--icon-accent, #EA580C)" stroke="var(--icon-accent, #EA580C)"/></svg>`
       },
       flooding_drainage: {
+        shortLabel: 'Flood',
         description: 'Storm drain grate & curb with rising water waves in accent color',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11h16M4 11V6h16v5M8 6v5M12 6v5M16 6v5"/><path d="M3 15.5c2 0 2.5-1.5 4.5-1.5s2.5 1.5 4.5 1.5 2.5-1.5 4.5-1.5 2.5 1.5 4.5 1.5" stroke="var(--icon-accent, #EA580C)"/><path d="M3 19.5c2 0 2.5-1.5 4.5-1.5s2.5 1.5 4.5 1.5 2.5-1.5 4.5-1.5 2.5 1.5 4.5 1.5" stroke="var(--icon-accent, #EA580C)"/></svg>`
       },
       garbage_sanitation: {
-        description: 'Sanitation bin & overflowing bag silhouette with accent lid/tag',
+        shortLabel: 'Garbage',
+        description: 'Sanitation bin & lid silhouette with accent top cover',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h14l-1.2 10.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8L5 10z"/><path d="M10 13.5v4.5M14 13.5v4.5"/><path d="M4 8.5c0-1 1-1.5 2-1.5h12c1 0 2 .5 2 1.5V10H4V8.5z" fill="var(--icon-accent, #EA580C)" stroke="currentColor"/><path d="M9 7l1.5-3h3L15 7"/></svg>`
       },
       streetlights_power: {
-        description: 'Minimalist streetlamp post with glowing accent bulb & light cone',
+        shortLabel: 'Light',
+        description: 'Minimalist streetlamp post with glowing accent bulb & light rays',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V7.5C6 5.5 7.5 4 9.5 4H15c1.1 0 2 .9 2 2v1.5M3.5 21h5"/><path d="M13 7.5h7l-1.2 2.8h-4.6L13 7.5z"/><circle cx="16.5" cy="12" r="1.8" fill="var(--icon-accent, #EA580C)" stroke="var(--icon-accent, #EA580C)"/><path d="M14 15.5l-1.5 3M16.5 16v3.2M19 15.5l1.5 3" stroke="var(--icon-accent, #EA580C)"/></svg>`
       },
       public_transit: {
-        description: 'Clean front-view bus/jeepney transit icon with accent route bar & headlights',
+        shortLabel: 'Transit',
+        description: 'Clean front-view transit icon with accent route bar & headlights',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4" width="15" height="14.5" rx="2.5"/><path d="M4.5 11.5h15"/><rect x="7.5" y="6.2" width="9" height="2.4" rx="1" fill="var(--icon-accent, #EA580C)" stroke="none"/><circle cx="8" cy="15" r="1.3" fill="var(--icon-accent, #EA580C)" stroke="none"/><circle cx="16" cy="15" r="1.3" fill="var(--icon-accent, #EA580C)" stroke="none"/><path d="M7.5 18.5v2M16.5 18.5v2"/></svg>`
       },
       water_leaks: {
+        shortLabel: 'Leak',
         description: 'Burst pipe segment with leaking accent water droplet',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h7v5H3M21 7h-7v5h7"/><path d="M10 6v7M14 6v7"/><path d="M12 13.5c0 0-3.2 3.4-3.2 5.4a3.2 3.2 0 0 0 6.4 0c0-2-3.2-5.4-3.2-5.4z" fill="var(--icon-accent, #EA580C)" stroke="currentColor"/></svg>`
       },
       sidewalk_hazards: {
+        shortLabel: 'Sidewalk',
         description: 'Uneven cracked sidewalk slab with accent warning wedge',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h7l1.5-5.5L21 14.5V17"/><path d="M3 17v2.5h18V17"/><polygon points="10.2,17 11.6,12 15.2,17" fill="var(--icon-accent, #EA580C)" stroke="none"/><path d="M12.5 6.5l-1 2.8M16 5.5l-.8 3"/></svg>`
       },
       illegal_parking_obstruction: {
+        shortLabel: 'Parking',
         description: 'Parked car silhouette with accent prohibition slash',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 14l1.7-4.5A2 2 0 0 1 8.1 8.2h7.8a2 2 0 0 1 1.9 1.3l1.7 4.5"/><rect x="3.5" y="14" width="17" height="4.2" rx="1.2"/><path d="M6.5 18.2v1.8M17.5 18.2v1.8"/><path d="M4.5 4.5l15 15" stroke="var(--icon-accent, #EA580C)" stroke-width="2.2"/></svg>`
       },
       encroachment_easement: {
+        shortLabel: 'Boundary',
         description: 'Boundary curb with structure crossing over accent dashed easement line',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"/><path d="M4 13.5h11.5V6H4"/><path d="M15.5 8.5H19v5h-3.5" fill="var(--icon-accent, #EA580C)" fill-opacity="0.28" stroke="currentColor"/><path d="M12 3v17" stroke="var(--icon-accent, #EA580C)" stroke-dasharray="2.5 2.5" stroke-width="2"/></svg>`
       },
       traffic_signals_signs: {
+        shortLabel: 'Signal',
         description: 'Vertical traffic signal housing with accent active top light',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="2.8" width="9" height="15.8" rx="4.5"/><path d="M12 18.6v3.2M9.2 21.8h5.6"/><circle cx="12" cy="7.2" r="2" fill="var(--icon-accent, #EA580C)" stroke="var(--icon-accent, #EA580C)"/><circle cx="12" cy="11.2" r="1.4"/><circle cx="12" cy="14.8" r="1.4"/></svg>`
       },
       bridges_structures: {
+        shortLabel: 'Bridge',
         description: 'Bridge arch/truss span with accent structural stress point',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 10h19"/><path d="M4 10v8M20 10v8"/><path d="M4 18c0-4.4 3.6-8 8-8s8 3.6 8 8"/><path d="M12 10v-3.5M8.5 10l3.5-3.5L15.5 10"/><circle cx="12" cy="10" r="2" fill="var(--icon-accent, #EA580C)" stroke="var(--icon-accent, #EA580C)"/></svg>`
       },
       fallen_trees_vegetation: {
-        description: 'Tilted trunk & canopy blocking road bar with accent cut/hazard base',
+        shortLabel: 'Tree',
+        description: 'Tilted trunk & canopy blocking road bar with accent hazard base',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19.5h18"/><path d="M6.5 19.5l4-9.5"/><path d="M8.5 19.5l3.5-8.5"/><circle cx="14.5" cy="9.5" r="4.5"/><path d="M5 19.5h5.2" stroke="var(--icon-accent, #EA580C)" stroke-width="2.4"/><circle cx="7.5" cy="16.5" r="1.4" fill="var(--icon-accent, #EA580C)" stroke="none"/></svg>`
       },
       environmental_pollution: {
+        shortLabel: 'Pollution',
         description: 'Smokestack emitting exhaust plume with accent particulate dots',
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14M6.5 20l1.2-9h4.6l1.2 9"/><path d="M10 8c0-2 1.8-3 3.5-3 1.3 0 2.5.6 3.1 1.6 1.6.1 2.9 1.2 2.9 2.7S18.2 12 16.5 12h-2"/><circle cx="16.2" cy="8.5" r="1.2" fill="var(--icon-accent, #EA580C)" stroke="none"/><circle cx="19.5" cy="4.8" r="1.5" fill="var(--icon-accent, #EA580C)" stroke="none"/></svg>`
       }
@@ -410,11 +482,60 @@
 
     const ISSUE_KEYS = Object.keys(CIVIC_ICONS);
 
+    const STATUS_META = {
+      open: { hex: '#EA580C', label: 'Open' },
+      progress: { hex: '#2563EB', label: 'In Progress' },
+      fixed: { hex: '#16A34A', label: 'Fixed' }
+    };
+
+    const SHELL_META = {
+      circle: '· Circular Badge · 36px circle · 1px hairline border · 6px anchor dot',
+      squircle: '· Squircle Token · 34px rounded square · matte #FAFAF9 · top-right status dot',
+      pill: '· Pill / Chip · Horizontal capsule · icon + short label + status dot'
+    };
+
     let currentScale = 48;
-    let currentAccent = '#EA580C';
+    let currentStatus = 'open';
+    let currentPinShell = 'circle';
 
     /**
-     * Render the 14-icon grid
+     * Build the HTML for a single live pin shell (Circle, Squircle, or Pill)
+     */
+    function buildPinMarkup(key, iconPx) {
+      const item = CIVIC_ICONS[key];
+      const svg = item.svg.replace(
+        '<svg ',
+        `<svg style="width:${iconPx}px;height:${iconPx}px;color:#1F2937;" `
+      );
+
+      if (currentPinShell === 'circle') {
+        return `
+          <div class="flex flex-col items-center">
+            <div class="pin-shell-circle">${svg}</div>
+            <div class="pin-anchor-dot"></div>
+          </div>
+        `;
+      }
+      if (currentPinShell === 'squircle') {
+        return `
+          <div class="pin-shell-squircle">
+            ${svg}
+            <span class="pin-squircle-dot"></span>
+          </div>
+        `;
+      }
+      // pill
+      return `
+        <div class="pin-shell-pill">
+          ${svg}
+          <span class="font-mono text-[10px] font-medium text-rams-ink whitespace-nowrap">${item.shortLabel}</span>
+          <span class="pin-pill-dot"></span>
+        </div>
+      `;
+    }
+
+    /**
+     * Render the 14-icon specimen grid (live pin badge + scalable specimen + key)
      */
     function renderGrid() {
       const grid = document.getElementById('icons-grid');
@@ -423,8 +544,10 @@
         const num = String(idx + 1).padStart(2, '0');
         const sizedSvg = item.svg.replace(
           '<svg ',
-          `<svg style="width:${currentScale}px;height:${currentScale}px;color:#1C1C1B;" `
+          `<svg style="width:${currentScale}px;height:${currentScale}px;color:#1F2937;" `
         );
+        const miniPin = buildPinMarkup(key, currentPinShell === 'pill' ? 16 : 19);
+
         return `
           <div
             data-issue-key="${key}"
@@ -432,18 +555,23 @@
             role="button"
             tabindex="0"
             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();copySingleSvg('${key}');}"
-            class="icon-card bg-rams-surface border border-rams-border rounded-xl p-4 flex flex-col justify-between gap-3 cursor-pointer focus:outline-none focus:ring-2 focus:ring-rams-ink/25"
+            class="icon-card bg-rams-surface border border-rams-border rounded-xl p-4 flex flex-col justify-between gap-3 cursor-pointer focus:outline-none focus:ring-2 focus:ring-rams-ink/20"
           >
-            <!-- Top meta -->
+            <!-- Top meta + live pin shell preview -->
             <div class="flex items-start justify-between gap-2">
-              <span class="font-mono text-[10px] font-medium text-rams-muted">${num}</span>
-              <span class="font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-rams-bg border border-rams-border text-rams-muted">
-                Copy SVG
-              </span>
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-[10px] font-medium text-rams-muted">${num}</span>
+                <span class="font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-rams-bg border border-rams-border text-rams-muted">
+                  Copy SVG
+                </span>
+              </div>
+              <div class="shrink-0">
+                ${miniPin}
+              </div>
             </div>
 
-            <!-- Icon Preview Canvas -->
-            <div class="h-16 flex items-center justify-center bg-rams-bg/70 border border-rams-border/70 rounded-lg">
+            <!-- Scalable Specimen Canvas -->
+            <div class="h-16 flex items-center justify-center bg-white border border-rams-border/70 rounded-lg">
               ${sizedSvg}
             </div>
 
@@ -462,34 +590,27 @@
     }
 
     /**
-     * Render the Live Map Pin Preview Strip with mixed status accents
+     * Render the Live Map Pin Preview Strip using the active shell & active status accent
      */
     function renderMapPreview() {
       const container = document.getElementById('map-preview-pins');
       const samples = [
-        { key: 'roads_potholes', label: 'OPEN', accent: '#EA580C', shape: 'teardrop' },
-        { key: 'spaghetti_wires', label: 'OPEN', accent: '#EA580C', shape: 'circle' },
-        { key: 'flooding_drainage', label: 'IN PROGRESS', accent: '#2563EB', shape: 'teardrop' },
-        { key: 'water_leaks', label: 'IN PROGRESS', accent: '#2563EB', shape: 'circle' },
-        { key: 'streetlights_power', label: 'FIXED', accent: '#16A34A', shape: 'teardrop' },
-        { key: 'public_transit', label: 'FIXED', accent: '#16A34A', shape: 'circle' },
-        { key: 'traffic_signals_signs', label: 'OPEN', accent: '#EA580C', shape: 'teardrop' }
+        'roads_potholes',
+        'spaghetti_wires',
+        'flooding_drainage',
+        'garbage_sanitation',
+        'streetlights_power',
+        'water_leaks',
+        'traffic_signals_signs'
       ];
 
-      container.innerHTML = samples.map((s) => {
-        const svg = CIVIC_ICONS[s.key].svg.replace(
-          '<svg ',
-          '<svg style="width:21px;height:21px;color:#1C1C1B;" '
-        );
-        const pinHtml = s.shape === 'teardrop'
-          ? `<div class="map-pin-teardrop" style="--icon-accent:${s.accent};"><span>${svg}</span></div>`
-          : `<div class="map-pin-circle" style="--icon-accent:${s.accent};">${svg}</div>`;
-
+      container.innerHTML = samples.map((key) => {
+        const iconPx = currentPinShell === 'pill' ? 16 : 20;
         return `
-          <div class="flex flex-col items-center gap-2">
-            ${pinHtml}
-            <div class="bg-white/90 border border-rams-border rounded px-1.5 py-0.5 font-mono text-[9px] text-rams-ink whitespace-nowrap">
-              ${s.key}
+          <div class="flex flex-col items-center gap-2.5">
+            ${buildPinMarkup(key, iconPx)}
+            <div class="bg-white/90 border border-rams-border rounded px-1.5 py-0.5 font-mono text-[9px] text-rams-muted whitespace-nowrap">
+              ${key}
             </div>
           </div>
         `;
@@ -501,25 +622,21 @@
      */
     function buildTypeScriptSpec() {
       const unionLines = ISSUE_KEYS.map((k) => `  | '${k}'`).join('\n');
-      const sampleEntry = `  roads_potholes: \`${CIVIC_ICONS.roads_potholes.svg}\`,\n  // ...all 14 keys included when you click "Copy JSON / TS Map"`;
       return `export type CivicIssueKey =\n${unionLines};
 
 export type IssueStatus = 'open' | 'in_progress' | 'fixed';
 
 export const STATUS_ACCENT: Record<IssueStatus, string> = {
   open: '#EA580C',        // Braun Orange
-  in_progress: '#2563EB', // Industrial Steel Blue
+  in_progress: '#2563EB', // Steel Blue
   fixed: '#16A34A',       // Signal Green
 };
 
-// Apply via inline style or CSS class on the map pin container:
-// <div style={{ '--icon-accent': STATUS_ACCENT[status] } as React.CSSProperties}>
-//   <div dangerouslySetInnerHTML={{ __html: CIVIC_ICONS[issueKey] }} />
-// </div>
-
-export const CIVIC_ICONS: Record<CivicIssueKey, string> = {
-${sampleEntry}
-};`;
+// Pin shell base tokens (apply to Circular Badge, Squircle Token, or Pill / Chip):
+// background: #FFFFFF (or #FAFAF9 for Squircle);
+// border: 1px solid rgba(0, 0, 0, 0.1);
+// box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+// --icon-accent: STATUS_ACCENT[status];`;
     }
 
     /**
@@ -545,14 +662,27 @@ ${sampleEntry}
     }
 
     /**
-     * Controls: Accent Color & Scale
+     * Live Interactive Controls
      */
     function setAccent(hex, id) {
-      currentAccent = hex;
+      currentStatus = id;
       document.documentElement.style.setProperty('--icon-accent', hex);
       ['open', 'progress', 'fixed'].forEach((s) => {
         document.getElementById(`status-${s}`).setAttribute('aria-pressed', s === id);
       });
+      document.getElementById('active-status-label').textContent = `Active Accent: ${hex} (${STATUS_META[id].label})`;
+      renderMapPreview();
+      renderGrid();
+    }
+
+    function setPinShell(shell) {
+      currentPinShell = shell;
+      ['circle', 'squircle', 'pill'].forEach((s) => {
+        document.getElementById(`shell-${s}`).setAttribute('aria-pressed', s === shell);
+      });
+      document.getElementById('active-shell-label').textContent = SHELL_META[shell];
+      renderMapPreview();
+      renderGrid();
     }
 
     function setScale(px) {
@@ -611,8 +741,8 @@ ${sampleEntry}
 
     // Initialize showcase on load
     window.addEventListener('DOMContentLoaded', () => {
-      renderGrid();
       renderMapPreview();
+      renderGrid();
       document.getElementById('ts-spec-code').textContent = buildTypeScriptSpec();
     });
   </script>

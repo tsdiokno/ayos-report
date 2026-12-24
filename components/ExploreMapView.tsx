@@ -8,10 +8,13 @@ import { getCoordinatesForReport } from '@/lib/photoMetadata';
 import {
   addConfiguredTileLayer,
   attachCooperativeGestures,
+  createCurrentLocationLayer,
   resolveMapGesturePolicy,
   toMapOptions,
+  type CurrentLocationLayer,
 } from '@/hooks/useLeafletMap';
 import { DEFAULT_PH_COORDS } from '@/lib/constants';
+import { isDeviceLocationAnchor } from '@/lib/nearMeAnchor';
 import { createCivicPinIcon } from './map/civicIcons';
 
 const ReportDetailsModal = dynamic(
@@ -34,6 +37,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletType.Map | null>(null);
   const clusterGroupRef = useRef<LeafletType.LayerGroup | null>(null);
+  const currentLocationLayerRef = useRef<CurrentLocationLayer | null>(null);
 
   // Mirrors mapInstanceRef in state so the marker effect re-runs once the async map init completes.
   const [mapInstance, setMapInstance] = useState<LeafletType.Map | null>(null);
@@ -46,6 +50,8 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
   const anchorLat = geoFilter?.lat;
   const anchorLng = geoFilter?.lng;
   const anchorCapturedAt = geoFilter?.capturedAt;
+  const anchorAccuracyMeters = geoFilter?.accuracyMeters;
+  const isDeviceAnchor = isDeviceLocationAnchor(geoFilter);
 
   // Latest filter for the init effect to read once per map creation, without re-running on every
   // anchor move.
@@ -117,6 +123,7 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
         clusterGroupRef.current = null;
+        currentLocationLayerRef.current = null;
       }
       setMapInstance(null);
     };
@@ -131,6 +138,40 @@ export const ExploreMapView: React.FC<ExploreMapViewProps> = ({
       animate: false,
     });
   }, [mapInstance, hasGeoFilter, anchorLat, anchorLng, anchorCapturedAt]);
+
+  // The device's own position, shown whenever the anchor is a device fix (the live Near Me fix or
+  // its restored cache, never a hand-dropped pin). It keeps its own layer so clustering never
+  // swallows it, and updates in place as fresh fixes arrive.
+  useEffect(() => {
+    if (!mapInstance) return;
+    const existing = currentLocationLayerRef.current;
+
+    if (!isDeviceAnchor || anchorLat === undefined || anchorLng === undefined) {
+      if (existing) {
+        mapInstance.removeLayer(existing.layer);
+        currentLocationLayerRef.current = null;
+      }
+      return;
+    }
+
+    const point = { lat: anchorLat, lng: anchorLng, accuracyMeters: anchorAccuracyMeters };
+    if (existing) {
+      existing.update(point);
+      return;
+    }
+
+    let cancelled = false;
+    void import('leaflet').then((LModule) => {
+      if (cancelled || mapInstanceRef.current !== mapInstance) return;
+      const created = createCurrentLocationLayer(LModule.default, point);
+      created.layer.addTo(mapInstance);
+      currentLocationLayerRef.current = created;
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mapInstance, isDeviceAnchor, anchorLat, anchorLng, anchorAccuracyMeters]);
 
   useEffect(() => {
     if (!mapInstance) return;

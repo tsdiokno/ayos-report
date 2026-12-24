@@ -19,6 +19,16 @@ export interface NearMeAnchorDescription {
   stale: boolean;
 }
 
+/**
+ * True when the anchor is a device fix — a live GPS fix or a restored last-known-location cache —
+ * and never a hand-dropped pin. The map's current-location marker and the pull-to-refresh fresh fix
+ * both key off this one answer, so they cannot disagree about what counts as "where you are".
+ */
+export function isDeviceLocationAnchor(geoFilter: NormalizedGeoFilter | null): boolean {
+  if (!geoFilter) return false;
+  return geoFilter.source === 'gps' || geoFilter.label === LAST_KNOWN_LOCATION_LABEL;
+}
+
 export function describeNearMeAnchor(
   geoFilter: NormalizedGeoFilter | null,
   nowMs: number = Date.now()

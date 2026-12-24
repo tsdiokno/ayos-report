@@ -223,6 +223,11 @@ export interface NormalizedGeoFilter {
    * "retrieved", so it carries no freshness claim (`lib/nearMeAnchor.ts`).
    */
   capturedAt?: number;
+  /**
+   * Horizontal accuracy radius in metres reported by the device fix that produced the anchor.
+   * Absent on a hand-dropped pin and on a cached fix restored from before accuracy was kept.
+   */
+  accuracyMeters?: number;
 }
 
 export interface SystemConfigLimits {

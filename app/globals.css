@@ -319,10 +319,12 @@
   }
 
   /*
-   * Braun Accent civic pin shell for the default map view (`components/map/civicIcons.ts`).
-   * The teardrop is a rotated square whose sharp corner lands at bottom-centre; the icon
-   * inside is rotated back so it stays upright. No hover styling (a faux hover reads as a
-   * stuck state on touch). `--icon-accent` is set inline per pin from its status.
+   * Braun Accent civic pin shell for the default map view (`components/map/civicIcons.ts`):
+   * the circular badge — a cream surface with an ink hairline and soft shadow, the category icon
+   * centred inside, and an accent anchor dot below marking the pinned point. Colours stay on the
+   * app's own pin tokens (`#FAF9F6` surface, `#1C1C1B` ink, `--icon-accent` status accent), not the
+   * handoff demo's white/charcoal literals. No hover styling (a faux hover reads as a stuck state
+   * on touch). `--icon-accent` is set inline per pin from its status.
    */
   .civic-pin-icon {
     background: transparent !important;
@@ -330,24 +332,20 @@
   }
 
   .civic-pin {
-    position: relative;
-    width: 44px;
-    height: 58px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 36px;
+    height: 45px;
   }
 
   .civic-pin__shell {
-    position: absolute;
-    left: 50%;
-    top: 28px;
-    width: 40px;
-    height: 40px;
-    margin-left: -20px;
-    margin-top: -20px;
-    border-radius: 50% 50% 50% 0;
-    transform: rotate(-45deg);
+    width: 36px;
+    height: 36px;
+    border-radius: 9999px;
     background-color: #FAF9F6;
-    border: 1.75px solid #1C1C1B;
-    box-shadow: 2px 2px 0 rgba(28, 28, 27, 0.22);
+    border: 1px solid rgba(28, 28, 27, 0.14);
+    box-shadow: 0 2px 6px rgba(28, 28, 27, 0.18);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -358,13 +356,43 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transform: rotate(45deg);
   }
 
   .civic-pin__icon svg {
     display: block;
-    width: 21px;
-    height: 21px;
+    width: 20px;
+    height: 20px;
+  }
+
+  .civic-pin__dot {
+    width: 6px;
+    height: 6px;
+    margin-top: 3px;
+    border-radius: 9999px;
+    background-color: var(--icon-accent);
+    box-shadow: 0 1px 2px rgba(28, 28, 27, 0.22);
+  }
+
+  /*
+   * Current-location marker (`createCurrentLocationLayer` in `hooks/useLeafletMap.ts`): an
+   * app-orange dot with a white outline and soft shadow. The translucent accuracy halo is a
+   * Leaflet circle drawn from the same accent, so both halves read as one marker.
+   */
+  .current-location-pin-icon {
+    background: transparent !important;
+    border: none !important;
+    pointer-events: none;
+  }
+
+  .current-location-pin {
+    display: block;
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border-radius: 9999px;
+    background-color: var(--color-accent);
+    border: 3px solid #FFFFFF;
+    box-shadow: 0 2px 6px rgba(26, 26, 24, 0.35);
   }
 
   /* CivicReporter warm-stone theme for leaflet.markercluster */

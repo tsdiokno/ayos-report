@@ -282,19 +282,20 @@ export function useExploreFilters(reports: UrbanReport[]) {
           fresh: options.fresh,
         });
         if (outcome.kind === 'fix') {
-          const { lat, lng } = outcome.fix;
+          const { lat, lng, accuracyMeters } = outcome.fix;
           // One clock read for both the cache and the geo filter, so the freshness chip and the
           // stored `savedAt` can never disagree. Consent is live whenever this fix runs (the flow
           // records it first), so the cache stays consent-tied; a consent record that goes stale
           // hides it again (`readLastKnownLocation`).
           const capturedAt = Date.now();
-          saveLastKnownLocation({ lat, lng, capturedAt });
+          saveLastKnownLocation({ lat, lng, capturedAt, accuracyMeters });
           applyGeoFilter({
             lat,
             lng,
             radiusKm: NEAR_ME_RADIUS_KM,
             source: 'gps',
             capturedAt,
+            accuracyMeters,
           });
           return outcome;
         }
@@ -418,6 +419,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
             label: LAST_KNOWN_LOCATION_LABEL,
             // The real retrieval time, never "now": the chip must not pass a cache off as live.
             capturedAt: cached.savedAt,
+            accuracyMeters: cached.accuracyMeters,
           });
         }
         triggerNativeGeolocation({ failureStatus: cached ? 'ready' : 'denied' });
@@ -444,6 +446,7 @@ export function useExploreFilters(reports: UrbanReport[]) {
             source: 'pin',
             label: LAST_KNOWN_LOCATION_LABEL,
             capturedAt: cached.savedAt,
+            accuracyMeters: cached.accuracyMeters,
           });
           logNearMeStartup({
             permission,

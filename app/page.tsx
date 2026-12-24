@@ -61,7 +61,7 @@ const InstallAppModal = dynamic(
 import { useExploreFilters } from '@/hooks/useExploreFilters';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { PULL_TO_REFRESH_SETTLE_TIMEOUT_MS } from '@/lib/constants';
-import { LAST_KNOWN_LOCATION_LABEL } from '@/lib/lastKnownLocation';
+import { isDeviceLocationAnchor } from '@/lib/nearMeAnchor';
 import { withTimeoutOutcome } from '@/lib/asyncTimeout';
 import { useFeedRefresh } from '@/hooks/useFeedRefresh';
 import { useFilterPresets } from '@/hooks/useFilterPresets';
@@ -144,9 +144,7 @@ export default function HomePage() {
   const handlePullRefresh = useCallback(async (): Promise<boolean> => {
     const shouldRefreshLocation =
       explore.activePreset === 'near_me' &&
-      (!explore.geoFilter ||
-        explore.geoFilter.source === 'gps' ||
-        explore.geoFilter.label === LAST_KNOWN_LOCATION_LABEL);
+      (!explore.geoFilter || isDeviceLocationAnchor(explore.geoFilter));
     const locationPromise: Promise<
       Awaited<ReturnType<typeof explore.refreshNearMeLocation>> | { kind: 'skipped' }
     > = shouldRefreshLocation

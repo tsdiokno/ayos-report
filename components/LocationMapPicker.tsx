@@ -10,8 +10,10 @@ import { MAP_PIN_COLORS } from '@/lib/constants';
 import {
   addConfiguredTileLayer,
   attachCooperativeGestures,
+  createCurrentLocationLayer,
   resolveMapGesturePolicy,
   toMapOptions,
+  type CurrentLocationLayer,
 } from '@/hooks/useLeafletMap';
 import { useMapGestureHint } from '@/hooks/useMapGestureHint';
 import { useAddressSearch } from '@/hooks/useAddressSearch';
@@ -93,6 +95,13 @@ interface PinOverrideState {
   isMovedByHand: boolean;
 }
 
+/** A device fix kept for the current-location marker: coordinates plus the platform's accuracy. */
+interface LocateFix {
+  lat: number;
+  lng: number;
+  accuracyMeters?: number;
+}
+
 export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   initialCoordinates,
   initialAddress = null,
@@ -118,7 +127,11 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   /** Monotonic marker so picking the same suggestion twice still moves the map. */
   const searchNonceRef = useRef(0);
   /** A device fix that resolved before the map existed, applied once the map is created. */
-  const pendingLocateRef = useRef<{ lat: number; lng: number } | null>(null);
+  const pendingLocateRef = useRef<LocateFix | null>(null);
+  /** The lazily imported Leaflet module, kept so a late fix can build the location layer. */
+  const leafletRef = useRef<typeof LeafletType | null>(null);
+  /** The device's current-location marker on the picker map, when a locate fix exists. */
+  const currentLocationLayerRef = useRef<CurrentLocationLayer | null>(null);
   /** One in-flight fix at a time: a second tap must not stack two geolocation requests. */
   const isLocatingRef = useRef(false);
 
@@ -180,6 +193,23 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
     }
     geocodeAbortRef.current?.abort();
     geocodeAbortRef.current = null;
+  }, []);
+
+  /**
+   * Paints (or moves) the device's current-location marker for a fix. The center lollipop stays the
+   * chosen pin; this marker is the device's own position, so panning the map leaves it in place.
+   */
+  const syncCurrentLocation = useCallback((fix: LocateFix) => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!map || !L) return;
+    if (currentLocationLayerRef.current) {
+      currentLocationLayerRef.current.update(fix);
+      return;
+    }
+    const created = createCurrentLocationLayer(L, fix);
+    created.layer.addTo(map);
+    currentLocationLayerRef.current = created;
   }, []);
 
   useEffect(() => {
@@ -314,18 +344,24 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       // An explicit "use my location" tap is consent to device location, shared with the
       // Near Me and photo-capture sheets (`lib/locationConsent.ts`).
       recordLocationConsent();
+      const locateFix: LocateFix = {
+        lat: fix.lat,
+        lng: fix.lng,
+        accuracyMeters: fix.accuracyMeters,
+      };
       if (!mapInstanceRef.current) {
         // The lazy Leaflet chunk is still loading: applied once the map exists.
-        pendingLocateRef.current = { lat: fix.lat, lng: fix.lng };
+        pendingLocateRef.current = locateFix;
         return;
       }
+      syncCurrentLocation(locateFix);
       moveMapTo(fix.lat, fix.lng);
       handlePositionChange(fix.lat, fix.lng, true);
     } finally {
       isLocatingRef.current = false;
       setIsLocating(false);
     }
-  }, [handlePositionChange, moveMapTo]);
+  }, [handlePositionChange, moveMapTo, syncCurrentLocation]);
 
   /**
    * A chosen search hit is a citizen action carrying a *target* only. The map jumps there and the
@@ -385,6 +421,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         onBlocked: gestureHint.onBlocked,
       });
 
+      leafletRef.current = L;
       mapInstanceRef.current = map;
       lastCenterRef.current = { lat: startCoords.lat, lng: startCoords.lng };
 
@@ -419,6 +456,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       const pendingLocate = pendingLocateRef.current;
       if (pendingLocate) {
         pendingLocateRef.current = null;
+        syncCurrentLocation(pendingLocate);
         moveMapTo(pendingLocate.lat, pendingLocate.lng);
         handlePositionChange(pendingLocate.lat, pendingLocate.lng, true);
       }
@@ -444,8 +482,17 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
+      leafletRef.current = null;
+      currentLocationLayerRef.current = null;
     };
-  }, [cancelPendingGeocode, handlePositionChange, handleMoveEnd, moveMapTo, gestureHint.onBlocked]);
+  }, [
+    cancelPendingGeocode,
+    handlePositionChange,
+    handleMoveEnd,
+    moveMapTo,
+    syncCurrentLocation,
+    gestureHint.onBlocked,
+  ]);
 
   // Follow external coordinates (preset, device fix, reset) without counting as a citizen pin. When
   // the centre is already the one this picker just reported, the citizen's own move already asked

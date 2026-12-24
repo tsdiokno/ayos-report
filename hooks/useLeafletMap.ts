@@ -2,6 +2,9 @@ import type * as LeafletType from 'leaflet';
 import {
   CARTO_ATTRIBUTION,
   CARTO_VECTOR_STYLE_URL,
+  CURRENT_LOCATION_HALO_FALLBACK_METERS,
+  CURRENT_LOCATION_HALO_MAX_METERS,
+  CURRENT_LOCATION_HALO_MIN_METERS,
   MAP_GESTURE_TOUCH_PAN_TOLERANCE_PX,
   MAP_MAX_ZOOM,
   MAP_PIN_COLORS,
@@ -108,6 +111,103 @@ export function createAccentPinIcon(L: typeof LeafletType, size: 'sm' | 'md' = '
     iconSize: [outerPx, outerPx],
     iconAnchor: [anchorX, anchorY],
   });
+}
+
+/** Applies an alpha to a `#rgb` / `#rrggbb` hex colour so the accent has one home. */
+function hexToRgba(hex: string, alpha: number): string {
+  const normalized = hex.replace('#', '');
+  const expanded =
+    normalized.length === 3
+      ? normalized
+          .split('')
+          .map((char) => char + char)
+          .join('')
+      : normalized;
+  const value = Number.parseInt(expanded, 16);
+  const red = (value >> 16) & 255;
+  const green = (value >> 8) & 255;
+  const blue = value & 255;
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+/** A device-reported position: coordinates plus the horizontal accuracy the platform broadcast. */
+export interface CurrentLocationPoint {
+  lat: number;
+  lng: number;
+  /** `Position.coords.accuracy`: halo radius in metres. Absent → the bounded fallback. */
+  accuracyMeters?: number;
+}
+
+/**
+ * The current-location marker every map surface shares: an app-orange dot with a white outline and
+ * soft shadow (styled in `app/globals.css`) over a translucent app-orange halo sized from the
+ * device's broadcasted accuracy. The returned handle keeps both layers alive so a fresh fix moves
+ * them in place instead of rebuilding the marker.
+ */
+export interface CurrentLocationLayer {
+  /** Add this group to the map, and remove it when the location no longer applies. */
+  layer: LeafletType.LayerGroup;
+  /** Moves the pin and resizes the halo in place. */
+  update(point: CurrentLocationPoint): void;
+}
+
+const CURRENT_LOCATION_PIN_PX = 16;
+
+/** Clamps the broadcasted accuracy into the halo bounds; a missing reading gets the fallback. */
+function resolveCurrentLocationHaloMeters(accuracyMeters?: number): number {
+  if (
+    typeof accuracyMeters !== 'number' ||
+    !Number.isFinite(accuracyMeters) ||
+    accuracyMeters <= 0
+  ) {
+    return CURRENT_LOCATION_HALO_FALLBACK_METERS;
+  }
+  return Math.min(
+    CURRENT_LOCATION_HALO_MAX_METERS,
+    Math.max(CURRENT_LOCATION_HALO_MIN_METERS, accuracyMeters)
+  );
+}
+
+export function createCurrentLocationLayer(
+  L: typeof LeafletType,
+  point: CurrentLocationPoint
+): CurrentLocationLayer {
+  const group = L.layerGroup();
+  const latLng: LeafletType.LatLngExpression = [point.lat, point.lng];
+
+  const halo = L.circle(latLng, {
+    radius: resolveCurrentLocationHaloMeters(point.accuracyMeters),
+    stroke: true,
+    color: hexToRgba(MAP_PIN_COLORS.accent, 0.32),
+    weight: 1,
+    fillColor: MAP_PIN_COLORS.accent,
+    fillOpacity: 0.16,
+    interactive: false,
+  });
+
+  const marker = L.marker(latLng, {
+    icon: L.divIcon({
+      className: 'current-location-pin-icon',
+      html: '<span class="current-location-pin"></span>',
+      iconSize: [CURRENT_LOCATION_PIN_PX, CURRENT_LOCATION_PIN_PX],
+      iconAnchor: [CURRENT_LOCATION_PIN_PX / 2, CURRENT_LOCATION_PIN_PX / 2],
+    }),
+    interactive: false,
+    keyboard: false,
+  });
+
+  group.addLayer(halo);
+  group.addLayer(marker);
+
+  return {
+    layer: group,
+    update(next) {
+      const nextLatLng: LeafletType.LatLngExpression = [next.lat, next.lng];
+      halo.setLatLng(nextLatLng);
+      halo.setRadius(resolveCurrentLocationHaloMeters(next.accuracyMeters));
+      marker.setLatLng(nextLatLng);
+    },
+  };
 }
 
 /**
