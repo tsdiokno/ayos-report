@@ -1,5 +1,17 @@
 # AyosReport — Civic Infrastructure Reporting App
 
+![AyosReport banner](banner.png)
+
+[![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js&logoColor=white)](https://nextjs.org)
+[![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06b6d4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-OpenNext-f38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A524.13.1-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-11.18.0-f69220?logo=pnpm&logoColor=white)](https://pnpm.io)
+[![Tests](https://img.shields.io/badge/tests-vitest-6e9f18?logo=vitest&logoColor=white)](https://vitest.dev)
+[![GitHub repo](https://img.shields.io/badge/GitHub-tsdiokno%2Fayos--report-181717?logo=github&logoColor=white)](https://github.com/tsdiokno/ayos-report)
+
 AyosReport helps you report street problems in your city. Take a photograph and send it. The app automatically sends the report to the correct agency. You can use one app to report different non-emergency street problems in many cities.
 
 Installation is quick. The app protects your identity and personal data.
