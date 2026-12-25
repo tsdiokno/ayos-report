@@ -1,32 +1,36 @@
-# AyosReport · Philippine Civic Urban Watchdog & Agency Accountability Platform
+# AyosReport — Civic Infrastructure Reporting App
 
-**AyosReport** is an open-source, mobile-first civic watchdog application designed for the Philippines. It empowers everyday citizens to document, verify, and resolve public urban hazards (potholes, dangling spaghetti wires, drainage blockages, broken streetlights, and transit breakdowns) with automated accountability delegation to government agencies.
+AyosReport helps you report street problems in your city. Take a photograph and send it. The app automatically sends the report to the correct agency. You can use one app to report different non-emergency street problems in many cities.
 
----
+Installation is quick. The app protects your identity and personal data.
 
-## Key Features
+## Automatic Agency Reporting
 
-1. **Anonymous, Frictionless Reporting**
-   - Clean, rapid reporting workflow with 140-character Twitter-style issue summaries.
-   - Automatic photo compression and metadata-based location extraction.
-   - Interactive OpenStreetMap pin picker for pinpointing coordinates anywhere in the Philippines.
-   - Single toggle for **"Severe or dangerous"** hazards.
+The app finds the correct agency automatically. It uses the location and the type of problem. It sends your photograph and the report details to that agency. This helps the agency repair the problem faster. You do not need to send an email or complete a form.
 
-2. **Accountability & Agency Delegation**
-   - Automatically maps reported issues to the legally responsible Philippine government agency (DPWH, MMDA, Meralco, Maynilad/Manila Water, Local City Hall/Barangay, DOTr/LTFRB, DICT/Telcos, and BFP/PNP).
-   - AI auto-detection powered by server-side Gemini API.
+## Easy Reporting
 
-3. **Direct Escalation ("Report Now")**
-   - Direct phone contact trigger (`tel:`) to official agency emergency and action hotlines (e.g. 165-02 for DPWH, 136 for MMDA, 8888 for LGUs, 16211 for Meralco, 911 for BFP/PNP).
-   - Pre-formatted complaint email (`mailto:`) with tracking numbers, street addresses, and formal grievance phrasing.
-   - SMS hotlines, official government portals (8888 Citizens' Portal), and one-click clipboard copying for chat and social media.
+1. Select the "Report" button.
+2. Take a photograph or upload a photograph.
+3. Select the "Submit" button.
 
-4. **Community Verification & Quorum Resolution**
-   - Citizens can vote "Been Here" to crowdsource confirmation and prioritize neglect hotspots.
-   - Transparent "Has it been fixed?" verification flow allowing citizens to upload resolution proof photos.
+The app completes the report automatically. You do not need to write a report or complete a form.
 
-5. **Universal Floating Dock Navigation**
-   - Persistent, accessible floating dock across all viewports with oversized center action trigger.
+## Many Problems, Many Cities
+
+You can report potholes, tangled wires, incomplete bridges, damaged sidewalks, damaged water lines, and uncollected waste. You do not need to find the correct Local Government Unit (LGU) or agency. The app finds the correct agency automatically from the problem type and location.
+
+## Tools for Officials
+
+LGUs and agencies can set filters to show specific reports. They can save these filters to monitor the reports. They can filter by problem type, location, and area of authority. This helps them find the problems that they must repair.
+
+## Security and Privacy
+
+Your identity stays anonymous. Verification occurs on your device. The app uses location data only for submitted photographs and to show nearby problems. The app does not store or send personal data.
+
+## For Developers: AI Support
+
+The app supports artificial intelligence (AI) tools. Use your preferred software framework and Large Language Model (LLM) to modify the app or add functions. The source code is open-source on GitHub. You can contribute to the code or copy it for your own project.
 
 ---
 
