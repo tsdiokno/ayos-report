@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveTraceId, traceSuffix, withTrace } from '@/lib/api/trace';
+import { resolveColo, resolveTraceId, traceSuffix, withTrace } from '@/lib/api/trace';
 import { enforceVerifySession, resolveVerifySessionDeviceId } from '@/lib/api/verifySessionGate';
 import { API_BODY_LIMITS, IMAGE_ANALYSIS_MAX_PX, PHOTO_CHECK_LIMIT_MESSAGE } from '@/lib/constants';
 import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
@@ -324,6 +324,8 @@ async function handleAnalyzePhoto(req: NextRequest, traceId: string) {
       // Joined onto every `[vision]` ledger line for this request, so the browser's failure
       // line and the Worker log can be matched without a console on either side.
       traceId,
+      // The edge that served this request, so a slow attempt can be localised to a colo.
+      colo: resolveColo(req.headers),
     });
 
     if (vision.status === 'skipped') {

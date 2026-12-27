@@ -25,13 +25,14 @@ export interface PhotoCaptureMeta {
   /** Plausible DateTimeOriginal as an ISO string when present. */
   capturedAt: string | null;
   /**
-   * Displayed (EXIF-oriented) pixel size when EXIF states it, otherwise null.
+   * Displayed (EXIF-oriented) pixel size when EXIF states it, else the container header's size.
    *
    * Stage 0.75 uses it to ask the browser for a *bounded* decode: `createImageBitmap` without a
    * resize target materialises the whole frame (12 MP ≈ 48 MB, 48 MP ≈ 192 MB of RGBA) before the
    * 1200 px working canvas is drawn from it, and that peak is what starves the wasm heap the
-   * redaction step needs moments later. It comes from the same EXIF parse as the GPS, so knowing
-   * the size costs no extra read.
+   * redaction step needs moments later. EXIF supplies it in the same parse as the GPS; a photo
+   * whose EXIF was stripped is backfilled from one bounded header slice (see
+   * `readContainerDimensions`), so the bound holds for a messaging-app download too.
    */
   pixelWidth: number | null;
   pixelHeight: number | null;
@@ -138,6 +139,120 @@ export async function detectImageContainer(file: File | Blob): Promise<PhotoCont
   return 'other';
 }
 
+
+/** Container-stated pixel size, read from the header — independent of EXIF. */
+export interface ContainerDimensions {
+  width: number;
+  height: number;
+}
+
+/**
+ * Bounded header slice for the dimension scan. A JPEG's SOF marker normally sits in the first
+ * kilobyte; 128 KB covers an ICC-profile or thumbnail-bearing header without ever reading the
+ * pixel payload (this is a slice, not a second read of the file).
+ */
+const CONTAINER_HEADER_SCAN_BYTES = 128 * 1024;
+
+function readJpegDimensions(view: DataView): ContainerDimensions | null {
+  if (view.byteLength < 4 || view.getUint16(0, false) !== 0xffd8) return null;
+  let offset = 2;
+  while (offset + 4 <= view.byteLength) {
+    if (view.getUint8(offset) !== 0xff) return null;
+    let marker = view.getUint8(offset + 1);
+    // Fill bytes: a marker may be preceded by any number of 0xFF.
+    while (marker === 0xff && offset + 3 <= view.byteLength) {
+      offset += 1;
+      marker = view.getUint8(offset + 1);
+    }
+    offset += 2;
+    // Standalone markers carry no length field.
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    // Entropy-coded data starts before any SOF: the header is malformed or header-less.
+    if (marker === 0xd9 || marker === 0xda) return null;
+    if (offset + 2 > view.byteLength) return null;
+    const segmentLength = view.getUint16(offset, false);
+    if (segmentLength < 2) return null;
+    // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15 (C4 = DHT, C8 = JPG, CC = DAC).
+    const isSof =
+      marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) {
+      if (offset + 7 > view.byteLength) return null;
+      // [length:2][precision:1][height:2][width:2]
+      const height = view.getUint16(offset + 3, false);
+      const width = view.getUint16(offset + 5, false);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    offset += segmentLength;
+  }
+  return null;
+}
+
+function readPngDimensions(view: DataView): ContainerDimensions | null {
+  if (view.byteLength < 24) return null;
+  if (view.getUint32(0, false) !== 0x89504e47) return null;
+  // Signature(8) + IHDR length(4) + "IHDR"(4) → width at 16, height at 20.
+  const width = view.getUint32(16, false);
+  const height = view.getUint32(20, false);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+function readWebpDimensions(view: DataView): ContainerDimensions | null {
+  if (view.byteLength < 30) return null;
+  if (view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57454250) {
+    return null;
+  }
+  const fourcc = view.getUint32(12, false);
+  if (fourcc === 0x56503858) {
+    // "VP8X": flags(4) then canvas width-1 / height-1 as little-endian 24-bit values.
+    const width = 1 + (view.getUint8(24) | (view.getUint8(25) << 8) | (view.getUint8(26) << 16));
+    const height = 1 + (view.getUint8(27) | (view.getUint8(28) << 8) | (view.getUint8(29) << 16));
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  if (fourcc === 0x56503820) {
+    // "VP8 " (lossy): frame tag(3) + start code(3), then 14-bit width and height.
+    const width = view.getUint16(26, true) & 0x3fff;
+    const height = view.getUint16(28, true) & 0x3fff;
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  if (fourcc === 0x5650384c) {
+    // "VP8L" (lossless): signature byte 0x2f, then 14-bit (width-1) and (height-1).
+    const bits = view.getUint32(21, true);
+    const width = 1 + (bits & 0x3fff);
+    const height = 1 + ((bits >> 14) & 0x3fff);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  return null;
+}
+
+/**
+ * Pixel size from the container header, for the containers whose header states it.
+ *
+ * Stage 0 reads EXIF first; a photo whose EXIF was stripped (every messaging-app download and
+ * most edited exports) has no tags left and used to arrive here with no size at all, which made
+ * stage 0.75 decode the *whole* frame before drawing the 1200 px working canvas — the ~48 MB /
+ * ~192 MB peak the bounded decode exists to prevent. Reading the header backfills exactly the
+ * fact that was missing, from one bounded slice of the same original file.
+ *
+ * Never throws: an unreadable or unusual header yields `null` and the decode simply stays
+ * unbounded, as before.
+ */
+export async function readContainerDimensions(
+  file: File | Blob,
+  container: PhotoContainerFormat
+): Promise<ContainerDimensions | null> {
+  if (container !== 'jpeg' && container !== 'png' && container !== 'webp') return null;
+  try {
+    const header = new Uint8Array(
+      await file.slice(0, CONTAINER_HEADER_SCAN_BYTES).arrayBuffer()
+    );
+    const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+    if (container === 'jpeg') return readJpegDimensions(view);
+    if (container === 'png') return readPngDimensions(view);
+    return readWebpDimensions(view);
+  } catch {
+    return null;
+  }
+}
 
 interface ExifTags {
   gps: { lat: number; lng: number } | null;
@@ -325,14 +440,28 @@ export async function extractPhotoCaptureMeta(file: File): Promise<PhotoCaptureM
   // EXIF states the camera's own axes; orientations 5-8 are the rotated ones, so the size the
   // citizen sees (and every stage after this one measures) is the swapped pair.
   const rotated = tags.orientation !== null && tags.orientation >= 5 && tags.orientation <= 8;
+  let pixelWidth = rotated ? tags.pixelHeight : tags.pixelWidth;
+  let pixelHeight = rotated ? tags.pixelWidth : tags.pixelHeight;
+
+  // A photo with no EXIF (every messaging-app download) states its size only in the container
+  // header. Without it stage 0.75 has no resize target and decodes the whole frame first, so the
+  // header is the fallback that keeps the bounded decode — same orientation rule, since the
+  // header records the stored axes, not the displayed ones.
+  if (pixelWidth === null || pixelHeight === null) {
+    const dimensions = await readContainerDimensions(file, container);
+    if (dimensions) {
+      pixelWidth = rotated ? dimensions.height : dimensions.width;
+      pixelHeight = rotated ? dimensions.width : dimensions.height;
+    }
+  }
 
   return {
     container,
     gps,
     orientation: tags.orientation,
     capturedAt: tags.capturedAt,
-    pixelWidth: rotated ? tags.pixelHeight : tags.pixelWidth,
-    pixelHeight: rotated ? tags.pixelWidth : tags.pixelHeight,
+    pixelWidth,
+    pixelHeight,
     exifReadable,
     reason: container === 'other' && !exifReadable ? 'unsupported_format' : reason,
   };

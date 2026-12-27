@@ -650,33 +650,36 @@ export const GEMINI_VISION_MEDIA_RESOLUTION = (process.env.GEMINI_VISION_MEDIA_R
 // One wall-clock budget for the whole vision ladder (server side), NOT per attempt.
 // A Worker HTTP request has no wall-clock limit while the client stays connected (only CPU
 // time is capped, and waiting on fetch does not consume it), so this cap exists to bound
-// the citizen's spinner, not the runtime. It is deliberately sized so two full slices plus
-// backoff fit: a ladder that gives each attempt less than a generation takes is what
-// produced most of the 503/504 diagnostics, because we were cancelling healthy requests.
-export const VISION_TOTAL_BUDGET_MS = 26_000;
+// the citizen's spinner, not the runtime. It is deliberately sized so two full slices fit:
+// a ladder that gives each attempt less than a generation takes is what produced most of the
+// 503/504 diagnostics, because we were cancelling healthy requests. After a full 30 s slice
+// the remaining budget is exactly one more slice, so the retry backoff clamps to zero.
+export const VISION_TOTAL_BUDGET_MS = 60_000;
 // Per-attempt slices: the first on the primary vision model, the rest on the fallback model
 // (never a shrinking ladder). The third slice is budget-gated by `withUpstreamDeadline`: it
 // only starts when `VISION_MIN_ATTEMPT_MS` still remains after the first two, so a slow or
 // timed-out pair can never launch a doomed third attempt while a fast 503 streak gets an
 // extra try from the leftover budget.
-export const VISION_STEP_TIMEOUTS_MS = [12_000, 12_000, 12_000] as const;
-// Never start an attempt with less room than this. Two effects: a slice is never cut down
-// to a doomed sliver after a slow first try, and a retry of a *timeout* only happens when
-// a full second try actually fits in the remaining budget.
-export const VISION_MIN_ATTEMPT_MS = 9_000;
+export const VISION_STEP_TIMEOUTS_MS = [30_000, 30_000, 30_000] as const;
+// Never start an attempt with less room than a full slice. Two effects: a slice is never
+// cut down to a doomed sliver after a slow first try, and a retry of a *timeout* only
+// happens when a whole second slice still fits in the remaining budget.
+export const VISION_MIN_ATTEMPT_MS = 30_000;
 // Backoff between attempts (jittered by up to 50%). Retrying a 503 in 350ms landed in the
 // same overloaded window; 900ms lets one in-flight batch drain first.
 export const VISION_ATTEMPT_BACKOFF_MS = 900;
 // Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
-// Gemini per-call thinking level. Blank is the default and means THINKING OFF (the provider
-// sends `thinkingBudget: 0`): measured against `gemini-3.8-flash` on `v1beta`, `MINIMAL`
-// is rejected with 400 INVALID_ARGUMENT ("Thinking level MINIMAL is not supported for this
-// model"), while hard-off answered correctly with zero thought tokens — and the call only
-// fills a small JSON object, so reasoning buys latency and billed output, not accuracy.
-// `minimal|low|medium|high` stay selectable to A/B quality vs latency; a rejected level is
-// recovered instead of failing the check (see VISION_OPTIONAL_CONFIG_RETRY_TTL_MS).
-export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || '')
+// Gemini per-call thinking level. Defaults to `low` (GEMINI_VISION_THINKING_LEVEL): the
+// model's own default is a deeper, slower thinking pass, and a production photo check had
+// both attempts time out at the slice boundary with no answer at all. `low` keeps a short
+// deliberation without that latency. Measured against `gemini-3.8-flash` on `v1beta`,
+// `MINIMAL` is rejected with 400 INVALID_ARGUMENT ("Thinking level MINIMAL is not supported
+// for this model"), so it is never the default. `minimal|low|medium|high` stay selectable to
+// A/B quality vs latency; a rejected level is recovered instead of failing the check (see
+// VISION_OPTIONAL_CONFIG_RETRY_TTL_MS). Thinking off is still reachable by setting
+// GEMINI_VISION_THINKING_BUDGET=0, which takes precedence over any level.
+export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || 'low')
   .trim()
   .toLowerCase();
 // Hard thinking budget (tokens) for models that expose `thinkingBudget` (`0` disables
@@ -722,14 +725,14 @@ export const WORKERS_AI_VISION_TIMEOUT_MS = 12_000;
 
 // Client-side analyze-photo budget. Must outlast the whole server ladder plus network
 // overhead, otherwise the browser gives up on an answer the Worker is about to send.
-export const ANALYZE_PHOTO_CLIENT_TIMEOUT_MS = 30_000;
+export const ANALYZE_PHOTO_CLIENT_TIMEOUT_MS = 70_000;
 // Total request passes. One automatic re-check rides out a short upstream blip; the
 // manual "Check photo again" action remains the last resort.
 export const ANALYZE_PHOTO_CLIENT_RETRY_ATTEMPTS = 2;
 export const ANALYZE_PHOTO_CLIENT_RETRY_BACKOFF_MS = 1_500;
 // Only spend a second pass when the first one failed FAST (Worker 5xx, rate limit, network
 // reset). Once a request has burned the full server ladder there is no point restarting it
-// automatically: the citizen gets "Check photo again" instead of a second 26s wait.
+// automatically: the citizen gets "Check photo again" instead of a second full-ladder wait.
 export const ANALYZE_PHOTO_CLIENT_RETRY_MAX_ELAPSED_MS = 6_000;
 
 // Photo-check budget (`lib/photoCheckBudget.ts`). A validated photo nobody submitted is the

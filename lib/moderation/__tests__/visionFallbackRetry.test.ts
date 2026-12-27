@@ -234,10 +234,10 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     }
   });
 
-  it('turns thinking off by default and reports each attempt latency', async () => {
-    // Blank env means thinking off (thinkingBudget 0): gemini-3.8-flash rejects
-    // thinkingLevel MINIMAL with 400 INVALID_ARGUMENT, and a classification call has
-    // nothing to reason about.
+  it('uses low thinking by default and reports each attempt latency', async () => {
+    // Default env means thinking level `low` (GEMINI_VISION_THINKING_LEVEL): the model's own
+    // default is a slower, deeper pass that timed out a production check, while `low` keeps a
+    // short deliberation. `minimal` is rejected by gemini-3.8-flash with 400 INVALID_ARGUMENT.
     const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       generateContentMock.mockRejectedValueOnce(statusError(503));
@@ -249,9 +249,9 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
       });
 
       expect(outcome.status).toBe('valid');
-      if (!GEMINI_VISION_THINKING_LEVEL && GEMINI_VISION_THINKING_BUDGET === undefined) {
+      if (GEMINI_VISION_THINKING_BUDGET === undefined && GEMINI_VISION_THINKING_LEVEL === 'low') {
         expect(generateContentMock.mock.calls[0][0].config.thinkingConfig).toEqual({
-          thinkingBudget: 0,
+          thinkingLevel: 'LOW',
         });
       }
 
@@ -263,6 +263,10 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
       expect(visionLines).toHaveLength(2);
       expect(visionLines[0]).toContain('provider=Gemini');
       expect(visionLines[0]).toContain('latencyMs=');
+      // The thinking control the attempt actually carried is on every attempt line.
+      if (GEMINI_VISION_THINKING_BUDGET === undefined && GEMINI_VISION_THINKING_LEVEL === 'low') {
+        expect(visionLines[0]).toContain('thinking=low');
+      }
     } finally {
       infoSpy.mockRestore();
     }
@@ -291,8 +295,8 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
 
       const [firstCall, retryCall] = generateContentMock.mock.calls.map((call) => call[0]);
       expect(retryCall.model).toBe(firstCall.model);
-      if (!GEMINI_VISION_THINKING_LEVEL && GEMINI_VISION_THINKING_BUDGET === undefined) {
-        expect(firstCall.config.thinkingConfig).toEqual({ thinkingBudget: 0 });
+      if (GEMINI_VISION_THINKING_BUDGET === undefined && GEMINI_VISION_THINKING_LEVEL === 'low') {
+        expect(firstCall.config.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
       }
       expect(retryCall.config.thinkingConfig).toBeUndefined();
       // Only the optional fields are dropped: the image part, prompt, and JSON contract stay.

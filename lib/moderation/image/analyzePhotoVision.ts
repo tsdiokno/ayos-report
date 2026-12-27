@@ -130,9 +130,9 @@ function buildVisionModelLadder(): VisionModelStep[] {
 }
 
 /**
- * Thinking level override, read from `GEMINI_VISION_THINKING_LEVEL` at module load
- * (`minimal|low|medium|high`). Unset or unrecognized means "no level override" — the
- * default is thinking off, see `visionThinkingConfig`.
+ * Thinking level, read from `GEMINI_VISION_THINKING_LEVEL` at module load
+ * (`minimal|low|medium|high`; the constant defaults to `low`). Unrecognized means "no level
+ * override" — the request then falls back to thinking off, see `visionThinkingConfig`.
  */
 function visionThinkingLevel(): ThinkingLevel | undefined {
   switch (GEMINI_VISION_THINKING_LEVEL) {
@@ -151,17 +151,16 @@ function visionThinkingLevel(): ThinkingLevel | undefined {
 
 /**
  * The one thinking control a request carries: `GEMINI_VISION_THINKING_BUDGET` if set,
- * else `GEMINI_VISION_THINKING_LEVEL`, else nothing = thinking off. `thinkingLevel`
+ * else `GEMINI_VISION_THINKING_LEVEL` (default `low`), else thinking off. `thinkingLevel`
  * and `thinkingBudget` are mutually exclusive on the wire and Gemini rejects a config that
  * carries both, so exactly one is emitted.
  *
- * Measured against `gemini-3.8-flash` on `v1beta` (the default vision model):
- * `MINIMAL` is rejected outright with 400 INVALID_ARGUMENT ("Thinking level MINIMAL is not
- * supported for this model"), which cost every fresh isolate a wasted round-trip inside a 12 s
- * slice and then ran with no thinking config at all (274-337 thought tokens, 4.6-10.2 s per
- * check). Hard off answered correctly on every dummy photo in 3.3-7.4 s with zero thought
- * tokens, and the call only fills a small JSON object, so reasoning buys latency and billed
- * output and nothing else.
+ * Measured against `gemini-3.8-flash` on `v1beta` (the default vision model): `MINIMAL` is
+ * rejected outright with 400 INVALID_ARGUMENT ("Thinking level MINIMAL is not supported for
+ * this model"), which cost every fresh isolate a wasted round-trip and then ran with no
+ * thinking config at all (the model's own deeper default). `low` keeps a short deliberation;
+ * a production check whose attempts all timed out at the slice boundary is what raised the
+ * default from thinking-off to `low` while also widening the slice.
  */
 function visionThinkingConfig(): Pick<VisionOptionalConfig, 'thinkingLevel' | 'thinkingBudget'> {
   if (GEMINI_VISION_THINKING_BUDGET !== undefined) {
@@ -170,6 +169,24 @@ function visionThinkingConfig(): Pick<VisionOptionalConfig, 'thinkingLevel' | 't
   const level = visionThinkingLevel();
   if (level !== undefined) return { thinkingLevel: level };
   return { thinkingBudget: 0 };
+}
+
+/** Marker for an attempt whose request carried no thinking control at all. */
+const THINKING_OMITTED = 'omitted';
+
+/**
+ * The thinking control a request is configured to carry, in the one vocabulary the `[vision]`
+ * attempt line prints: `low` / `minimal` / …, `budget:<n>` for a hard budget, or `omitted`
+ * when the optional config is absent (the isolate remembers a 400 rejection, or the request
+ * is retried without it). Never throws.
+ */
+function describeThinking(optionalConfig: VisionOptionalConfig | null): string {
+  if (!optionalConfig) return THINKING_OMITTED;
+  if (optionalConfig.thinkingBudget !== undefined) return `budget:${optionalConfig.thinkingBudget}`;
+  if (optionalConfig.thinkingLevel !== undefined) {
+    return String(optionalConfig.thinkingLevel).toLowerCase();
+  }
+  return THINKING_OMITTED;
 }
 
 /**
@@ -343,8 +360,13 @@ function isRequestRejection(err: unknown): boolean {
  * remembered for the isolate only when dropping them actually fixed the request, so a 400 that
  * is really about the image or the schema never poisons the tuning for later checks.
  */
-async function requestVisionAnalysis(params: VisionRequestParams): Promise<VisionRawResponse> {
+async function requestVisionAnalysis(
+  params: VisionRequestParams,
+  /** Set to the thinking control the request that last ran actually carried. */
+  thinking: { value: string }
+): Promise<VisionRawResponse> {
   if (optionalConfigSuppressed()) {
+    thinking.value = THINKING_OMITTED;
     return toVisionRawResponse(
       await buildVisionRequest({ ...params, optionalConfig: null }),
       params.model
@@ -356,6 +378,7 @@ async function requestVisionAnalysis(params: VisionRequestParams): Promise<Visio
     if (!isRequestRejection(err)) throw err;
     // A second rejection propagates untouched: the payload itself is wrong, and the ladder's
     // diagnostic now carries Gemini's own message.
+    thinking.value = THINKING_OMITTED;
     const degraded = await buildVisionRequest({ ...params, optionalConfig: null });
     optionalConfigRejectedAt = Date.now();
     console.warn(
@@ -373,6 +396,8 @@ export async function runSingleCallVisionAnalysis(params: {
   callerSignal?: AbortSignal;
   /** Request trace id, joined onto this call's ledger lines (`lib/api/trace.ts`). */
   traceId?: string;
+  /** Cloudflare colo that served the request (`resolveColo`), joined onto attempt lines. */
+  colo?: string;
 }): Promise<VisionAnalysisOutcome> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -385,12 +410,16 @@ export async function runSingleCallVisionAnalysis(params: {
     // instruction omits the duplicated enum prose that prompt-only providers still need.
     const systemInstruction = buildGeminiSystemInstruction();
     // Optional token cap for the image part (see `visionMediaResolution`). Unset keeps the
-    // model default; the 384 px analysis frame already bounds the image content. Thinking is
-    // off unless overridden (see `visionThinkingConfig`).
+    // model default; the 384 px analysis frame already bounds the image content. Thinking
+    // defaults to `low` (see `visionThinkingConfig`).
     const optionalConfig: VisionOptionalConfig = {
       ...visionThinkingConfig(),
       mediaResolution: visionMediaResolution(),
     };
+    // What the request that just finished actually carried, for the `[vision]` attempt line:
+    // `requestVisionAnalysis` overwrites it when it drops the optional config (isolate memory
+    // or a 400 recovery), so the log never claims a thinking level the call did not send.
+    const attemptThinking = { value: describeThinking(optionalConfig) };
 
     let raw: VisionRawResponse;
     // Last reply the shared parser could not use (truncated or empty JSON object). Kept so an
@@ -401,16 +430,20 @@ export async function runSingleCallVisionAnalysis(params: {
         // Only the last attempt decides the diagnostic, so the marker never outlives its slice:
         // a transport failure on the retry must be reported as one, not as the earlier reply.
         unusableReply = undefined;
-        const attempt = await requestVisionAnalysis({
-          ai,
-          model: step.model,
-          mimeType: params.mimeType,
-          base64: params.base64,
-          systemInstruction,
-          timeoutMs: step.timeoutMs,
-          signal,
-          optionalConfig,
-        });
+        attemptThinking.value = describeThinking(optionalConfig);
+        const attempt = await requestVisionAnalysis(
+          {
+            ai,
+            model: step.model,
+            mimeType: params.mimeType,
+            base64: params.base64,
+            systemInstruction,
+            timeoutMs: step.timeoutMs,
+            signal,
+            optionalConfig,
+          },
+          attemptThinking
+        );
         if (attempt.terminalRejection || hasUsableVisionPayload(attempt.text)) return attempt;
         // A truncated or empty completion is what a starved output budget looks like, and the
         // next slice (the fallback model) is a real second chance. Thrown with no status so the
@@ -439,7 +472,11 @@ export async function runSingleCallVisionAnalysis(params: {
         // A closed modal / new photo aborts the in-flight generation instead of letting the
         // paid request run to completion for a response nobody will read.
         callerSignal: params.callerSignal,
-        onAttempt: (report) => logVisionAttempt('Gemini', report, params.traceId),
+        onAttempt: (report) =>
+          logVisionAttempt('Gemini', report, params.traceId, {
+            thinking: attemptThinking.value,
+            colo: params.colo,
+          }),
       });
       raw = outcome.result;
     } catch (err) {
@@ -487,6 +524,7 @@ export const geminiVisionProvider: VisionProvider = {
       base64: input.base64,
       callerSignal: input.callerSignal,
       traceId: input.traceId,
+      colo: input.colo,
     });
   },
 };

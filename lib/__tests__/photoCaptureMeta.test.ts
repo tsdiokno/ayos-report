@@ -1,5 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { extractPhotoCaptureMeta, detectImageContainer } from '@/lib/photoCaptureMeta';
+import {
+  extractPhotoCaptureMeta,
+  detectImageContainer,
+  readContainerDimensions,
+} from '@/lib/photoCaptureMeta';
 import { extractExifGps } from '@/lib/photoMetadata';
 
 /**
@@ -154,5 +158,57 @@ describe('extractPhotoCaptureMeta (stage 0)', () => {
     expect(meta.gps).toBeNull();
     expect(meta.exifReadable).toBe(false);
     expect(['no_exif_segment', 'reader_unavailable', 'unsupported_format']).toContain(meta.reason);
+  });
+
+  it('reads the pixel size from a JPEG header when EXIF was stripped', async () => {
+    // SOI + SOF0 (height 2560, width 1920) + EOI: the shape of a messaging-app download.
+    const sof0 = [0xff, 0xc0, ...u16be(17), 8, ...u16be(2560), ...u16be(1920), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+    const jpeg = new Uint8Array([0xff, 0xd8, ...sof0, 0xff, 0xd9]);
+    const meta = await extractPhotoCaptureMeta(toFile(jpeg));
+    expect(meta.container).toBe('jpeg');
+    expect(meta.exifReadable).toBe(false);
+    expect(meta.pixelWidth).toBe(1920);
+    expect(meta.pixelHeight).toBe(2560);
+  });
+
+  it('does not let the header override EXIF dimensions', async () => {
+    const sof0 = [0xff, 0xc0, ...u16be(17), 8, ...u16be(2560), ...u16be(1920), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+    const withExif = buildJpeg({ xmpFirst: false });
+    const jpeg = new Uint8Array([...withExif.slice(0, withExif.length - 2), ...sof0, 0xff, 0xd9]);
+    const meta = await extractPhotoCaptureMeta(toFile(jpeg));
+    expect(meta.exifReadable).toBe(true);
+    // The fixture's EXIF block states no dimensions, so the header fills them in.
+    expect(meta.pixelWidth).toBe(1920);
+    expect(meta.pixelHeight).toBe(2560);
+  });
+});
+
+describe('readContainerDimensions (EXIF-less header fallback)', () => {
+  it('reads PNG IHDR dimensions', async () => {
+    const bytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+      0, 0, 0x07, 0x80, 0, 0, 0x0a, 0x00,
+      8, 6, 0, 0, 0,
+    ]);
+    const dims = await readContainerDimensions(new Blob([bytes]), 'png');
+    expect(dims).toEqual({ width: 1920, height: 2560 });
+  });
+
+  it('reads WebP VP8X canvas dimensions', async () => {
+    const bytes = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+      0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0,
+      0, 0, 0, 0,
+      0x7f, 0x07, 0, // width-1 = 1920-1
+      0xff, 0x09, 0, // height-1 = 2560-1
+    ]);
+    const dims = await readContainerDimensions(new Blob([bytes]), 'webp');
+    expect(dims).toEqual({ width: 1920, height: 2560 });
+  });
+
+  it('returns null for a container whose header it does not read', async () => {
+    expect(await readContainerDimensions(new Blob([new Uint8Array(64)]), 'heic')).toBeNull();
+    expect(await readContainerDimensions(new Blob([new Uint8Array(4)]), 'jpeg')).toBeNull();
   });
 });

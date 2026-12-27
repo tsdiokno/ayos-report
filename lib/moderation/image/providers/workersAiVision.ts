@@ -276,7 +276,8 @@ export const workersAiVisionProvider: VisionProvider = {
           sliceMs: WORKERS_AI_VISION_TIMEOUT_MS,
           outcome: attemptOutcome,
         },
-        input.traceId
+        input.traceId,
+        { colo: input.colo }
       );
     }
   },

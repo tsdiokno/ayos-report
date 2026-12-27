@@ -59,6 +59,22 @@ export function withTrace<T extends Response>(response: T, traceId: string): T {
   return response;
 }
 
+/** Cloudflare colo codes are the three-letter airport code trailing `cf-ray`. */
+const COLO_PATTERN = /^[A-Z]{3}$/;
+
+/**
+ * The Cloudflare colo that served this request (`SIN`, `NRT`, …), read from `cf-ray`'s
+ * trailing segment (`<ray-id>-<colo>`) — the same header the trace id falls back to.
+ * Diagnostics only, joined onto `[vision]` attempt lines so a slow upstream can be localised
+ * to an edge; `undefined` off-Cloudflare (local dev, tests) and never trusted for a decision.
+ */
+export function resolveColo(headers: Headers): string | undefined {
+  const ray = (headers.get(CF_RAY_HEADER) || '').trim();
+  if (!ray.includes('-')) return undefined;
+  const suffix = ray.slice(ray.lastIndexOf('-') + 1).toUpperCase();
+  return COLO_PATTERN.test(suffix) ? suffix : undefined;
+}
+
 /** ` trace=<id>` when there is one, else an empty string — for appending to a ledger line. */
 export function traceSuffix(traceId?: string | null): string {
   const normalized = normalizeTraceId(traceId);

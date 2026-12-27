@@ -57,6 +57,13 @@ export interface VisionAnalysisInput {
    * Diagnostics only — never part of the verdict, and never forwarded upstream.
    */
   traceId?: string;
+  /**
+   * The Cloudflare colo (edge airport code, e.g. `SIN`) that served the request, read from
+   * `cf-ray` by the route (`resolveColo` in `lib/api/trace.ts`). Joined onto every attempt
+   * line so a slow upstream can be localised to an edge. Diagnostics only — never part of the
+   * verdict, and never forwarded upstream.
+   */
+  colo?: string;
 }
 
 export type VisionAnalysisOutcome =
@@ -263,12 +270,17 @@ export function buildVisionSteps<T extends { timeoutMs: number; model?: string }
  * One structured log line per ladder attempt. `latencyMs` is the number to tune the slices
  * from (set each timeout around 2-3x the observed p95), `sliceMs` is what the attempt was
  * allowed, and `outcome`/`status` separate our own deadline from a real upstream failure.
- * Cost is one string per attempt, and nothing here can throw into the ladder.
+ * `thinking` is the thinking control the request that produced this attempt actually
+ * carried (`low`, `budget:0`, or `omitted` when a rejected optional config was dropped) and
+ * `colo` is the Cloudflare edge that served it, so a timeout can be told apart from a slow
+ * model and localised to an edge. Cost is one string per attempt, and nothing here can
+ * throw into the ladder.
  */
 export function logVisionAttempt(
   providerLabel: string,
   report: UpstreamAttemptReport,
-  traceId?: string
+  traceId?: string,
+  extras?: { thinking?: string; colo?: string }
 ): void {
   const parts = [
     `provider=${providerLabel}`,
@@ -279,6 +291,8 @@ export function logVisionAttempt(
     `outcome=${report.outcome}`,
   ];
   if (report.status !== undefined) parts.push(`status=${report.status}`);
+  if (extras?.thinking) parts.push(`thinking=${extras.thinking}`);
+  if (extras?.colo) parts.push(`colo=${extras.colo}`);
   if (report.detail) parts.push(`detail=${report.detail}`);
   if (traceId) parts.push(`trace=${traceId}`);
   console.info('[vision]', parts.join(' '));

@@ -249,7 +249,8 @@ export const openRouterVisionProvider: VisionProvider = {
           // One rule for every provider: a 429 is key-wide and never retried
           // (50 requests/day on a free OpenRouter key, `DEPLOY.md` Step 3.1).
           isRetryable: isRetryableVisionError,
-          onAttempt: (report) => logVisionAttempt('OpenRouter', report, input.traceId),
+          onAttempt: (report) =>
+            logVisionAttempt('OpenRouter', report, input.traceId, { colo: input.colo }),
         }
       );
       return finalizeVisionResponse('OpenRouter', outcome.result);

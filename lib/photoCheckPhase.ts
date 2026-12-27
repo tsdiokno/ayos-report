@@ -106,7 +106,9 @@ export const PHOTO_STEP_COPY: Record<PhotoPipelineStep, PhotoStepCopy> = {
     action: 'Choose Another Photo',
   },
   analysis: {
-    loading: 'Identifying details…',
+    // The server vision call can now legitimately run up to the ladder budget, so the overlay
+    // says plainly what is happening while the citizen waits instead of a vague step label.
+    loading: 'Checking photo…',
     error: "Couldn't finish analyzing your photo. Tap retry to try this step again.",
     remedy: 'retry',
     action: 'Retry Step',
