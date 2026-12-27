@@ -10,6 +10,17 @@
   "triggers": {
     "crons": ["*/5 * * * *"]
   },
+  // The cron hop goes through a self service binding, not a plain fetch to the Worker's own
+  // `*.workers.dev` hostname: that answers HTTP 404 `error code: 1042` (measured on the first
+  // deployed cron tick at 11:40Z), because a Worker may not subrequest its own hostname. The
+  // binding name matches the OpenNext wrangler template, so a caching override that needs
+  // `WORKER_SELF_REFERENCE` continues to resolve it.
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "ayos-report"
+    }
+  ],
   "name": "ayos-report",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
