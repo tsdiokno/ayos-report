@@ -54,7 +54,7 @@ import {
 import { decodePlateOutputs, type PlateTensor } from './plates';
 import { ensureRedactionReady, isRedactionWarm } from './preload';
 import { describeCauseText, describeRunFailure } from './runFailure';
-import { decodeYuNetOutputs, type YuNetTensor } from './yunet';
+import { decodeYuNetOutputs, toYuNetLogits, type YuNetTensor } from './yunet';
 import type {
   BoxFrame,
   RedactionBox,
@@ -313,7 +313,7 @@ async function detectBoxes(
 
   const detected =
     spec.kind === 'face'
-      ? decodeYuNetOutputs(tensors as YuNetTensor[], frame, {
+      ? decodeYuNetOutputs(toYuNetLogits(tensors as YuNetTensor[]), frame, {
           scoreThreshold,
           minAspect: spec.minAspect,
           maxAspect: spec.maxAspect,

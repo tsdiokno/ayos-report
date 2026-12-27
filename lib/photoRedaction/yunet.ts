@@ -8,11 +8,20 @@ import type { RedactionBox } from './types';
  *
  * Model contract (`face_detection_yunet_2023mar.onnx`, input 1x3xHxW float32, RGB, 0-255,
  * H/W multiple of 32, no normalisation):
- *   - `cls_<stride>`  [1, N, 1]  face/background logit per prior
- *   - `obj_<stride>`  [1, N, 1]  objectness logit per prior
+ *   - `cls_<stride>`  [1, N, 1]  face/background **logit** per prior
+ *   - `obj_<stride>`  [1, N, 1]  objectness **logit** per prior
  *   - `bbox_<stride>` [1, N, 4]  dx, dy, dw, dh relative to the prior centre
  *   - `kps_<stride>`  [1, N, 10] five landmarks (unused: the padded box covers them)
  * where N = (H / stride) * (W / stride) and score = sqrt(sigmoid(cls) * sigmoid(obj)).
+ *
+ * Measured against the shipped export (`public/models/redaction/yunet-faces-fp32.onnx` and
+ * `-int8.onnx`): the graph's last ops are Sigmoid on every `cls_*`/`obj_*` head, so the tensors
+ * arrive as probabilities (on a zero input `cls_8` sits in 0.44-0.91 and `obj_*` is 0.0000),
+ * NOT as logits. Feeding them to `sigmoid` a second time maps every probability into 0.5-0.73,
+ * i.e. above every redaction floor: on a photo with no faces the 0.45 threshold let all 8,400
+ * priors through and the run reported the 64-box cap and fell back to flat covers. `toYuNetLogits`
+ * below is the boundary adaptation that restores the logit contract this decoder is specified
+ * on — do not feed raw model tensors to `decodeYuNetOutputs`.
  */
 export interface YuNetTensor {
   name: string;
@@ -58,6 +67,37 @@ export function sigmoid(value: number): number {
   if (value >= 0) return 1 / (1 + Math.exp(-value));
   const exp = Math.exp(value);
   return exp / (1 + exp);
+}
+
+/**
+ * Inverse of `sigmoid` for the probability the export emits. `sigmoid(logit(p)) === p`, so the
+ * decoder keeps its logit contract (and its unit tests) while the score the model intended —
+ * `sqrt(cls * obj)` on the probabilities — is what actually reaches the threshold. `0` maps to
+ * `-Infinity` and `1` to `Infinity`, both of which `sigmoid` maps back exactly; a non-finite
+ * input stays `NaN` and `sigmoid` rejects it.
+ */
+export function logitFromProbability(value: number): number {
+  if (!Number.isFinite(value)) return Number.NaN;
+  const clamped = Math.min(1, Math.max(0, value));
+  return Math.log(clamped / (1 - clamped));
+}
+
+/**
+ * The boundary between the shipped export and `decodeYuNetOutputs`: `cls`/`obj` are already
+ * sigmoid-activated by the graph, so they are converted back to logits here. `bbox`/`kps` are
+ * regression outputs and pass through untouched.
+ */
+export function toYuNetLogits(tensors: readonly YuNetTensor[]): YuNetTensor[] {
+  return tensors.map((tensor) => {
+    const name = tensor.name.toLowerCase();
+    const isScoreHead = name.includes('cls') || name.includes('obj');
+    if (!isScoreHead) return tensor;
+    const data = new Float32Array(tensor.data.length);
+    for (let index = 0; index < data.length; index += 1) {
+      data[index] = logitFromProbability(tensor.data[index]);
+    }
+    return { ...tensor, data };
+  });
 }
 
 export function decodeYuNetOutputs(
