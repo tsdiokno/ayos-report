@@ -192,6 +192,15 @@ export function usePhotoSubmissionFlow(options: PhotoSubmissionFlowOptions) {
         if (seq !== aiRequestSeqRef.current || controller.signal.aborted) return;
 
         if (result.rejected) {
+          // One ledger line per verdict, carrying the trace id the Worker logged the same
+          // request under: a rejection is a real answer, so it belongs in the tab alongside the
+          // "unavailable" line instead of being visible only as an overlay. Verdict code and
+          // trace only — never the moderated text or the photo.
+          console.warn(
+            `[photo-check] rejected: code=${result.code ?? 'unknown'}${
+              result.terminal ? ' terminal=true' : ''
+            } trace=${result.traceId ?? 'none'}`
+          );
           setIsPhotoVerified(false);
           setPhotoCheckPhase('rejected');
           clearPhotoArtifacts();
@@ -209,6 +218,14 @@ export function usePhotoSubmissionFlow(options: PhotoSubmissionFlowOptions) {
         }
 
         if (result.ok && result.category && result.description) {
+          // The other half of the ledger: the cleared verdict names its category and provider
+          // and joins the Worker's `[vision] ... outcome=ok` line by trace id. No description,
+          // no photo, no token.
+          console.info(
+            `[photo-check] ok: category=${result.category} provider=${
+              result.provider ?? 'unknown'
+            } trace=${result.traceId ?? 'none'}`
+          );
           photoClearanceTokenRef.current = result.photoClearanceToken || null;
           setIsPhotoVerified(Boolean(result.photoClearanceToken));
           setPhotoCheckPhase(result.photoClearanceToken ? 'ready' : 'rejected');

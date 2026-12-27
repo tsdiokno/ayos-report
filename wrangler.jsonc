@@ -22,13 +22,16 @@
   "vars": {
     "CF_WORKERS": "1",
     "HANDLE_RESTORE_ENABLED": "false",
-    // Vision model pair, pinned here so attempt 1 is the flash model and the switch is to a
-    // DIFFERENT, lighter model. Left to the defaults both resolve to GEMINI_FALLBACK_MODEL, so
-    // a 503/timeout on the flash model was only ever retried on the same overloaded model.
-    // Measured against both models on v1beta with the production request shape (image part +
-    // mediaResolution low + responseSchema): gemini-3.5-flash-lite answers in ~2.0 s.
-    "GEMINI_VISION_MODEL": "gemini-3.8-flash",
-    "GEMINI_VISION_FALLBACK_MODEL": "gemini-3.5-flash-lite",
+    // Vision model pair, pinned here so attempt 1 is the FAST model and the switch is to a
+    // DIFFERENT, heavier one (both stay light vision models; neither is the heavy text model,
+    // which `lib/moderation/__tests__/aiGuardrails.test.ts` pins). Left to the defaults both
+    // resolve to the same model, so a timeout was only ever retried on the model that had just
+    // timed out. Measured on a live check (same production request shape: image part +
+    // mediaResolution low + responseSchema): gemini-3.8-flash burned its whole 28 s slice with
+    // outcome=timeout and no answer, while gemini-3.5-flash-lite answered in 957 ms (~2.0 s on
+    // v1beta). fast-lite goes first; 3.8-flash is the escalation when the fast model 503s.
+    "GEMINI_VISION_MODEL": "gemini-3.5-flash-lite",
+    "GEMINI_VISION_FALLBACK_MODEL": "gemini-3.8-flash",
     // Halves the image-token cost of one photo check (prompt 1503 -> 705 tokens on the 384 px
     // frame) and is the setting `.env.example` already recommends for the deployed Worker.
     // Verified against the three sample photos: identical categories, equivalent descriptions.

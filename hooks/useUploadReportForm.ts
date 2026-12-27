@@ -452,6 +452,12 @@ export function useUploadReportForm({
         code: result.code,
         rawMessage: result.error,
         field: 'photo',
+        // The Worker logged the same id on its `[vision]` lines and the tab printed it on its
+        // `[photo-check] rejected` line, so the rejection's reference line and copied report
+        // join the three. Verdict code and trace only.
+        technicalDetail: result.traceId
+          ? `photo-check rejected code=${result.code ?? 'unknown'} trace=${result.traceId}`
+          : undefined,
       });
     },
     onAnalysisUnavailable: (info) => {
