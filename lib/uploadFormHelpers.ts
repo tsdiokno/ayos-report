@@ -467,6 +467,8 @@ export interface PhotoAnalysisResult {
   error?: string;
   /** Technical, bug-report-friendly reason when the AI check could not complete. */
   diagnostic?: string;
+  /** The upstream's own error text (server-forwarded, console only; never rendered/copied). */
+  detail?: string;
   /** Which vision provider handled the check (diagnostics only; never a user-facing label). */
   provider?: VisionProviderId;
 }
@@ -594,6 +596,7 @@ export async function requestPhotoAnalysis(
       message?: string;
       error?: string;
       diagnostic?: string;
+      detail?: string;
       provider?: VisionProviderId;
     };
 
@@ -622,6 +625,7 @@ export async function requestPhotoAnalysis(
         retryAfterMs: data.retryAfterMs,
         code: data.code,
         diagnostic: data.diagnostic || data.message || 'analyze-photo returned retryable 422',
+        detail: data.detail,
         provider: data.provider,
       };
     }
@@ -655,6 +659,7 @@ export async function requestPhotoAnalysis(
         // A branch that reports no diagnostic must still leave something in the copied report:
         // the route's own technical reason beats a bare status code.
         diagnostic: data.diagnostic || data.error || `analyze-photo HTTP ${res.status}`,
+        detail: data.detail,
         provider: data.provider,
       };
     }
@@ -677,6 +682,7 @@ export async function requestPhotoAnalysis(
       retryReason: data.retryReason || 'upstream',
       retryAfterMs: data.retryAfterMs,
       diagnostic: data.diagnostic || 'analyze-photo returned no usable result',
+      detail: data.detail,
       provider: data.provider,
     };
   } catch (err) {

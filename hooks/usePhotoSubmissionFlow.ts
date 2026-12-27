@@ -230,10 +230,20 @@ export function usePhotoSubmissionFlow(options: PhotoSubmissionFlowOptions) {
         } else {
           setIsPhotoVerified(false);
           setPhotoCheckPhase('unavailable');
+          const technicalDetail = result.provider
+            ? `${result.provider}: ${result.diagnostic}`
+            : result.diagnostic;
+          // One line per failed check in the browser console, carrying the upstream's own
+          // message when the server forwarded one: the manifest detail stays the terse
+          // diagnostic, so this is the only place the real production error is readable
+          // from the tab the check ran in.
+          console.warn(
+            `[photo-check] analysis unavailable: ${technicalDetail ?? 'no diagnostic'}${
+              result.detail ? ` detail=${result.detail}` : ''
+            }${result.retryReason ? ` retryReason=${result.retryReason}` : ''}`
+          );
           optionsRef.current.onAnalysisUnavailable({
-            technicalDetail: result.provider
-              ? `${result.provider}: ${result.diagnostic}`
-              : result.diagnostic,
+            technicalDetail,
             errorMessage: AI_PHOTO_CHECK_UNAVAILABLE_MESSAGE,
             checkLimitMessage: result.retryReason === 'check_limit' ? result.error : undefined,
           });
@@ -241,6 +251,7 @@ export function usePhotoSubmissionFlow(options: PhotoSubmissionFlowOptions) {
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         if (seq === aiRequestSeqRef.current) {
+          console.warn('[photo-check] analysis failed:', err);
           setIsPhotoVerified(false);
           setPhotoCheckPhase('unavailable');
           optionsRef.current.onAnalysisUnavailable({

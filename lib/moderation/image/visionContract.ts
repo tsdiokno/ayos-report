@@ -66,6 +66,12 @@ export type VisionAnalysisOutcome =
       status: 'skipped';
       diagnostic: string;
       /**
+       * The upstream's own error text (single line, capped) for the browser console. Never
+       * rendered in the UI and never copied into the manifest: `diagnostic` stays the terse
+       * bug-report grammar, while this is the production breadcrumb a phone can surface.
+       */
+      detail?: string;
+      /**
        * Whether the same photo can be re-checked later. Omitted means retryable; a
        * permanent configuration error sets false so the client does not burn its
        * automatic re-check (and the UI does not offer a pointless retry loop).
@@ -162,9 +168,11 @@ function isVisionRateLimited(err: unknown): boolean {
 
 /** Builds a `skipped` outcome from any thrown error with the shared grammar. */
 export function skipFromError(err: unknown): VisionAnalysisOutcome {
+  const detail = describeVisionFailureDetail(err);
   return {
     status: 'skipped',
     diagnostic: describeVisionFailure(err),
+    ...(detail ? { detail } : {}),
     ...(isVisionRateLimited(err) ? { retryReason: 'rate_limit' as const } : {}),
   };
 }

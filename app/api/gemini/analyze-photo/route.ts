@@ -323,6 +323,10 @@ export async function POST(req: NextRequest) {
         // retrying now, so the client must not spend its automatic second pass on it.
         retryReason: vision.retryReason ?? 'upstream',
         diagnostic: vision.diagnostic,
+        // The upstream's own error text, for the browser console only: the manifest keeps the
+        // terse `diagnostic` grammar, but a production check has to be diagnosable from the
+        // tab it ran in (the response body is already client-visible either way).
+        ...(vision.detail ? { detail: vision.detail } : {}),
         provider: visionProvider.id,
       });
     }
