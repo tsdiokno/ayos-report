@@ -669,20 +669,22 @@ export const VISION_MIN_ATTEMPT_MS = 9_000;
 export const VISION_ATTEMPT_BACKOFF_MS = 900;
 // Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
-// Gemini per-call thinking budget. "minimal" is the lowest level and the fastest; the
-// classification only fills a small JSON object, so a long thought budget buys latency.
-// Override with GEMINI_VISION_THINKING_LEVEL=minimal|low|medium|high to A/B quality vs
-// latency. Not every vision model accepts every level, which is why a rejected level is
+// Gemini per-call thinking level. Blank is the default and means THINKING OFF (the provider
+// sends `thinkingBudget: 0`): measured against `gemini-3.8-flash` on `v1beta`, `MINIMAL`
+// is rejected with 400 INVALID_ARGUMENT ("Thinking level MINIMAL is not supported for this
+// model"), while hard-off answered correctly with zero thought tokens — and the call only
+// fills a small JSON object, so reasoning buys latency and billed output, not accuracy.
+// `minimal|low|medium|high` stay selectable to A/B quality vs latency; a rejected level is
 // recovered instead of failing the check (see VISION_OPTIONAL_CONFIG_RETRY_TTL_MS).
 export const GEMINI_VISION_THINKING_LEVEL = (process.env.GEMINI_VISION_THINKING_LEVEL || '')
   .trim()
   .toLowerCase();
-// Optional hard thinking budget (tokens) for Gemini models that expose `thinkingBudget`
-// instead of `thinkingLevel` (Gemini 2.x `thinkingBudget: 0` disables thinking entirely).
-// Set GEMINI_VISION_THINKING_BUDGET=0 to test hard-off vs. the default minimal level; when
-// set it REPLACES `thinkingLevel` (the two are mutually exclusive on the wire). Parsed here
-// as a raw number so this module stays free of the server-only Gemini SDK; a rejected value
-// is dropped by the same 400-recovery path as the other optional fields. Blank keeps levels.
+// Hard thinking budget (tokens) for models that expose `thinkingBudget` (`0` disables
+// thinking entirely — and IS the default while this stays blank, see `visionThinkingConfig`
+// in lib/moderation/image/analyzePhotoVision.ts). When set it REPLACES `thinkingLevel` (the
+// two are mutually exclusive on the wire). Parsed here as a raw number so this module stays
+// free of the server-only Gemini SDK; a rejected value is dropped by the same 400-recovery
+// path as the other optional fields.
 const visionThinkingBudgetRaw = (process.env.GEMINI_VISION_THINKING_BUDGET || '').trim();
 const visionThinkingBudgetParsed = visionThinkingBudgetRaw ? Number(visionThinkingBudgetRaw) : NaN;
 export const GEMINI_VISION_THINKING_BUDGET: number | undefined =

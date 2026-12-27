@@ -128,13 +128,14 @@ function buildVisionModelLadder(): VisionModelStep[] {
 }
 
 /**
- * Thinking budget for the classification call. `minimal` is the lowest level the SDK
- * exposes and the fastest: the call only fills a small JSON object, so thought tokens buy
- * latency and nothing else. `GEMINI_VISION_THINKING_LEVEL` overrides it (read at module
- * load, `minimal|low|medium|high`); an unrecognized or blank value keeps the fastest default.
+ * Thinking level override, read from `GEMINI_VISION_THINKING_LEVEL` at module load
+ * (`minimal|low|medium|high`). Unset or unrecognized means "no level override" — the
+ * default is thinking off, see `visionThinkingConfig`.
  */
-function visionThinkingLevel(): ThinkingLevel {
+function visionThinkingLevel(): ThinkingLevel | undefined {
   switch (GEMINI_VISION_THINKING_LEVEL) {
+    case 'minimal':
+      return ThinkingLevel.MINIMAL;
     case 'low':
       return ThinkingLevel.LOW;
     case 'medium':
@@ -142,8 +143,31 @@ function visionThinkingLevel(): ThinkingLevel {
     case 'high':
       return ThinkingLevel.HIGH;
     default:
-      return ThinkingLevel.MINIMAL;
+      return undefined;
   }
+}
+
+/**
+ * The one thinking control a request carries: `GEMINI_VISION_THINKING_BUDGET` if set,
+ * else `GEMINI_VISION_THINKING_LEVEL`, else nothing = thinking off. `thinkingLevel`
+ * and `thinkingBudget` are mutually exclusive on the wire and Gemini rejects a config that
+ * carries both, so exactly one is emitted.
+ *
+ * Measured against `gemini-3.8-flash` on `v1beta` (the default vision model):
+ * `MINIMAL` is rejected outright with 400 INVALID_ARGUMENT ("Thinking level MINIMAL is not
+ * supported for this model"), which cost every fresh isolate a wasted round-trip inside a 12 s
+ * slice and then ran with no thinking config at all (274-337 thought tokens, 4.6-10.2 s per
+ * check). Hard off answered correctly on every dummy photo in 3.3-7.4 s with zero thought
+ * tokens, and the call only fills a small JSON object, so reasoning buys latency and billed
+ * output and nothing else.
+ */
+function visionThinkingConfig(): Pick<VisionOptionalConfig, 'thinkingLevel' | 'thinkingBudget'> {
+  if (GEMINI_VISION_THINKING_BUDGET !== undefined) {
+    return { thinkingBudget: GEMINI_VISION_THINKING_BUDGET };
+  }
+  const level = visionThinkingLevel();
+  if (level !== undefined) return { thinkingLevel: level };
+  return { thinkingBudget: 0 };
 }
 
 /**
@@ -189,9 +213,8 @@ interface VisionOptionalConfig {
 }
 
 /**
- * One thinking control per request. `thinkingBudget` (when set via
- * `GEMINI_VISION_THINKING_BUDGET`) replaces `thinkingLevel`, because Gemini rejects a
- * `thinkingConfig` that carries both.
+ * One thinking control per request. `visionThinkingConfig` emits exactly one of the two,
+ * because Gemini rejects a `thinkingConfig` that carries both.
  */
 function buildThinkingConfig(optionalConfig: VisionOptionalConfig) {
   if (optionalConfig.thinkingBudget !== undefined) {
@@ -358,12 +381,10 @@ export async function runSingleCallVisionAnalysis(params: {
     // instruction omits the duplicated enum prose that prompt-only providers still need.
     const systemInstruction = buildGeminiSystemInstruction();
     // Optional token cap for the image part (see `visionMediaResolution`). Unset keeps the
-    // model default; the 384 px analysis frame already bounds the image content. A thinking
-    // budget override replaces the thinking level (they are mutually exclusive).
+    // model default; the 384 px analysis frame already bounds the image content. Thinking is
+    // off unless overridden (see `visionThinkingConfig`).
     const optionalConfig: VisionOptionalConfig = {
-      ...(GEMINI_VISION_THINKING_BUDGET !== undefined
-        ? { thinkingBudget: GEMINI_VISION_THINKING_BUDGET }
-        : { thinkingLevel: visionThinkingLevel() }),
+      ...visionThinkingConfig(),
       mediaResolution: visionMediaResolution(),
     };
 

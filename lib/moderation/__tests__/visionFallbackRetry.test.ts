@@ -10,10 +10,10 @@ vi.mock('@google/genai', async (importOriginal) => {
   return { ...actual, GoogleGenAI: MockGoogleGenAI };
 });
 
-import { ThinkingLevel } from '@google/genai';
 import {
   GEMINI_VISION_FALLBACK_MODEL,
   GEMINI_VISION_MODEL,
+  GEMINI_VISION_THINKING_BUDGET,
   GEMINI_VISION_THINKING_LEVEL,
   VISION_MAX_OUTPUT_TOKENS,
   VISION_STEP_TIMEOUTS_MS,
@@ -234,9 +234,10 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     }
   });
 
-  it('runs every attempt at the lowest thinking level and reports its latency', async () => {
-    // The thinking level is read from GEMINI_VISION_THINKING_LEVEL at module load; blank
-    // means the fastest level, since a classification call has nothing to reason about.
+  it('turns thinking off by default and reports each attempt latency', async () => {
+    // Blank env means thinking off (thinkingBudget 0): gemini-3.8-flash rejects
+    // thinkingLevel MINIMAL with 400 INVALID_ARGUMENT, and a classification call has
+    // nothing to reason about.
     const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       generateContentMock.mockRejectedValueOnce(statusError(503));
@@ -248,9 +249,9 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
       });
 
       expect(outcome.status).toBe('valid');
-      if (!GEMINI_VISION_THINKING_LEVEL) {
+      if (!GEMINI_VISION_THINKING_LEVEL && GEMINI_VISION_THINKING_BUDGET === undefined) {
         expect(generateContentMock.mock.calls[0][0].config.thinkingConfig).toEqual({
-          thinkingLevel: ThinkingLevel.MINIMAL,
+          thinkingBudget: 0,
         });
       }
 
@@ -290,8 +291,8 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
 
       const [firstCall, retryCall] = generateContentMock.mock.calls.map((call) => call[0]);
       expect(retryCall.model).toBe(firstCall.model);
-      if (!GEMINI_VISION_THINKING_LEVEL) {
-        expect(firstCall.config.thinkingConfig).toEqual({ thinkingLevel: ThinkingLevel.MINIMAL });
+      if (!GEMINI_VISION_THINKING_LEVEL && GEMINI_VISION_THINKING_BUDGET === undefined) {
+        expect(firstCall.config.thinkingConfig).toEqual({ thinkingBudget: 0 });
       }
       expect(retryCall.config.thinkingConfig).toBeUndefined();
       // Only the optional fields are dropped: the image part, prompt, and JSON contract stay.
