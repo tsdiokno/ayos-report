@@ -1,6 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "main": ".open-next/worker.js",
+  "main": "./cloudflare-worker.ts",
+  // 5-minute feed refresh. GitHub Actions' scheduler delivered the former `*/5 * * * *` workflow
+  // cron about four times a day (116 runs in 28 days, gaps of 1.4-7 h) and dropped the weekly
+  // security run, so the `/cdn/reports.json` snapshot went hours stale. A Workers cron fires on
+  // time; the `scheduled` handler lives in `cloudflare-worker.ts` and calls the same
+  // `/api/cron/sync-feed` route. Ship entry and trigger together: a trigger with no `scheduled`
+  // export errors on every tick.
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
   "name": "ayos-report",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],

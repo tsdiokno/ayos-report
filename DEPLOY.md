@@ -31,7 +31,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
 2. Store it in three places, using the **same value** each time:
    - Local: `.env.local` as `CRON_SECRET="<value>"`
    - Cloudflare Workers: `wrangler secret put CRON_SECRET` (or the dashboard secrets page)
-   - GitHub: **Repository → Settings → Secrets and variables → Actions → New repository secret** named `CRON_SECRET` (used by `.github/workflows/cron-maintenance.yml`)
+   - GitHub: **Repository → Settings → Secrets and variables → Actions → New repository secret** named `CRON_SECRET` (used by `.github/workflows/cron-compact-media.yml`; the Workers cron trigger reads the Worker secret of the same name)
 3. Verify after deploy (replace `<your-domain>`):
    ```bash
    curl -i -H "Authorization: Bearer <value>" https://<your-domain>/api/cron/sync-feed
@@ -392,13 +392,18 @@ If an earlier `ayos-report` Cloudflare Pages project exists, delete it after the
 
 ## Step 5: Configure Background Sync & 90-Day Compaction Workers
 
-`.github/workflows/cron-maintenance.yml` runs two lightweight scheduled jobs for free:
-1. **Every 5 minutes (`sync-feed`)**: calls `GET $APP_URL/api/cron/sync-feed` with `Authorization: Bearer $CRON_SECRET` to refresh `/cdn/reports.json`.
-2. **Daily (`compact-media`)**: executes `scripts/compact-media.mjs` (using `sharp`) to downscale photos from reports marked `RESOLVED` for **> 90 days** to `480px` WebP (`quality: 60`) **in place** using exact existing R2 keys—never deleting civic history—then refreshes `reports.json` and reclaims `image_bytes` headroom.
+Two lightweight schedules run for free:
 
-Add these GitHub repository **Variables** and **Secrets**:
+1. **Every 5 minutes (feed refresh) — Cloudflare Workers cron trigger.** `wrangler.jsonc` declares `"triggers": { "crons": ["*/5 * * * *"] }`, and `cloudflare-worker.ts` (the Worker's `main` entry) re-uses the generated OpenNext `fetch` handler and adds a `scheduled` handler that calls `GET $APP_URL/api/cron/sync-feed` with `Authorization: Bearer $CRON_SECRET`, refreshing `/cdn/reports.json`. It logs one `[cron] sync-feed status=… body=…` line per tick. The Worker must have `APP_URL` bound as a variable and `CRON_SECRET` as a secret (`ci-deploy.yml` syncs the secret). GitHub Actions cannot carry this cadence: its scheduler delivered the former `*/5 * * * *` workflow cron about four times a day (116 runs in 28 days) and the snapshot went hours stale.
+2. **Daily at 18:23 UTC (~02:23 PHT) (media compaction) — `.github/workflows/cron-compact-media.yml`.** Executes `scripts/compact-media.mjs` (using `sharp`) to downscale photos from reports marked `RESOLVED` for **> 90 days** to `480px` WebP (`quality: 60`) **in place** using exact existing R2 keys—never deleting civic history—then refreshes `reports.json` and reclaims `image_bytes` headroom. The cron minute is off the hour on purpose: GitHub's scheduler delays on-the-hour runs.
+
+Add these GitHub repository **Variables** and **Secrets** (for the compaction workflow):
 - Variable: `APP_URL` = `https://ayos-report.<your-subdomain>.workers.dev`
 - Secrets: `CRON_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
+
+Manual levers:
+- Refresh the feed now: `curl -fsS -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron/sync-feed"`
+- Compact media now: `gh workflow run cron-compact-media.yml`
 
 ---
 

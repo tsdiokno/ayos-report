@@ -173,7 +173,9 @@ async function main() {
     compactedProofs += 1;
   }
 
-  console.log(`compact-media completed: reports=${compactedReports}, proofs=${compactedProofs}`);
+  console.log(
+    `compact-media completed: inspected=${(reports || []).length + (proofs || []).length} reports=${compactedReports}, proofs=${compactedProofs}`
+  );
 }
 
 main().catch((err) => {

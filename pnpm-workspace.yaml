@@ -1,5 +1,5 @@
 # `sharp` is a direct devDependency: `scripts/compact-media.mjs` (run by the
-# cron-maintenance workflow, outside the app bundle) imports it, so it must resolve
+# cron-compact-media workflow, outside the app bundle) imports it, so it must resolve
 # from the root `node_modules`.
 
 allowBuilds:

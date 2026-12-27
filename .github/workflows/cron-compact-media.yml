@@ -1,0 +1,91 @@
+name: Daily 90-Day Media Compaction
+
+on:
+  schedule:
+    # Daily at 18:23 UTC (~02:23 PHT). Off the top of the hour on purpose: GitHub's scheduler
+    # delays on-the-hour crons (the old `0 18` run landed 21:07-23:51Z every day) and drops
+    # high-frequency ones (its `*/5` sync cron ran ~4 times a day), so the 5-minute feed refresh
+    # moved to a Workers cron trigger (`cloudflare-worker.ts` + `wrangler.jsonc`).
+    - cron: '23 18 * * *'
+  workflow_dispatch:
+
+# One job, no job-level `if:` and no `needs:` on purpose: the old two-job workflow showed the
+# other job as "skipped" on every scheduled run, and a job-level skip is a silent green run.
+# The `secrets` context is not available in a job-level `if:`, so the check runs as a step and
+# reports a named warning annotation instead (same shape as `agency-contacts.yml`).
+jobs:
+  compact-resolved-media:
+    name: Compact 90-day resolved media thumbnails on R2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        id: check
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          missing=""
+          for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -z "$missing" ]; then
+            echo "compact_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "compact_ready=false" >> "$GITHUB_OUTPUT"
+            for name in $missing; do
+              echo "::warning title=Compaction skipped::Repository secret $name resolves empty. Add it under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow."
+            done
+          fi
+          if [ -n "$APP_URL" ] && [ -n "$CRON_SECRET" ]; then
+            echo "refresh_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "refresh_ready=false" >> "$GITHUB_OUTPUT"
+            if [ -z "$APP_URL" ]; then
+              echo "::warning title=Feed refresh skipped::Repository variable APP_URL resolves empty, so the post-compaction /api/cron/sync-feed call cannot be made."
+            fi
+            if [ -z "$CRON_SECRET" ]; then
+              echo "::warning title=Feed refresh skipped::Repository secret CRON_SECRET resolves empty, so the post-compaction /api/cron/sync-feed call cannot be authenticated."
+            fi
+          fi
+
+      - name: Checkout repository
+        if: steps.check.outputs.compact_ready == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        if: steps.check.outputs.compact_ready == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        if: steps.check.outputs.compact_ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies from lockfile
+        if: steps.check.outputs.compact_ready == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run 90-day resolved media compaction
+        if: steps.check.outputs.compact_ready == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: node scripts/compact-media.mjs
+
+      - name: Refresh reports.json & storage stats
+        if: steps.check.outputs.compact_ready == 'true' && steps.check.outputs.refresh_ready == 'true'
+        run: |
+          curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ vars.APP_URL }}/api/cron/sync-feed"
