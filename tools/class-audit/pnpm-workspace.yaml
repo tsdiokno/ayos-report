@@ -1,0 +1,9 @@
+minimumReleaseAgeExclude:
+  - minimatch@11.0.28
+# Standalone tool project (its own lockfile). pnpm 11 reads overrides from
+# pnpm-workspace.yaml, not the package.json `pnpm` field.
+#
+# @ts-morph/common pins minimatch to ^10, which Dependabot's security update cannot
+# lift to the patched line (GHSA-3924-r96c-gp9w); override it to the 11.0.x patch.
+overrides:
+  minimatch: ^11.0.28
