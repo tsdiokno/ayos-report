@@ -42,6 +42,7 @@ import {
   buildGeminiSystemInstruction,
   buildVisionSteps,
   describeVisionFailure,
+  describeVisionFailureDetail,
   finalizeVisionResponse,
   hasUsableVisionPayload,
   isRetryableVisionError,
@@ -446,7 +447,15 @@ export async function runSingleCallVisionAnalysis(params: {
       // client keeps the photo and its R2 draft, so "Check photo again" can re-run the ladder;
       // nothing fails open and no clearance token is issued. `skipFromError` carries the
       // rate-limit reason so the client does not burn its automatic second pass on a quota.
-      console.warn('Photo analysis upstream unavailable:', describeVisionFailure(err));
+      // The client diagnostic keeps the terse shared grammar; the upstream's own message
+      // (a 429 body names the quota metric and retry delay) rides on the same `[vision]` line
+      // so the real failure is diagnosable from production Workers logs.
+      const detail = describeVisionFailureDetail(err);
+      console.warn(
+        `[vision] Gemini photo analysis upstream unavailable: ${describeVisionFailure(err)}${
+          detail ? ` detail=${detail}` : ''
+        }`
+      );
       return skipFromError(err);
     }
 

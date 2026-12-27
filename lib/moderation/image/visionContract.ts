@@ -108,6 +108,28 @@ export function describeVisionFailure(err: unknown): string {
 }
 
 /**
+ * How much of the upstream's own error text rides on a server log line. Wider than the
+ * client diagnostic because a provider 429 body names the quota metric and retry delay, which
+ * is the whole point of logging it — but still capped so one error cannot flood `wrangler tail`.
+ */
+const VISION_LOG_DETAIL_MAX = 400;
+
+/**
+ * The upstream's *actual* error text for the server console only — never the client diagnostic.
+ *
+ * `describeVisionFailure` keeps the banner/bug-report grammar terse (a 429 or 5xx body is
+ * transport detail, not something the citizen can act on), which also means the real message
+ * is otherwise lost. The network providers log their own normalized message; this is the one
+ * shared, single-line, size-capped form the Gemini path uses so a production 429 is diagnosable
+ * from Workers logs. Never receives the prompt, the image bytes, or any credential: it reads
+ * only the error's `message`.
+ */
+export function describeVisionFailureDetail(err: unknown, maxLength = VISION_LOG_DETAIL_MAX): string {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return sanitizeText(message, maxLength);
+}
+
+/**
  * Whether another ladder slice is worth spending on a vision failure. Shared by every
  * network provider so the retry rule cannot fork.
  *
@@ -239,6 +261,7 @@ export function logVisionAttempt(providerLabel: string, report: UpstreamAttemptR
     `outcome=${report.outcome}`,
   ];
   if (report.status !== undefined) parts.push(`status=${report.status}`);
+  if (report.detail) parts.push(`detail=${report.detail}`);
   console.info('[vision]', parts.join(' '));
 }
 

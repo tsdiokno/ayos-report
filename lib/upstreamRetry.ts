@@ -27,6 +27,23 @@ function getHttpStatus(err: unknown): number | undefined {
   return typeof status === 'number' && Number.isFinite(status) ? status : undefined;
 }
 
+/** Cap for the single-line error text carried on an attempt report. */
+const MAX_ATTEMPT_DETAIL_LENGTH = 300;
+
+/**
+ * One-line, capped error text for the per-attempt ledger. The upstream's own message (a 429
+ * body names the quota metric and retry delay) is otherwise lost once the ladder keeps only the
+ * status, so it is captured here; never carries anything but the error's `message`.
+ */
+function describeAttemptDetail(err: unknown): string | undefined {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const collapsed = message
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return collapsed ? collapsed.slice(0, MAX_ATTEMPT_DETAIL_LENGTH) : undefined;
+}
+
 function isAbortError(err: unknown): boolean {
   return (err as { name?: string } | null)?.name === 'AbortError';
 }
@@ -128,6 +145,8 @@ export interface UpstreamAttemptReport {
   outcome: 'ok' | 'error' | 'timeout';
   /** HTTP status when the transport exposed one. */
   status?: number;
+  /** Single-line, capped upstream error text for an `error` attempt (absent on ok/timeout). */
+  detail?: string;
 }
 
 export interface UpstreamDeadlineOptions {
@@ -231,6 +250,7 @@ export async function withUpstreamDeadline<T>(
     const attemptNumber = attempts;
     let attemptOutcome: UpstreamAttemptReport['outcome'] = 'error';
     let attemptStatus: number | undefined;
+    let attemptDetail: string | undefined;
     try {
       const outcome = await Promise.race([
         (async () => step.run(controller.signal))().then(
@@ -253,6 +273,7 @@ export async function withUpstreamDeadline<T>(
         attemptStatus = getHttpStatus(outcome.error);
         lastError = outcome.error;
         lastStatus = attemptStatus;
+        attemptDetail = describeAttemptDetail(outcome.error);
       }
     } finally {
       if (timer !== undefined) clearTimeout(timer);
@@ -266,6 +287,7 @@ export async function withUpstreamDeadline<T>(
           sliceMs,
           outcome: attemptOutcome,
           ...(attemptStatus !== undefined ? { status: attemptStatus } : {}),
+          ...(attemptDetail !== undefined ? { detail: attemptDetail } : {}),
         });
       } catch {
         // Observability must never break the ladder.
