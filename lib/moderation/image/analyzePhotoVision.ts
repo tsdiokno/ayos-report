@@ -44,8 +44,10 @@ import {
   describeVisionFailure,
   finalizeVisionResponse,
   hasUsableVisionPayload,
+  isRetryableVisionError,
   logVisionAttempt,
   logVisionUsage,
+  skipFromError,
   visionConfigError,
   type VisionAnalysisOutcome,
   type VisionProvider,
@@ -405,6 +407,8 @@ export async function runSingleCallVisionAnalysis(params: {
         minAttemptMs: VISION_MIN_ATTEMPT_MS,
         backoffMs: VISION_ATTEMPT_BACKOFF_MS,
         jitter: true,
+        // A 429 is key-wide, so it is never retried; every other transient failure is.
+        isRetryable: isRetryableVisionError,
         // A closed modal / new photo aborts the in-flight generation instead of letting the
         // paid request run to completion for a response nobody will read.
         callerSignal: params.callerSignal,
@@ -416,17 +420,19 @@ export async function runSingleCallVisionAnalysis(params: {
       // the bug report keep the "no JSON object"/"empty response" wording plus the finish
       // reason, and the client still gets a retryable outcome ("Check photo again").
       if (unusableReply) return finalizeVisionResponse('Gemini', unusableReply);
-      // Every attempt inside the budget failed (503/504/timeout/network). The client keeps
-      // the photo and its R2 draft, so "Check photo again" can re-run the ladder; nothing
-      // fails open and no clearance token is issued.
+      // Every attempt inside the budget failed (503/504/timeout/network), or the provider
+      // refused the call outright (a 429 is never retried — `isRetryableVisionError`). The
+      // client keeps the photo and its R2 draft, so "Check photo again" can re-run the ladder;
+      // nothing fails open and no clearance token is issued. `skipFromError` carries the
+      // rate-limit reason so the client does not burn its automatic second pass on a quota.
       console.warn('Photo analysis upstream unavailable:', describeVisionFailure(err));
-      return { status: 'skipped', diagnostic: describeVisionFailure(err) };
+      return skipFromError(err);
     }
 
     return finalizeVisionResponse('Gemini', raw);
   } catch (err) {
     console.warn('Photo analysis failed open:', err);
-    return { status: 'skipped', diagnostic: describeVisionFailure(err) };
+    return skipFromError(err);
   }
 }
 

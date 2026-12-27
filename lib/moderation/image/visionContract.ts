@@ -71,6 +71,14 @@ export type VisionAnalysisOutcome =
        * automatic re-check (and the UI does not offer a pointless retry loop).
        */
       retryable?: boolean;
+      /**
+       * Why the check produced no answer, when the reason changes what the caller should do.
+       * `rate_limit` is the provider refusing the call on a key-wide quota: the same photo can
+       * be re-checked later, but not by retrying now — `lib/uploadFormHelpers.ts` skips its
+       * automatic second pass for this reason and the analyze route forwards it as
+       * `retryReason`.
+       */
+      retryReason?: 'rate_limit';
     };
 
 export interface VisionProvider {
@@ -99,9 +107,44 @@ export function describeVisionFailure(err: unknown): string {
   return err.status === undefined || isPayloadRejection ? `${base} (${detail})` : base;
 }
 
+/**
+ * Whether another ladder slice is worth spending on a vision failure. Shared by every
+ * network provider so the retry rule cannot fork.
+ *
+ * A transport failure or attempt timeout carries no status and is retried, as is a 408/5xx.
+ * A 429 is NOT: a vision rate limit is key-wide/per-minute for the credential, so a second
+ * call spends quota (and keeps the key hot) to fail again — the citizen's "Check photo
+ * again" is the retry. Any other 4xx is a request/config problem and will not heal.
+ */
+export function isRetryableVisionError(err: unknown): boolean {
+  const status = visionErrorStatus(err);
+  if (status === undefined) return true;
+  return status === 408 || status >= 500;
+}
+
+/**
+ * The HTTP status an upstream failure carries, whatever class produced it: the ladder hands
+ * this rule the provider's own thrown error (the SDK's ApiError), while callers of
+ * `skipFromError` hold the ladder's UpstreamApiError. Not a finite number means "no HTTP
+ * answer", which is a transport failure.
+ */
+function visionErrorStatus(err: unknown): number | undefined {
+  const status = (err as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && Number.isFinite(status) ? status : undefined;
+}
+
+/** True when the provider refused the call on a key-wide quota / rate limit. */
+function isVisionRateLimited(err: unknown): boolean {
+  return visionErrorStatus(err) === 429;
+}
+
 /** Builds a `skipped` outcome from any thrown error with the shared grammar. */
 export function skipFromError(err: unknown): VisionAnalysisOutcome {
-  return { status: 'skipped', diagnostic: describeVisionFailure(err) };
+  return {
+    status: 'skipped',
+    diagnostic: describeVisionFailure(err),
+    ...(isVisionRateLimited(err) ? { retryReason: 'rate_limit' as const } : {}),
+  };
 }
 
 /**

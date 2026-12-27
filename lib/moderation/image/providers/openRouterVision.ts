@@ -25,6 +25,7 @@ import {
   buildVisionSteps,
   finalizeVisionResponse,
   hasUsableVisionPayload,
+  isRetryableVisionError,
   logVisionAttempt,
   skipFromError,
   visionConfigError,
@@ -124,18 +125,6 @@ function toUpstreamError(err: unknown): UpstreamApiError {
     attempts: 1,
     message: aborted ? 'attempt timed out' : err instanceof Error ? err.message : String(err),
   });
-}
-
-/**
- * Whether another slice is worth spending. A transport failure or attempt timeout carries
- * no status and is retried, as is a 5xx/408. A 429 is NOT: an OpenRouter rate limit is
- * key-wide (50 requests/day on a free key, `DEPLOY.md` Step 3.1), so a second call would
- * spend quota to fail again. Any other 4xx is a request/config problem and will not heal.
- */
-function isRetryableOpenRouterError(err: unknown): boolean {
-  const status = err instanceof UpstreamApiError ? err.status : undefined;
-  if (status === undefined) return true;
-  return status === 408 || status >= 500;
 }
 
 /**
@@ -257,7 +246,9 @@ export const openRouterVisionProvider: VisionProvider = {
           minAttemptMs: VISION_MIN_ATTEMPT_MS,
           backoffMs: VISION_ATTEMPT_BACKOFF_MS,
           jitter: true,
-          isRetryable: isRetryableOpenRouterError,
+          // One rule for every provider: a 429 is key-wide and never retried
+          // (50 requests/day on a free OpenRouter key, `DEPLOY.md` Step 3.1).
+          isRetryable: isRetryableVisionError,
           onAttempt: (report) => logVisionAttempt('OpenRouter', report),
         }
       );

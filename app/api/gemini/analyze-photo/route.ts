@@ -319,7 +319,9 @@ export async function POST(req: NextRequest) {
         ok: false,
         skipped: true,
         retryable: vision.retryable ?? true,
-        retryReason: 'upstream',
+        // A provider-side 429 carries `rate_limit`: the photo can be re-checked, but not by
+        // retrying now, so the client must not spend its automatic second pass on it.
+        retryReason: vision.retryReason ?? 'upstream',
         diagnostic: vision.diagnostic,
         provider: visionProvider.id,
       });

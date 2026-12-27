@@ -190,6 +190,24 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     expect(generateContentMock.mock.calls[1][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
   });
 
+  it('does not retry a 429 and reports it as a key-wide rate limit', async () => {
+    // A 429 is the credential's rate limit, not a transient blip: a second call spends quota
+    // to fail again, and the client would burn its automatic second pass on it too.
+    generateContentMock.mockRejectedValue(statusError(429));
+
+    const outcome = await runSingleCallVisionAnalysis({
+      mimeType: 'image/webp',
+      base64: Buffer.from('frame-429').toString('base64'),
+    });
+
+    expect(outcome.status).toBe('skipped');
+    if (outcome.status === 'skipped') {
+      expect(outcome.diagnostic).toBe('Gemini HTTP 429 after 1 attempt');
+      expect(outcome.retryReason).toBe('rate_limit');
+    }
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
   it('reports the attempt count in the diagnostic when every attempt fails', async () => {
     generateContentMock.mockRejectedValue(statusError(503));
 
