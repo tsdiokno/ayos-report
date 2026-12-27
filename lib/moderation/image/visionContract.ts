@@ -51,6 +51,12 @@ export interface VisionAnalysisInput {
    * simply ignore it.
    */
   callerSignal?: AbortSignal;
+  /**
+   * The request's trace id (`lib/api/trace.ts`): joined onto every ledger line this analysis
+   * emits, so the browser's own failure line and the Worker log answer for the same request.
+   * Diagnostics only — never part of the verdict, and never forwarded upstream.
+   */
+  traceId?: string;
 }
 
 export type VisionAnalysisOutcome =
@@ -259,7 +265,11 @@ export function buildVisionSteps<T extends { timeoutMs: number; model?: string }
  * allowed, and `outcome`/`status` separate our own deadline from a real upstream failure.
  * Cost is one string per attempt, and nothing here can throw into the ladder.
  */
-export function logVisionAttempt(providerLabel: string, report: UpstreamAttemptReport): void {
+export function logVisionAttempt(
+  providerLabel: string,
+  report: UpstreamAttemptReport,
+  traceId?: string
+): void {
   const parts = [
     `provider=${providerLabel}`,
     `label=${report.label}`,
@@ -270,6 +280,7 @@ export function logVisionAttempt(providerLabel: string, report: UpstreamAttemptR
   ];
   if (report.status !== undefined) parts.push(`status=${report.status}`);
   if (report.detail) parts.push(`detail=${report.detail}`);
+  if (traceId) parts.push(`trace=${traceId}`);
   console.info('[vision]', parts.join(' '));
 }
 

@@ -15,6 +15,7 @@
  * Select it with `IMAGE_VISION_PROVIDER="gemini"` (the default).
  */
 import { GoogleGenAI, PartMediaResolutionLevel, ThinkingLevel, Type } from '@google/genai';
+import { traceSuffix } from '@/lib/api/trace';
 import {
   AnalyzePhotoSafetySpamStatuses,
   AnalyzePhotoVisualEnvironments,
@@ -370,6 +371,8 @@ export async function runSingleCallVisionAnalysis(params: {
   base64: string;
   /** Caller cancellation forwarded to the ladder so a paid generation is actually aborted. */
   callerSignal?: AbortSignal;
+  /** Request trace id, joined onto this call's ledger lines (`lib/api/trace.ts`). */
+  traceId?: string;
 }): Promise<VisionAnalysisOutcome> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -414,7 +417,9 @@ export async function runSingleCallVisionAnalysis(params: {
         // shared ladder classifies it as transient instead of ending the check on attempt one.
         unusableReply = attempt;
         console.warn(
-          '[vision] provider=Gemini returned an unusable reply; retrying on the next ladder step:',
+          `[vision] provider=Gemini returned an unusable reply; retrying on the next ladder step${traceSuffix(
+            params.traceId
+          )}:`,
           attempt.replyDetail
         );
         throw new UpstreamApiError({
@@ -434,7 +439,7 @@ export async function runSingleCallVisionAnalysis(params: {
         // A closed modal / new photo aborts the in-flight generation instead of letting the
         // paid request run to completion for a response nobody will read.
         callerSignal: params.callerSignal,
-        onAttempt: (report) => logVisionAttempt('Gemini', report),
+        onAttempt: (report) => logVisionAttempt('Gemini', report, params.traceId),
       });
       raw = outcome.result;
     } catch (err) {
@@ -452,7 +457,7 @@ export async function runSingleCallVisionAnalysis(params: {
       // so the real failure is diagnosable from production Workers logs.
       const detail = describeVisionFailureDetail(err);
       console.warn(
-        `[vision] Gemini photo analysis upstream unavailable: ${describeVisionFailure(err)}${
+        `[vision] Gemini photo analysis upstream unavailable${traceSuffix(params.traceId)}: ${describeVisionFailure(err)}${
           detail ? ` detail=${detail}` : ''
         }`
       );
@@ -481,6 +486,7 @@ export const geminiVisionProvider: VisionProvider = {
       mimeType: input.mimeType,
       base64: input.base64,
       callerSignal: input.callerSignal,
+      traceId: input.traceId,
     });
   },
 };

@@ -5,6 +5,13 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
+  // Workers Logs: the queryable log store behind the dashboard, so one `trace=<id>` from a
+  // browser failure line can be found after the fact instead of only during a live tail.
+  // Errors are logged regardless of sampling; 100% is affordable at the free-tier request volume.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
   "assets": {
     "binding": "ASSETS",
     "directory": ".open-next/assets"
@@ -14,6 +21,12 @@
   },
   "vars": {
     "CF_WORKERS": "1",
-    "HANDLE_RESTORE_ENABLED": "false"
+    "HANDLE_RESTORE_ENABLED": "false",
+    // Halves the image-token cost of one photo check (prompt 1503 -> 705 tokens on the 384 px
+    // frame) and is the setting `.env.example` already recommends for the deployed Worker.
+    // Verified against the three sample photos: identical categories, equivalent descriptions.
+    // A model that rejects the field is recovered by the provider's 400 path (dropped for the
+    // request, retried once, then omitted for the isolate), so this cannot break a check.
+    "GEMINI_VISION_MEDIA_RESOLUTION": "low"
   }
 }

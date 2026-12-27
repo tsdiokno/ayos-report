@@ -15,6 +15,7 @@ import {
   IMAGE_ANALYSIS_MAX_DATA_URL_CHARS,
 } from './constants';
 import { assertArtifactWithinBudget, estimateDataUrlChars } from './imageBudget';
+import { generateTraceId, normalizeTraceId, TRACE_ID_HEADER } from './api/trace';
 import { IS_DUMMY_MODE_ENABLED } from './demoConfig';
 import { deriveReportDisplayTitle, formatNearPlaceFallback } from './reportTitle';
 import { generateCandidateCanonicalId } from './reportId';
@@ -471,6 +472,15 @@ export interface PhotoAnalysisResult {
   detail?: string;
   /** Which vision provider handled the check (diagnostics only; never a user-facing label). */
   provider?: VisionProviderId;
+  /**
+   * The id the request was logged under (`lib/api/trace.ts`): the browser line prints it and the
+   * route echoes the same value in `x-trace-id`, so one id joins the tab and the Worker log.
+   */
+  traceId?: string;
+  /** HTTP status of the analyze call, when a response arrived. */
+  httpStatus?: number;
+  /** Request body size in bytes, so "file too big" is a number and not a guess. */
+  requestBytes?: number;
 }
 
 function makePhotoAnalysisAbortError(): Error {
@@ -518,7 +528,20 @@ export async function requestPhotoAnalysis(
   signal?: AbortSignal,
   timeoutMs: number = ANALYZE_PHOTO_CLIENT_TIMEOUT_MS
 ): Promise<PhotoAnalysisResult> {
+  // One id per attempt: sent as the header the route resolves and echoes, and printed on the
+  // browser's failure line. Minted per attempt so the automatic second pass is a separate,
+  // distinguishable request in the Worker log.
+  const traceId = generateTraceId();
+  let responseTraceId = traceId;
+  let httpStatus: number | undefined;
   const payload = typeof input === 'string' ? { imageDataUrl: input } : input;
+  const body = JSON.stringify(payload);
+  const requestBytes = body.length;
+  const requestMeta = () => ({
+    traceId: responseTraceId,
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
+    requestBytes,
+  });
   // Defense in depth: the compressor already bounds this frame. Never let an
   // over-budget frame reach the network only to be rejected with HTTP 413.
   if (payload.imageDataUrl) {
@@ -534,6 +557,7 @@ export async function requestPhotoAnalysis(
         skipped: true,
         retryable: false,
         diagnostic: describeUpstreamError(err),
+        ...requestMeta(),
       };
     }
   }
@@ -561,6 +585,7 @@ export async function requestPhotoAnalysis(
     retryable: true,
     retryReason: 'upstream',
     diagnostic: `analyze-photo client timeout after ${timeoutMs}ms`,
+    ...requestMeta(),
   });
 
   try {
@@ -573,14 +598,20 @@ export async function requestPhotoAnalysis(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        [TRACE_ID_HEADER]: traceId,
         ...signedHeaders,
         ...getVerifySessionHeaders(),
       },
       signal: controller.signal,
-      body: JSON.stringify(payload),
+      body,
     });
+    httpStatus = res.status;
+    // The id the Worker actually logged: its echo when the response carried one, else the one
+    // we sent. A proxy or an error page that strips the header cannot lose the correlation.
+    responseTraceId = normalizeTraceId(res.headers.get(TRACE_ID_HEADER)) || traceId;
 
-    const data = (await res.json().catch(() => ({}))) as {
+    const rawBody = await res.text().catch(() => '');
+    let data: {
       ok?: boolean;
       category?: IssueCategory;
       description?: string;
@@ -598,7 +629,12 @@ export async function requestPhotoAnalysis(
       diagnostic?: string;
       detail?: string;
       provider?: VisionProviderId;
-    };
+    } = {};
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      data = {};
+    }
 
     if (timedOut) return timeoutResult();
 
@@ -612,6 +648,7 @@ export async function requestPhotoAnalysis(
           data.message ||
           data.error ||
           'This submission cannot be accepted due to safety policy restrictions.',
+        ...requestMeta(),
       };
     }
 
@@ -627,6 +664,7 @@ export async function requestPhotoAnalysis(
         diagnostic: data.diagnostic || data.message || 'analyze-photo returned retryable 422',
         detail: data.detail,
         provider: data.provider,
+        ...requestMeta(),
       };
     }
 
@@ -641,6 +679,7 @@ export async function requestPhotoAnalysis(
           data.message ||
           data.error ||
           'This photo was rejected by our anti-spam check. Please upload a clear street issue photo.',
+        ...requestMeta(),
       };
     }
 
@@ -661,6 +700,7 @@ export async function requestPhotoAnalysis(
         diagnostic: data.diagnostic || data.error || `analyze-photo HTTP ${res.status}`,
         detail: data.detail,
         provider: data.provider,
+        ...requestMeta(),
       };
     }
 
@@ -673,6 +713,7 @@ export async function requestPhotoAnalysis(
         visualContextEvidence: data.visualContextEvidence,
         photoClearanceToken: data.photoClearanceToken,
         provider: data.provider,
+        ...requestMeta(),
       };
     }
     return {
@@ -684,6 +725,7 @@ export async function requestPhotoAnalysis(
       diagnostic: data.diagnostic || 'analyze-photo returned no usable result',
       detail: data.detail,
       provider: data.provider,
+      ...requestMeta(),
     };
   } catch (err) {
     if (timedOut) return timeoutResult();
@@ -696,6 +738,7 @@ export async function requestPhotoAnalysis(
       retryable: true,
       retryReason: 'upstream',
       diagnostic: `analyze-photo network error: ${describeUpstreamError(err)}`,
+      ...requestMeta(),
     };
   } finally {
     if (timer !== undefined) clearTimeout(timer);

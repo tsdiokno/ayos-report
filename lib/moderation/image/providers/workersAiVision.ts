@@ -267,13 +267,17 @@ export const workersAiVisionProvider: VisionProvider = {
       if (timeoutId) clearTimeout(timeoutId);
       // Same latency line as the network ladders, so the Workers AI branch is measured on
       // the same scale even though it runs one attempt.
-      logVisionAttempt('Workers AI', {
-        label: model,
-        attempt: 1,
-        durationMs: Date.now() - startedAt,
-        sliceMs: WORKERS_AI_VISION_TIMEOUT_MS,
-        outcome: attemptOutcome,
-      });
+      logVisionAttempt(
+        'Workers AI',
+        {
+          label: model,
+          attempt: 1,
+          durationMs: Date.now() - startedAt,
+          sliceMs: WORKERS_AI_VISION_TIMEOUT_MS,
+          outcome: attemptOutcome,
+        },
+        input.traceId
+      );
     }
   },
 };

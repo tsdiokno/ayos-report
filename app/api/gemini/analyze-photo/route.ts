@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveTraceId, traceSuffix, withTrace } from '@/lib/api/trace';
 import { enforceVerifySession, resolveVerifySessionDeviceId } from '@/lib/api/verifySessionGate';
 import { API_BODY_LIMITS, IMAGE_ANALYSIS_MAX_PX, PHOTO_CHECK_LIMIT_MESSAGE } from '@/lib/constants';
 import { isMediaKeyReferencedActive } from '@/lib/csam/archiveMedia';
@@ -47,7 +48,17 @@ async function cleanupRejectedR2Draft(r2Key?: string, draftDeleteToken?: string)
   }
 }
 
+/**
+ * The one entry point: resolves the trace id before anything can fail, then echoes it on every
+ * response (success and every failure branch alike). That header is what lets the browser print
+ * the id the Worker logged for the same request — including when the body is a generic error.
+ */
 export async function POST(req: NextRequest) {
+  const traceId = resolveTraceId(req.headers);
+  return withTrace(await handleAnalyzePhoto(req, traceId), traceId);
+}
+
+async function handleAnalyzePhoto(req: NextRequest, traceId: string) {
   try {
     const ip = getClientIp(req);
     const effectiveMax = getEffectiveRateLimitMax(12, getCachedThrottleStage());
@@ -276,6 +287,7 @@ export async function POST(req: NextRequest) {
     const reservation = await reservePhotoCheck({
       deviceId: deviceId || '',
       imageSha256: imageHash,
+      traceId,
     });
     if (reservation.decision === 'reuse') {
       setCachedAnalyzePhotoResult(analysisCacheKey, {
@@ -309,6 +321,9 @@ export async function POST(req: NextRequest) {
       // A closed modal / new photo aborts the in-flight generation instead of billing a
       // response nobody will read.
       callerSignal: req.signal,
+      // Joined onto every `[vision]` ledger line for this request, so the browser's failure
+      // line and the Worker log can be matched without a console on either side.
+      traceId,
     });
 
     if (vision.status === 'skipped') {
@@ -363,7 +378,7 @@ export async function POST(req: NextRequest) {
 
     return respondWithAnalysis(vision, { cached: false });
   } catch (err) {
-    console.warn('Photo analysis failed open:', err);
+    console.warn(`Photo analysis failed open${traceSuffix(traceId)}:`, err);
     return NextResponse.json({
       ok: false,
       skipped: true,

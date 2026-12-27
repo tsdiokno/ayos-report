@@ -230,17 +230,25 @@ export function usePhotoSubmissionFlow(options: PhotoSubmissionFlowOptions) {
         } else {
           setIsPhotoVerified(false);
           setPhotoCheckPhase('unavailable');
-          const technicalDetail = result.provider
+          const diagnosticText = result.provider
             ? `${result.provider}: ${result.diagnostic}`
             : result.diagnostic;
+          // The trace id rides on the copied report's detail as well, so a pasted manifest and
+          // the Worker log answer for the same request without anyone opening a console.
+          const technicalDetail = result.traceId
+            ? `${diagnosticText} trace=${result.traceId}`
+            : diagnosticText;
           // One line per failed check in the browser console, carrying the upstream's own
-          // message when the server forwarded one: the manifest detail stays the terse
-          // diagnostic, so this is the only place the real production error is readable
+          // message when the server forwarded one, plus the trace id the Worker logged this
+          // request under, the HTTP status and the request size: the manifest detail stays the
+          // terse diagnostic, so this is the only place the real production error is readable
           // from the tab the check ran in.
           console.warn(
             `[photo-check] analysis unavailable: ${technicalDetail ?? 'no diagnostic'}${
               result.detail ? ` detail=${result.detail}` : ''
-            }${result.retryReason ? ` retryReason=${result.retryReason}` : ''}`
+            }${result.retryReason ? ` retryReason=${result.retryReason}` : ''}${
+              result.httpStatus !== undefined ? ` status=${result.httpStatus}` : ''
+            }${result.requestBytes !== undefined ? ` bytes=${result.requestBytes}` : ''}`
           );
           optionsRef.current.onAnalysisUnavailable({
             technicalDetail,

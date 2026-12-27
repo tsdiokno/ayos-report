@@ -26,6 +26,7 @@ import {
 import { loadStateFromDisk, persistStateToDisk, withDbLock } from './db/serverLocalIo';
 import { getSupabaseClient, isSupabaseConfigured } from './db/supabaseStore';
 import { AnalyzePhotoVisualEnvironments } from './moderation/schemas';
+import { traceSuffix } from './api/trace';
 import { ISSUE_CATEGORIES, type PhotoCheckLedgerEntry } from './types';
 
 export type PhotoCheckResult = NonNullable<PhotoCheckLedgerEntry['result']>;
@@ -46,8 +47,10 @@ const MAX_ROWS_READ = 100;
 const CHECK_LEDGER_TABLE = 'photo_check_ledger';
 
 /** The one ledger line for this path. Never carries a device id, a hash or photo text. */
-function logPhotoCheck(decision: string, detail?: string): void {
-  console.info(`[photo-check] decision=${decision}${detail ? ` ${detail}` : ''}`);
+function logPhotoCheck(decision: string, detail?: string, traceId?: string): void {
+  console.info(
+    `[photo-check] decision=${decision}${detail ? ` ${detail}` : ''}${traceSuffix(traceId)}`
+  );
 }
 
 function failureDetail(err: unknown): string {
@@ -190,6 +193,8 @@ async function insertRow(deviceId: string, imageSha256: string): Promise<void> {
 export async function reservePhotoCheck(params: {
   deviceId: string;
   imageSha256: string;
+  /** Request trace id (`lib/api/trace.ts`), appended to this decision's ledger line. */
+  traceId?: string;
 }): Promise<PhotoCheckReservation> {
   const deviceId = (params.deviceId || '').trim();
   const imageSha256 = normalizeSha(params.imageSha256);
@@ -200,7 +205,7 @@ export async function reservePhotoCheck(params: {
     const rows = await readRows(deviceId);
     const existing = rows.find((row) => row.imageSha256 === imageSha256);
     if (existing?.result) {
-      logPhotoCheck('reuse');
+      logPhotoCheck('reuse', undefined, params.traceId);
       return { decision: 'reuse', result: existing.result };
     }
 
@@ -220,13 +225,13 @@ export async function reservePhotoCheck(params: {
         60_000,
         oldest.createdAtMs + PHOTO_CHECK_OUTSTANDING_WINDOW_MS - now
       );
-      logPhotoCheck('blocked', `outstanding=${outstanding.length}`);
+      logPhotoCheck('blocked', `outstanding=${outstanding.length}`, params.traceId);
       return { decision: 'blocked', outstanding: outstanding.length, retryAfterMs };
     }
 
     // A row without a result is this same image's earlier reservation (client retry).
     if (!existing) await insertRow(deviceId, imageSha256);
-    logPhotoCheck('reserved', `outstanding=${outstanding.length}`);
+    logPhotoCheck('reserved', `outstanding=${outstanding.length}`, params.traceId);
     return { decision: 'reserved' };
   } catch (err) {
     logPhotoCheck('fail_open', failureDetail(err));
