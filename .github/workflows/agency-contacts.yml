@@ -38,13 +38,14 @@ jobs:
       - name: Check required secrets
         id: check
         env:
+          GEMINI_CONTACTS_API_KEY: ${{ secrets.GEMINI_CONTACTS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -n "$GEMINI_API_KEY" ]; then
+          if [ -n "$GEMINI_CONTACTS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ]; then
             echo "gemini_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "gemini_ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Agency contacts skipped::Repository secret GEMINI_API_KEY resolves empty, so the weekly agency-contact check cannot pick a contact. Add it under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow."
+            echo "::warning title=Agency contacts skipped::Neither repository secret GEMINI_CONTACTS_API_KEY nor GEMINI_API_KEY resolves, so the weekly agency-contact check cannot pick a contact. Add one under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow."
           fi
 
       - name: Setup Node.js
@@ -65,6 +66,9 @@ jobs:
       - name: Run agency-contact refresh
         if: steps.check.outputs.gemini_ready == 'true'
         env:
+          # Dedicated key keeps this weekly job off the photo-check key/project; falls back
+          # to GEMINI_API_KEY when the contacts secret is not set.
+          GEMINI_CONTACTS_API_KEY: ${{ secrets.GEMINI_CONTACTS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_CONTACTS_MODEL: ${{ vars.GEMINI_CONTACTS_MODEL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}

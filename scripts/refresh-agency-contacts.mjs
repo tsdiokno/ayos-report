@@ -24,9 +24,11 @@
  * Usage:
  *   node scripts/refresh-agency-contacts.mjs [--dry-run] [--limit N] [--only <entry-id>]
  *
- * Env: GEMINI_API_KEY (required to pick), GEMINI_CONTACTS_MODEL (default below),
- *      SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (optional; reads dispatch_bounces),
- *      CONTACTS_STATE_FILE (optional; default a temp file), GH_TOKEN (for `gh pr create`).
+ * Env: GEMINI_CONTACTS_API_KEY (optional dedicated key) else GEMINI_API_KEY (required to
+ *      pick), GEMINI_CONTACTS_MODEL (default below: the text model, never the photo-check
+ *      vision model), SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (optional; reads
+ *      dispatch_bounces), CONTACTS_STATE_FILE (optional; default a temp file), GH_TOKEN
+ *      (for `gh pr create`).
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -57,7 +59,14 @@ const GEMINI_TIMEOUT_MS = 30_000;
 const PAGE_MAX_CHARS = 400_000;
 const SNIPPET_MAX_CHARS = 600;
 const DELAY_BETWEEN_CANDIDATES_MS = 1_500;
-const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash';
+// Text-only pick-from-page task: default to the text model, never `gemini-3.8-flash` — that
+// is the photo-check vision model (`GEMINI_VISION_MODEL`), and a weekly batch job must not
+// share its capacity. Override with GEMINI_CONTACTS_MODEL only with another text model.
+const GEMINI_DEFAULT_MODEL = 'gemini-4-hydrogen';
+// Stop the batch after this many consecutive Gemini failures (upstream 429/5xx, timeout,
+// network, key/model misconfiguration): the next candidate would fail the same way, and
+// hammering a shared API is how one batch job turns into a model-wide outage.
+const GEMINI_MAX_CONSECUTIVE_UNAVAILABLE = 2;
 const DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query';
 const USER_AGENT = 'AyosReport-ContactCheck/1.0 (civic report routing; contact verification)';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -294,6 +303,18 @@ async function pickContactWithGemini({ apiKey, model, prompt }) {
   return { ok: false, reason: lastError };
 }
 
+/**
+ * True when the failure is Gemini itself (rate limit, upstream 5xx, transport, or a bad
+ * key/model) rather than a per-page quirk. Two of these in a row mean the next candidate will
+ * fail the same way, so the batch stops instead of hammering the shared API.
+ */
+function isGeminiUnavailableFailure(outcome) {
+  if (!outcome || outcome.kind !== 'failed') return false;
+  const reason = String(outcome.reason || '');
+  if (!reason.startsWith('gemini_')) return false;
+  return reason !== 'gemini_shape' && reason !== 'gemini_unparseable';
+}
+
 async function checkEntry({ entry, apiKey, model, mxCache }) {
   const page = await fetchContactPage(entry.contactPageUrl);
   if (!page.ok) return { kind: 'failed', reason: page.reason };
@@ -413,13 +434,13 @@ async function main() {
     return;
   }
 
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = (process.env.GEMINI_CONTACTS_API_KEY || process.env.GEMINI_API_KEY || '').trim();
   const model = (process.env.GEMINI_CONTACTS_MODEL || '').trim() || GEMINI_DEFAULT_MODEL;
   if (!apiKey) {
     log(`skipped reason=no_api_key candidates=${candidates.length}`);
     writeSummary(
       [],
-      `${bounces.note}\n\n\`GEMINI_API_KEY\` is not configured, so nothing was checked.`
+      `${bounces.note}\n\n\`GEMINI_CONTACTS_API_KEY\` / \`GEMINI_API_KEY\` is not configured, so nothing was checked.`
     );
     return;
   }
@@ -428,6 +449,8 @@ async function main() {
   const results = [];
   const changes = [];
   const checkedAtIso = new Date().toISOString();
+  let consecutiveGeminiFailures = 0;
+  let stoppedEarly = false;
   for (const candidate of candidates) {
     const outcome = await checkEntry({ entry: candidate.entry, apiKey, model, mxCache });
     state.checked[candidate.entry.id] = checkedAtIso;
@@ -438,13 +461,28 @@ async function main() {
       }`
     );
     if (outcome.kind === 'change') changes.push({ entry: candidate.entry, outcome });
+    consecutiveGeminiFailures = isGeminiUnavailableFailure(outcome)
+      ? consecutiveGeminiFailures + 1
+      : 0;
+    if (consecutiveGeminiFailures >= GEMINI_MAX_CONSECUTIVE_UNAVAILABLE) {
+      stoppedEarly = true;
+      log(
+        `stopped reason=gemini_unavailable checked=${results.length} remaining=${
+          candidates.length - results.length
+        }`
+      );
+      break;
+    }
     await sleep(DELAY_BETWEEN_CANDIDATES_MS);
   }
   saveState(state);
+  const stoppedNote = stoppedEarly
+    ? '\n\nThe batch stopped early because Gemini was unavailable; unchecked entries stay due for the next run.'
+    : '';
 
   if (changes.length === 0) {
     log(`done candidates=${candidates.length} changes=0`);
-    writeSummary(results, `${bounces.note}\n\nNo address changes found.`);
+    writeSummary(results, `${bounces.note}\n\nNo address changes found.${stoppedNote}`);
     return;
   }
 
@@ -456,7 +494,7 @@ async function main() {
     console.log(prBody);
     writeSummary(
       results,
-      `${bounces.note}\n\nDry run: ${changes.length} proposed change(s) printed to the log; nothing was written.`
+      `${bounces.note}\n\nDry run: ${changes.length} proposed change(s) printed to the log; nothing was written.${stoppedNote}`
     );
     return;
   }
@@ -500,14 +538,14 @@ async function main() {
     process.exitCode = 1;
     writeSummary(
       results,
-      `${bounces.note}\n\nAddress changes were found but the pull request could not be opened.`
+      `${bounces.note}\n\nAddress changes were found but the pull request could not be opened.${stoppedNote}`
     );
     return;
   }
   log(`done candidates=${candidates.length} changes=${changes.length} branch=${branch}`);
   writeSummary(
     results,
-    `${bounces.note}\n\nOpened PR from branch \`${branch}\` with ${changes.length} change(s).`
+    `${bounces.note}\n\nOpened PR from branch \`${branch}\` with ${changes.length} change(s).${stoppedNote}`
   );
 }
 
