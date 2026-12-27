@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --cache --cache-location node_modules/.cache/eslint/",
     "test": "vitest run",
+    "test:ai": "vitest run lib/moderation/__tests__ lib/__tests__/workersAiVisionPayload.test.ts",
     "test:visual": "playwright test",
     "check": "tsc --noEmit && eslint . --cache --cache-location node_modules/.cache/eslint/",
     "check:ci": "tsc --noEmit && eslint . --cache --cache-location node_modules/.cache/eslint/ && vitest run",

@@ -3,9 +3,11 @@
  * spam/safety status AND anti-spam directive in ONE request) with a bounded Gemini
  * model ladder.
  *
- * The model plan and transport are Gemini-specific: one full attempt on the primary vision
- * model, then one full attempt on the fallback vision model (`VISION_STEP_TIMEOUTS_MS`),
- * both inside `VISION_TOTAL_BUDGET_MS`. The attempt ladder itself (`buildVisionSteps`), the
+ * The model plan and transport are Gemini-specific: the first slice on the primary vision
+ * model, then the fallback vision model (`VISION_STEP_TIMEOUTS_MS`), all inside
+ * `VISION_TOTAL_BUDGET_MS` — the extra slice only runs when the budget still allows it, so a
+ * fast 503 streak gets another try and a slow pair never starts a doomed third attempt. The
+ * attempt ladder itself (`buildVisionSteps`), the
  * prompt, the JSON contract, the finalizer, and the diagnostic grammar are shared with
  * every other selectable provider through `visionContract.ts`, so switching provider never
  * changes what counts as a valid civic photo and only one code path can drift.
@@ -105,19 +107,20 @@ function describeReplyDetail(response: GenerateContentResult): string {
 }
 
 /**
- * Bounded Gemini ladder: one full attempt on the primary vision model, then one full
- * attempt on the fallback vision model, both under the shared wall-clock budget.
+ * Bounded Gemini ladder: the first slice on the primary vision model, then every later
+ * slice on the fallback vision model, all under the shared wall-clock budget. The ladder
+ * length and the budget gate (`VISION_MIN_ATTEMPT_MS`) are what give a fast 503 an extra
+ * try without ever launching a doomed third attempt after two slow slices.
  *
  * `GEMINI_VISION_FALLBACK_MODEL` defaults to the primary model, so the default ladder is
- * two attempts of the same light model; point it at a lighter `-lite` model to widen
+ * repeated attempts of the same light model; point it at a lighter `-lite` model to widen
  * coverage. It must never resolve to the heavy text model (`GEMINI_MODEL`).
  */
 function buildVisionModelLadder(): VisionModelStep[] {
   const primary = GEMINI_VISION_MODEL;
   const fallback = GEMINI_VISION_FALLBACK_MODEL || primary;
-  const lastIndex = VISION_STEP_TIMEOUTS_MS.length - 1;
   return VISION_STEP_TIMEOUTS_MS.map((timeoutMs, index) => ({
-    model: index === lastIndex ? fallback : primary,
+    model: index === 0 ? primary : fallback,
     timeoutMs,
   }));
 }

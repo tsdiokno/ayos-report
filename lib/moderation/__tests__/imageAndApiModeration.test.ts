@@ -33,6 +33,7 @@ import {
   clearAnalyzePhotoCacheForTests,
   runSingleCallVisionAnalysis,
 } from '../image/analyzePhotoVision';
+import { VISION_STEP_TIMEOUTS_MS } from '@/lib/constants';
 import { withModelFallback } from '@/lib/upstreamRetry';
 import { AnalyzePhotoRequestSchema } from '@/lib/moderation/schemas';
 import { REDACTION_SKIP_REASONS } from '@/lib/photoRedaction/types';
@@ -159,15 +160,22 @@ describe('moderateServerImage — CSAM safeguard, fail-open & Gemini Vision fall
     expect(safetyBlock.ok).toBe(false);
     if (!safetyBlock.ok) expect(safetyBlock.code).toBe('NSFW_OR_EXPLICIT');
 
-    generateContentMock.mockResolvedValueOnce({ text: 'not-valid-json' });
-    expect(
-      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl })
-    ).toEqual({ ok: true });
+    // An unusable reply or transport error retries on every configured slice (with backoff),
+    // so fake timers keep this fail-open check instant instead of spending the test timeout.
+    vi.useFakeTimers();
+    try {
+      generateContentMock.mockResolvedValueOnce({ text: 'not-valid-json' });
+      const malformed = moderateServerImage({ moderationImageDataUrl: sampleDataUrl });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await malformed).toEqual({ ok: true });
 
-    generateContentMock.mockRejectedValueOnce(new Error('429'));
-    expect(
-      await moderateServerImage({ moderationImageDataUrl: sampleDataUrl })
-    ).toEqual({ ok: true });
+      generateContentMock.mockRejectedValueOnce(new Error('429'));
+      const failing = moderateServerImage({ moderationImageDataUrl: sampleDataUrl });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await failing).toEqual({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -670,12 +678,8 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
 
   it('reports malformed responses identically across providers', async () => {
     process.env.GEMINI_API_KEY = 'gem-test';
-    // An unusable reply is retried on the next ladder slice, so both slices answer malformed.
+    // An unusable reply is retried on every ladder slice, so the whole plan answers malformed.
     generateContentMock.mockResolvedValue({ text: 'not-json' });
-    const gemini = await runSingleCallVisionAnalysis({
-      mimeType: input.mimeType,
-      base64: input.base64,
-    });
 
     process.env.OPENROUTER_API_KEY = 'sk-or-test';
     process.env.OPENROUTER_MODEL = 'test/vision-model';
@@ -684,7 +688,24 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
       status: 200,
       text: async () => JSON.stringify({ choices: [{ message: { content: 'not-json' } }] }),
     }) as unknown as typeof fetch;
-    const openRouter = await openRouterVisionProvider.analyze(input);
+
+    vi.useFakeTimers();
+    let gemini: Awaited<ReturnType<typeof runSingleCallVisionAnalysis>>;
+    let openRouter: Awaited<ReturnType<typeof openRouterVisionProvider.analyze>>;
+    try {
+      const geminiPending = runSingleCallVisionAnalysis({
+        mimeType: input.mimeType,
+        base64: input.base64,
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      gemini = await geminiPending;
+
+      const openRouterPending = openRouterVisionProvider.analyze(input);
+      await vi.advanceTimersByTimeAsync(60_000);
+      openRouter = await openRouterPending;
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(gemini.status).toBe('skipped');
     expect(openRouter.status).toBe('skipped');
@@ -735,14 +756,23 @@ describe('vision provider parity (error handling & diagnostic grammar)', () => {
     });
     global.fetch = fetchSpy as unknown as typeof fetch;
 
-    const outcome = await resolveVisionProvider().analyze(input);
+    vi.useFakeTimers();
+    try {
+      const pending = resolveVisionProvider().analyze(input);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const outcome = await pending;
 
-    expect(outcome.status).toBe('skipped');
-    if (outcome.status === 'skipped') {
-      expect(outcome.diagnostic).toBe('OpenRouter HTTP 503 after 2 attempts');
-      expect(outcome.retryable).toBeUndefined();
+      expect(outcome.status).toBe('skipped');
+      if (outcome.status === 'skipped') {
+        expect(outcome.diagnostic).toBe(
+          `OpenRouter HTTP 503 after ${VISION_STEP_TIMEOUTS_MS.length} attempts`
+        );
+        expect(outcome.retryable).toBeUndefined();
+      }
+      expect(fetchSpy).toHaveBeenCalledTimes(VISION_STEP_TIMEOUTS_MS.length);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('does not retry an OpenRouter 429 because the rate limit is key-wide', async () => {

@@ -650,13 +650,16 @@ export const GEMINI_VISION_MEDIA_RESOLUTION = (process.env.GEMINI_VISION_MEDIA_R
 // One wall-clock budget for the whole vision ladder (server side), NOT per attempt.
 // A Worker HTTP request has no wall-clock limit while the client stays connected (only CPU
 // time is capped, and waiting on fetch does not consume it), so this cap exists to bound
-// the citizen's spinner, not the runtime. It is deliberately the sum of two full slices
-// plus backoff: a ladder that gives each attempt less than a generation takes is what
+// the citizen's spinner, not the runtime. It is deliberately sized so two full slices plus
+// backoff fit: a ladder that gives each attempt less than a generation takes is what
 // produced most of the 503/504 diagnostics, because we were cancelling healthy requests.
 export const VISION_TOTAL_BUDGET_MS = 26_000;
-// Per-attempt slices: a full attempt on the primary vision model, then a full attempt on
-// the fallback model (two slices, not a shrinking ladder).
-export const VISION_STEP_TIMEOUTS_MS = [12_000, 12_000] as const;
+// Per-attempt slices: the first on the primary vision model, the rest on the fallback model
+// (never a shrinking ladder). The third slice is budget-gated by `withUpstreamDeadline`: it
+// only starts when `VISION_MIN_ATTEMPT_MS` still remains after the first two, so a slow or
+// timed-out pair can never launch a doomed third attempt while a fast 503 streak gets an
+// extra try from the leftover budget.
+export const VISION_STEP_TIMEOUTS_MS = [12_000, 12_000, 12_000] as const;
 // Never start an attempt with less room than this. Two effects: a slice is never cut down
 // to a doomed sliver after a slow first try, and a retry of a *timeout* only happens when
 // a full second try actually fits in the remaining budget.

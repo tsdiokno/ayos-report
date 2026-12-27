@@ -16,6 +16,7 @@ import {
   GEMINI_VISION_MODEL,
   GEMINI_VISION_THINKING_LEVEL,
   VISION_MAX_OUTPUT_TOKENS,
+  VISION_STEP_TIMEOUTS_MS,
 } from '@/lib/constants';
 import { UpstreamApiError, withUpstreamDeadline } from '@/lib/upstreamRetry';
 import {
@@ -192,17 +193,27 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
   it('reports the attempt count in the diagnostic when every attempt fails', async () => {
     generateContentMock.mockRejectedValue(statusError(503));
 
-    const outcome = await runSingleCallVisionAnalysis({
-      mimeType: 'image/webp',
-      base64: Buffer.from('frame-c').toString('base64'),
-    });
+    // The plan length is the contract, not a hardcoded number: derived expectations keep
+    // this test honest when the budget-gated ladder is tuned. Fake timers keep the fast
+    // 503 backoff ladder instant instead of spending the test timeout on it.
+    vi.useFakeTimers();
+    try {
+      const pending = runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-c').toString('base64'),
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      const outcome = await pending;
 
-    expect(outcome.status).toBe('skipped');
-    if (outcome.status === 'skipped') {
-      expect(outcome.diagnostic).toContain('after 2 attempts');
-      expect(outcome.diagnostic).toContain('503');
+      expect(outcome.status).toBe('skipped');
+      if (outcome.status === 'skipped') {
+        expect(outcome.diagnostic).toContain(`after ${VISION_STEP_TIMEOUTS_MS.length} attempts`);
+        expect(outcome.diagnostic).toContain('503');
+      }
+      expect(generateContentMock).toHaveBeenCalledTimes(VISION_STEP_TIMEOUTS_MS.length);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(generateContentMock).toHaveBeenCalledTimes(2);
   });
 
   it('runs every attempt at the lowest thinking level and reports its latency', async () => {
@@ -359,6 +370,7 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
 
   it('names the finish reason when every attempt is truncated', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers();
     try {
       generateContentMock.mockResolvedValue({
         text: '{"safetyAndSpamStatus":"valid_civic_issue","spamConfidence":0.9,"categ',
@@ -366,10 +378,12 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
         usageMetadata: { thoughtsTokenCount: 780, candidatesTokenCount: 800 },
       });
 
-      const outcome = await runSingleCallVisionAnalysis({
+      const pending = runSingleCallVisionAnalysis({
         mimeType: 'image/webp',
         base64: Buffer.from('frame-j').toString('base64'),
       });
+      await vi.advanceTimersByTimeAsync(60_000);
+      const outcome = await pending;
 
       expect(outcome.status).toBe('skipped');
       if (outcome.status === 'skipped') {
@@ -380,8 +394,9 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
         // Still retryable: the photo and its R2 draft survive for "Check photo again".
         expect(outcome.retryable).not.toBe(false);
       }
-      expect(generateContentMock).toHaveBeenCalledTimes(2);
+      expect(generateContentMock).toHaveBeenCalledTimes(VISION_STEP_TIMEOUTS_MS.length);
     } finally {
+      vi.useRealTimers();
       warnSpy.mockRestore();
     }
   });

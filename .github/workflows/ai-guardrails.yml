@@ -1,0 +1,60 @@
+name: AI Guardrails
+
+# Runs the specialized AI suite (the aiGuardrails contract test plus every moderation /
+# vision test) whenever anything on the AI surface changes. The full check.yml still runs
+# everything on every push; this gate exists so an AI-touching change is always exercised
+# against the vision ladder, provider registry and one-combined-call invariants.
+on:
+  push:
+    paths:
+      - 'lib/moderation/**'
+      - 'lib/upstreamRetry.ts'
+      - 'lib/constants.ts'
+      - 'lib/photoCheckBudget.ts'
+      - 'lib/uploadFormHelpers.ts'
+      - 'lib/csam/tokens.ts'
+      - 'hooks/usePhotoSubmissionFlow.ts'
+      - 'app/api/gemini/**'
+      - 'lib/__tests__/workersAiVisionPayload.test.ts'
+      - 'vitest.config.mts'
+      - 'package.json'
+      - '.github/workflows/ai-guardrails.yml'
+      - '.clinerules/workflows/ai-check.md'
+  pull_request:
+    paths:
+      - 'lib/moderation/**'
+      - 'lib/upstreamRetry.ts'
+      - 'lib/constants.ts'
+      - 'lib/photoCheckBudget.ts'
+      - 'lib/uploadFormHelpers.ts'
+      - 'lib/csam/tokens.ts'
+      - 'hooks/usePhotoSubmissionFlow.ts'
+      - 'app/api/gemini/**'
+      - 'lib/__tests__/workersAiVisionPayload.test.ts'
+      - 'vitest.config.mts'
+      - 'package.json'
+      - '.github/workflows/ai-guardrails.yml'
+      - '.clinerules/workflows/ai-check.md'
+
+jobs:
+  ai-guardrails:
+    name: AI Guardrails (pnpm test:ai)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run AI guardrails
+        run: pnpm run test:ai
