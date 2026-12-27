@@ -80,6 +80,11 @@ export default function nextConfig(phase: string): NextConfig {
     // reminders). This repo's AGENTS.md is hand-curated and edited only on request, so both
     // writers are off: a dev run must never rewrite the file.
     agentRules: false,
+  // `next dev` blocks its own dev resources (`_next/hmr`, lazy chunks) for any host other than
+  // `localhost`, and `playwright.config.ts` drives the dev server on `127.0.0.1` — without this
+  // the composer's dynamic chunk silently failed to load there and a modal test hung on an
+  // empty dialog. Dev-only: the key is ignored by `next build`.
+  allowedDevOrigins: ['127.0.0.1'],
   typescript: {
     ignoreBuildErrors: false,
   },
