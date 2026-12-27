@@ -15,6 +15,7 @@ import {
   GEMINI_VISION_MODEL,
   GEMINI_VISION_THINKING_BUDGET,
   GEMINI_VISION_THINKING_LEVEL,
+  VISION_ATTEMPT_BACKOFF_MS,
   VISION_MAX_OUTPUT_TOKENS,
   VISION_STEP_TIMEOUTS_MS,
 } from '@/lib/constants';
@@ -188,6 +189,36 @@ describe('vision ladder in runSingleCallVisionAnalysis', () => {
     // Two full slices: the primary vision model, then the fallback vision model.
     expect(generateContentMock).toHaveBeenCalledTimes(2);
     expect(generateContentMock.mock.calls[1][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
+  });
+
+  it('switches to the fallback model when the primary burns its whole slice', async () => {
+    // A timeout is not a reason to retry the model that just timed out: its slice is spent, so
+    // the very next slice is the fallback model — and the budget constants must let it start
+    // rather than gate it out with the slice unspent.
+    vi.useFakeTimers();
+    try {
+      // The primary never answers; only the ladder's own deadline ends it.
+      generateContentMock.mockImplementationOnce(() => new Promise<never>(() => {}));
+      generateContentMock.mockResolvedValueOnce({ text: VALID_VISION_JSON });
+
+      const pending = runSingleCallVisionAnalysis({
+        mimeType: 'image/webp',
+        base64: Buffer.from('frame-timeout').toString('base64'),
+      });
+      // The whole primary slice, the jitter ceiling of the backoff, and a little slack.
+      await vi.advanceTimersByTimeAsync(
+        VISION_STEP_TIMEOUTS_MS[0] + Math.ceil(VISION_ATTEMPT_BACKOFF_MS * 1.5) + 500
+      );
+      const outcome = await pending;
+
+      expect(outcome.status).toBe('valid');
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+      expect(generateContentMock.mock.calls[0][0].model).toBe(GEMINI_VISION_MODEL);
+      expect(generateContentMock.mock.calls[1][0].model).toBe(GEMINI_VISION_FALLBACK_MODEL);
+      expect(generateContentMock.mock.calls[1][0].config.abortSignal).toBeInstanceOf(AbortSignal);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not retry a 429 and reports it as a key-wide rate limit', async () => {

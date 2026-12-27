@@ -68,6 +68,19 @@ describe('vision ladder budget contracts', () => {
     }
   });
 
+  it('always leaves a full fallback slice after one full primary slice', () => {
+    // The regression this pins: one full 30 s primary slice plus the jittered backoff left
+    // 29.1 s of the 60 s budget, which the 30 s minimum-attempt floor refused to spend, so a
+    // timed-out primary model ended the check with the fallback model never launched and 29 s
+    // of the citizen's budget unused. One full slice plus the worst-case backoff must still
+    // leave a full slice, and the floor must admit it (it may never exceed a slice).
+    const worstCaseBackoffMs = Math.ceil(VISION_ATTEMPT_BACKOFF_MS * 1.5);
+    expect(
+      VISION_TOTAL_BUDGET_MS - VISION_STEP_TIMEOUTS_MS[0] - worstCaseBackoffMs
+    ).toBeGreaterThanOrEqual(VISION_STEP_TIMEOUTS_MS[1]);
+    expect(VISION_MIN_ATTEMPT_MS).toBeLessThanOrEqual(VISION_STEP_TIMEOUTS_MS[0]);
+  });
+
   it('keeps the client deadline longer than the whole server ladder', () => {
     expect(ANALYZE_PHOTO_CLIENT_TIMEOUT_MS).toBeGreaterThan(VISION_TOTAL_BUDGET_MS);
   });

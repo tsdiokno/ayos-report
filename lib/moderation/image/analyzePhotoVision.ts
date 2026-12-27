@@ -116,9 +116,12 @@ function describeReplyDetail(response: GenerateContentResult): string {
  * length and the budget gate (`VISION_MIN_ATTEMPT_MS`) are what give a fast 503 an extra
  * try without ever launching a doomed third attempt after two slow slices.
  *
- * `GEMINI_VISION_FALLBACK_MODEL` defaults to the primary model, so the default ladder is
+ * A 503 or a slice timeout moves to the NEXT step, which is the other model: only a failed
+ * fallback is retried as itself.
+ * `GEMINI_VISION_FALLBACK_MODEL` defaults to the primary model, so an unconfigured ladder is
  * repeated attempts of the same light model; point it at a lighter `-lite` model to widen
- * coverage. It must never resolve to the heavy text model (`GEMINI_MODEL`).
+ * coverage (the deployed Worker pins `gemini-3.8-flash` then `gemini-3.5-flash-lite`). It must
+ * never resolve to the heavy text model (`GEMINI_MODEL`).
  */
 function buildVisionModelLadder(): VisionModelStep[] {
   const primary = GEMINI_VISION_MODEL;
@@ -161,6 +164,15 @@ function visionThinkingLevel(): ThinkingLevel | undefined {
  * thinking config at all (the model's own deeper default). `low` keeps a short deliberation;
  * a production check whose attempts all timed out at the slice boundary is what raised the
  * default from thinking-off to `low` while also widening the slice.
+ *
+ * Measured against the lighter fallback model (`gemini-3.5-flash-lite`) on `v1beta` with the
+ * production request shape (image part + `mediaResolution` low + `responseSchema`):
+ * `thinkingLevel: LOW` is accepted and the reply arrives in ~2 s with no thought tokens
+ * reported, but `thinkingBudget: 0` is rejected with 400 INVALID_ARGUMENT. The level is
+ * therefore the only thinking control valid on BOTH models of the ladder, and that is why the
+ * default stays a level — setting `GEMINI_VISION_THINKING_BUDGET=0` costs the fallback slice
+ * one rejected round-trip (recovered by `requestVisionAnalysis`) and suppresses the optional
+ * config for the isolate.
  */
 function visionThinkingConfig(): Pick<VisionOptionalConfig, 'thinkingLevel' | 'thinkingBudget'> {
   if (GEMINI_VISION_THINKING_BUDGET !== undefined) {

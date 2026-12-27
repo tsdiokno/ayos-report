@@ -650,24 +650,43 @@ export const GEMINI_VISION_MEDIA_RESOLUTION = (process.env.GEMINI_VISION_MEDIA_R
 // One wall-clock budget for the whole vision ladder (server side), NOT per attempt.
 // A Worker HTTP request has no wall-clock limit while the client stays connected (only CPU
 // time is capped, and waiting on fetch does not consume it), so this cap exists to bound
-// the citizen's spinner, not the runtime. It is deliberately sized so two full slices fit:
-// a ladder that gives each attempt less than a generation takes is what produced most of the
-// 503/504 diagnostics, because we were cancelling healthy requests. After a full 30 s slice
-// the remaining budget is exactly one more slice, so the retry backoff clamps to zero.
+// the citizen's spinner, not the runtime. It is deliberately sized so two full slices fit
+// WITH the pause between them: a ladder that gives each attempt less than a generation takes
+// is what produced most of the 503/504 diagnostics, because we were cancelling healthy
+// requests.
 export const VISION_TOTAL_BUDGET_MS = 60_000;
 // Per-attempt slices: the first on the primary vision model, the rest on the fallback model
-// (never a shrinking ladder). The third slice is budget-gated by `withUpstreamDeadline`: it
-// only starts when `VISION_MIN_ATTEMPT_MS` still remains after the first two, so a slow or
-// timed-out pair can never launch a doomed third attempt while a fast 503 streak gets an
-// extra try from the leftover budget.
-export const VISION_STEP_TIMEOUTS_MS = [30_000, 30_000, 30_000] as const;
-// Never start an attempt with less room than a full slice. Two effects: a slice is never
-// cut down to a doomed sliver after a slow first try, and a retry of a *timeout* only
-// happens when a whole second slice still fits in the remaining budget.
-export const VISION_MIN_ATTEMPT_MS = 30_000;
+// (never a shrinking ladder). The slice is sized from the budget rather than the other way
+// round, so one full primary slice + the worst-case jittered backoff + a setup allowance
+// still leaves a FULL slice: the fallback model always gets its whole slice, and whether the
+// switch happens can never depend on millisecond arithmetic (a 30 s slice + 900 ms pause
+// left 29.1 s of the 60 s budget, which the 30 s minimum-attempt floor then refused to
+// spend, so a timed-out primary model ended the check with the budget unspent). The third
+// slice is budget-gated by `withUpstreamDeadline`: it only starts when
+// `VISION_MIN_ATTEMPT_MS` still remains after the first two, so a slow or timed-out pair
+// can never launch a doomed third attempt while a fast 503 streak gets an extra try.
+export const VISION_STEP_TIMEOUTS_MS = [28_000, 28_000, 28_000] as const;
 // Backoff between attempts (jittered by up to 50%). Retrying a 503 in 350ms landed in the
 // same overloaded window; 900ms lets one in-flight batch drain first.
 export const VISION_ATTEMPT_BACKOFF_MS = 900;
+// Worst-case pause the ladder can insert before the next step (the jitter ceiling).
+const VISION_ATTEMPT_BACKOFF_MAX_MS = Math.ceil(VISION_ATTEMPT_BACKOFF_MS * 1.5);
+// Allowance for the isolate's own work between the deadline starting and the first slice
+// existing (client construction, request build): the margin the exact-fit arithmetic above
+// did not have. Only an allowance, never a slice.
+const VISION_LAUNCH_HEADROOM_MS = 2_000;
+// Never start an attempt with less room than a full slice. Two effects: a slice is never
+// cut down to a doomed sliver after a slow first try, and a retry of a *timeout* only
+// happens when a whole second slice still fits in the remaining budget. Derived from the
+// budget instead of restated: 60 000 - 28 000 - 1 350 - 2 000 = 28 650, which is more than
+// one full slice, so the fallback slice is always admitted.
+export const VISION_MIN_ATTEMPT_MS = Math.min(
+  VISION_STEP_TIMEOUTS_MS[0],
+  VISION_TOTAL_BUDGET_MS -
+    VISION_STEP_TIMEOUTS_MS[0] -
+    VISION_ATTEMPT_BACKOFF_MAX_MS -
+    VISION_LAUNCH_HEADROOM_MS
+);
 // Extra headroom on the SDK's own HTTP timeout so our deadline always fires first.
 export const VISION_HTTP_BACKSTOP_EXTRA_MS = 1_500;
 // Gemini per-call thinking level. Defaults to `low` (GEMINI_VISION_THINKING_LEVEL): the
