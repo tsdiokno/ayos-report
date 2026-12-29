@@ -24,11 +24,45 @@ import pg from 'pg';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const migrationsDir = join(root, 'supabase', 'migrations');
-const dbUrl = (process.env.SUPABASE_DB_URL || '').trim();
+
+/** Trim, strip surrounding quotes and a pasted `.env` assignment prefix (`SUPABASE_DB_URL=...`). */
+function coerceDbUrl(raw) {
+  let value = String(raw || '').trim();
+  value = value.replace(/^['"]+|['"]+$/g, '').trim();
+  value = value.replace(/^(?:SUPABASE_DB_URL|DATABASE_URL|POSTGRES_URL|PG_URL)\s*=\s*/i, '').trim();
+  value = value.replace(/^['"]+|['"]+$/g, '').trim();
+  return value;
+}
+
+const dbUrl = coerceDbUrl(process.env.SUPABASE_DB_URL);
 
 function fail(message) {
   console.error(`apply-supabase-migrations: ${message}`);
   process.exit(1);
+}
+
+/** Password-masked view of the value, safe to log (shows scheme/user/host shape only). */
+function maskDbUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '(empty)';
+  const schemeIdx = value.indexOf('://');
+  if (schemeIdx === -1) {
+    // Do not echo a scheme-less value: it could be a bare password.
+    return (
+      `(no :// scheme, length=${value.length}, startsWithPostgres=${/^postgres/i.test(value)}, ` +
+      `containsAt=${value.includes('@')}, containsEquals=${value.includes('=')}, ` +
+      `containsWhitespace=${/\s/.test(value)})`
+    );
+  }
+  const head = value.slice(0, schemeIdx + 3);
+  const rest = value.slice(schemeIdx + 3);
+  const at = rest.lastIndexOf('@');
+  if (at === -1) return `${head}<no @host> (length=${value.length})`;
+  const userinfo = rest.slice(0, at);
+  const hostPart = rest.slice(at + 1);
+  const colon = userinfo.indexOf(':');
+  const maskedUserinfo = colon === -1 ? `${userinfo}:***` : `${userinfo.slice(0, colon)}:***`;
+  return `${head}${maskedUserinfo}@${hostPart} (length=${value.length})`;
 }
 
 /** Builds a readable message for a pg/Node connection error (including AggregateError). */
@@ -74,8 +108,9 @@ function describeUrlShape() {
   const shape = parseDbUrlShape();
   if (!shape.ok) {
     return (
-      ' SUPABASE_DB_URL is not a parseable URL — special characters in the password must be ' +
-      'percent-encoded; copy the URI directly from the Supabase dashboard.'
+      ' SUPABASE_DB_URL is not a parseable URL — it must be a postgresql:// URI copied from the ' +
+      'Supabase dashboard (Project Settings → Database → Connection string); special characters ' +
+      `in the password must be percent-encoded. value=${maskDbUrl(dbUrl)}`
     );
   }
   const hints = [];
@@ -92,7 +127,7 @@ function describeUrlShape() {
   if (!shape.hasPassword) hints.push('the URI has no password');
   const base = `host=${shape.host} port=${shape.port} user=${shape.user || '(none)'} password=${
     shape.hasPassword ? 'set' : 'missing'
-  }`;
+  } value=${maskDbUrl(dbUrl)}`;
   return hints.length > 0 ? ` ${base} — ${hints.join('; ')}.` : ` ${base}.`;
 }
 
