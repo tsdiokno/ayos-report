@@ -30,6 +30,51 @@ function fail(message) {
   process.exit(1);
 }
 
+/** Builds a readable message for a pg/Node connection error (including AggregateError). */
+function describeError(error) {
+  if (!error) return 'unknown error';
+  if (typeof error === 'string') return error;
+  const parts = [];
+  if (error.message) parts.push(error.message);
+  if (error.code) parts.push(`code=${error.code}`);
+  if (error.errno) parts.push(`errno=${error.errno}`);
+  if (error.syscall) parts.push(`syscall=${error.syscall}`);
+  if (error.address) parts.push(`address=${error.address}`);
+  if (error.port) parts.push(`port=${error.port}`);
+  if (Array.isArray(error.errors) && error.errors.length > 0) {
+    for (const inner of error.errors) parts.push(`[${describeError(inner)}]`);
+  }
+  return parts.length > 0 ? parts.join(' ') : String(error);
+}
+
+function connectionHint() {
+  try {
+    const host = new URL(dbUrl).hostname.toLowerCase();
+    if (host.startsWith('db.') && host.endsWith('.supabase.co')) {
+      return (
+        ' Hint: the direct db.<project-ref>.supabase.co host is IPv6-only, which GitHub-hosted ' +
+        'runners cannot reach. Use the Session pooler URI instead (Project Settings → Database → ' +
+        'Connection string → Session pooler: aws-0-<region>.pooler.supabase.com, user postgres.<project-ref>).'
+      );
+    }
+  } catch {
+    // Not a parseable URL; let the pg error speak for itself.
+  }
+  return '';
+}
+
+/** Drops `sslmode` so the explicit `ssl` option always wins (avoids verify-full cert failures). */
+function normalizeDbUrl(raw) {
+  try {
+    const url = new URL(raw);
+    url.searchParams.delete('sslmode');
+    url.searchParams.delete('ssl');
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
+
 if (!dbUrl) {
   fail(
     'SUPABASE_DB_URL is required. Add the Supabase Postgres connection string as a ' +
@@ -62,10 +107,15 @@ async function main() {
     .sort();
 
   const client = new pg.Client({
-    connectionString: dbUrl,
+    connectionString: normalizeDbUrl(dbUrl),
     ssl: { rejectUnauthorized: false },
+    connectionTimeoutMillis: 20_000,
   });
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    fail(`could not connect to Supabase Postgres: ${describeError(error)}.${connectionHint()}`);
+  }
 
   try {
     await client.query(
@@ -132,4 +182,4 @@ async function main() {
   }
 }
 
-main().catch((error) => fail(error instanceof Error ? error.message : String(error)));
+main().catch((error) => fail(describeError(error)));
