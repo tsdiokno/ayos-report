@@ -64,6 +64,7 @@ Both are server-only random strings. Generate each one separately, never reuse v
    15. `supabase/migrations/0014_dispatch_ledger.sql` *(creates the RLS-locked `dispatch_ledger` that claims each outbound agency e-mail and enforces the delivery caps)*
    16. `supabase/migrations/0015_followup_dispatch.sql` *(adds `ip_prefix_hash` to `report_verifications` and upgrades `dispatch_ledger` to one claim per `(report_id, milestone)` for confirmation-milestone follow-ups — run after 0014)*
    17. `supabase/migrations/0016_dispatch_bounce.sql` *(creates the RLS-locked `dispatch_bounces` that records Resend bounce/complaint events from the signed webhook — read by the weekly agency-contact refresh, Step 3.3)*
+   18. `supabase/migrations/0018_identity_keys.sql` *(additive: creates the RLS-locked `accounts` public-key table, adds `device_identities.account_id` + temporary `legacy_alias_hash`, renames the old `handle_states` to `handle_states_legacy` and creates the account-keyed `handle_states`)* — then run `node scripts/backfill-identity-hash.mjs` (hosted only; `--dry-run` first) to hash the legacy handles, link reports/proofs/handle_states and scrub the plaintext; a follow-up migration drops the legacy columns once the backfill is confirmed
 3. Copy your credentials from **Project Settings → API**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only; never expose with `NEXT_PUBLIC_`)*

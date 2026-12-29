@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/serverSecurity';
-import { normalizeHandle } from '@/lib/pseudonymHandle';
 import {
   coerceHandleStateSnapshot,
   emptyHandleStateSnapshot,
@@ -69,17 +68,17 @@ export async function GET(req: NextRequest) {
     const verifyBlock = enforceVerifySession({ req, deviceId: identityRes.identity.deviceId });
     if (verifyBlock) return verifyBlock;
 
-    const handle = normalizeHandle(identityRes.identity.username);
-    if (!handle) {
+    const accountId = identityRes.identity.accountId;
+    if (!accountId) {
       return NextResponse.json(
-        { ok: false, error: 'This device has no handle yet.' },
+        { ok: false, error: 'This device has no account yet.' },
         { status: 409, headers: NO_STORE_HEADERS }
       );
     }
 
-    const record = await readServerHandleState(handle);
+    const record = await readServerHandleState(accountId);
     return NextResponse.json(
-      { ok: true, handle, state: record ? handleStateFromRecord(record) : emptyHandleStateSnapshot() },
+      { ok: true, accountId, state: record ? handleStateFromRecord(record) : emptyHandleStateSnapshot() },
       { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
@@ -121,10 +120,10 @@ export async function POST(req: NextRequest) {
     });
     if (verifyBlock) return verifyBlock;
 
-    const handle = normalizeHandle(identityRes.identity.username);
-    if (!handle) {
+    const accountId = identityRes.identity.accountId;
+    if (!accountId) {
       return NextResponse.json(
-        { ok: false, error: 'This device has no handle yet.' },
+        { ok: false, error: 'This device has no account yet.' },
         { status: 409, headers: NO_STORE_HEADERS }
       );
     }
@@ -137,7 +136,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const existing = await readServerHandleState(handle);
+    const existing = await readServerHandleState(accountId);
     const snapshot = coerceHandleStateSnapshot({
       filterPresets: bodyCheck.data.filterPresets ?? existing?.filterPresets ?? [],
       activityEvents: bodyCheck.data.activityEvents ?? existing?.activityEvents ?? [],
@@ -150,15 +149,14 @@ export async function POST(req: NextRequest) {
     });
 
     const saved = await writeServerHandleState({
-      handle,
-      handleNormalized: handle,
+      accountId,
       deviceId: identityRes.identity.deviceId,
       restoreCount: existing?.restoreCount || 0,
       ...snapshot,
     });
 
     return NextResponse.json(
-      { ok: true, handle, restoreCount: saved.restoreCount, updatedAt: saved.updatedAt },
+      { ok: true, accountId, restoreCount: saved.restoreCount, updatedAt: saved.updatedAt },
       { headers: NO_STORE_HEADERS }
     );
   } catch (error) {

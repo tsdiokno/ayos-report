@@ -3,8 +3,7 @@ import { coerceHandleStateSnapshot } from '../handleState';
 import { getSupabaseClient } from './supabaseMappers';
 
 interface DbHandleStateRow {
-  handle_normalized: string;
-  handle: string;
+  account_id: string;
   device_id: string | null;
   filter_presets: unknown;
   activity_events: unknown;
@@ -17,7 +16,7 @@ interface DbHandleStateRow {
   updated_at: string | null;
 }
 
-/** A missing table (migration 0010 not applied yet) must degrade, never throw. */
+/** A missing table (migration not applied yet) must degrade, never throw. */
 function isMissingHandleStateTable(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   return (
@@ -27,7 +26,7 @@ function isMissingHandleStateTable(error: { code?: string; message?: string } | 
   );
 }
 
-function fromDbHandleStateRow(row: DbHandleStateRow, handleNormalized: string): HandleStateRecord {
+function fromDbHandleStateRow(row: DbHandleStateRow, accountId: string): HandleStateRecord {
   const snapshot = coerceHandleStateSnapshot({
     filterPresets: row.filter_presets,
     activityEvents: row.activity_events,
@@ -39,8 +38,7 @@ function fromDbHandleStateRow(row: DbHandleStateRow, handleNormalized: string): 
     updatedAt: row.updated_at || '',
   });
   return {
-    handle: row.handle || handleNormalized,
-    handleNormalized,
+    accountId,
     deviceId: row.device_id || '',
     restoreCount: Number.isFinite(Number(row.restore_count)) ? Number(row.restore_count) : 0,
     ...snapshot,
@@ -48,20 +46,20 @@ function fromDbHandleStateRow(row: DbHandleStateRow, handleNormalized: string): 
 }
 
 export async function readSupabaseHandleState(
-  handleNormalized: string
+  accountId: string
 ): Promise<HandleStateRecord | null> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('handle_states')
     .select('*')
-    .eq('handle_normalized', handleNormalized)
+    .eq('account_id', accountId)
     .maybeSingle();
 
   if (error) {
     if (isMissingHandleStateTable(error)) return null;
     throw new Error(`Supabase handle state lookup failed: ${error.message}`);
   }
-  return data ? fromDbHandleStateRow(data as DbHandleStateRow, handleNormalized) : null;
+  return data ? fromDbHandleStateRow(data as DbHandleStateRow, accountId) : null;
 }
 
 export async function writeSupabaseHandleState(
@@ -70,8 +68,7 @@ export async function writeSupabaseHandleState(
   const supabase = getSupabaseClient();
   const { error } = await supabase.from('handle_states').upsert(
     {
-      handle_normalized: record.handleNormalized,
-      handle: record.handle,
+      account_id: record.accountId,
       device_id: record.deviceId,
       filter_presets: record.filterPresets,
       activity_events: record.activityEvents,
@@ -83,31 +80,11 @@ export async function writeSupabaseHandleState(
       restore_count: record.restoreCount,
       updated_at: record.updatedAt,
     },
-    { onConflict: 'handle_normalized' }
+    { onConflict: 'account_id' }
   );
 
   if (error && !isMissingHandleStateTable(error)) {
     throw new Error(`Supabase handle state write failed: ${error.message}`);
   }
   return record;
-}
-
-/** Device ids currently bound to a handle, used to validate a restore claim. */
-export async function findSupabaseHandleOwnerDeviceIds(
-  handleNormalized: string
-): Promise<string[]> {
-  const supabase = getSupabaseClient();
-  const { data, error } = await supabase
-    .from('device_identities')
-    .select('device_id')
-    .eq('username_normalized', handleNormalized)
-    .limit(8);
-
-  if (error) {
-    if (isMissingHandleStateTable(error)) return [];
-    throw new Error(`Supabase handle owner lookup failed: ${error.message}`);
-  }
-  return (data || [])
-    .map((row) => (row as { device_id?: string }).device_id || '')
-    .filter((id): id is string => Boolean(id));
 }

@@ -135,16 +135,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(quota.body, { status: quota.status });
     }
 
-    const candidateUsername =
-      typeof validated.registeredUsername === 'string'
-        ? validated.registeredUsername
-        : null;
-
     const identityRes = await resolveIdentityForRequest({
       req,
       ip,
       clientId: parsed.data.clientId,
-      candidateUsername,
     });
     if (!identityRes.ok) return identityRes.response;
 
@@ -153,7 +147,7 @@ export async function POST(req: NextRequest) {
       photo: validated,
       ipHash: quota.ipHash,
       uploaderDeviceId: identityRes.identity.deviceId,
-      uploaderAlias: identityRes.identity.username,
+      uploaderAlias: identityRes.identity.accountId,
       userAgent: req.headers.get('user-agent'),
     });
     if (photoGate) return photoGate;
@@ -193,7 +187,7 @@ export async function POST(req: NextRequest) {
 
     const result = await insertServerReport(insertPayload, {
       deviceId: identityRes.identity.deviceId,
-      lockedUsername: identityRes.identity.username,
+      accountId: identityRes.identity.accountId,
     });
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });

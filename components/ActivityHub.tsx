@@ -22,6 +22,7 @@ import {
 } from '@/lib/activityFormat';
 import { ReportCard } from './ReportCard';
 import { EmptyStateCard } from './EmptyStateCard';
+import { LegacyHandleMigration } from './LegacyHandleMigration';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
 import { resolveFixedVote } from '@/lib/reportVoting';
@@ -71,7 +72,7 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
   onToggleSave,
   onVoteFixed,
 }) => {
-  const { username } = useDeviceIdentity();
+  const { username, recoveryPhrase } = useDeviceIdentity();
   const [activeFilter, setActiveFilter] = useState<ActivityFilter>('all');
   const [selectedReport, setSelectedReport] = useState<UrbanReport | null>(null);
   const [markFixedReport, setMarkFixedReport] = useState<UrbanReport | null>(null);
@@ -149,11 +150,20 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
           <h1 className="text-xl sm:text-2xl font-black text-stone-950 tracking-tight">
             Your Activity
           </h1>
-          {username && (
+          {recoveryPhrase ? (
             <p className="text-[11px] text-stone-500 leading-relaxed">
-              Your handle is <span className="font-bold text-stone-700">{username}</span>. Keep it —
-              it restores this identity, your saved views and your activity on another device.
+              Your recovery phrase is{' '}
+              <span className="font-bold text-stone-700 break-words">{recoveryPhrase}</span>. Keep
+              it — it restores this identity, your saved views and your activity on another device.
             </p>
+          ) : (
+            username && (
+              <p className="text-[11px] text-stone-500 leading-relaxed">
+                Your handle is <span className="font-bold text-stone-700">{username}</span>. Keep
+                it — it restores this identity, your saved views and your activity on another
+                device.
+              </p>
+            )
           )}
         </div>
 
@@ -198,6 +208,8 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
           />
         </div>
       </div>
+
+      <LegacyHandleMigration />
 
       {/* Inline Full Report Cards for Saved, or Two-Line Event Log for Activity/Reports/Updates */}
       {activeFilter === 'saved' ? (

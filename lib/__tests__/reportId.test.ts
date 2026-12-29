@@ -60,8 +60,8 @@ describe('canonical entry ID invariants & collision guard', () => {
       anonymousAlias: 'TesterOne',
     };
 
-    const first = await insertServerReport(payload, { deviceId: 'dev-1', lockedUsername: 'TesterOne' });
-    const second = await insertServerReport(payload, { deviceId: 'dev-2', lockedUsername: 'TesterTwo' });
+    const first = await insertServerReport(payload, { deviceId: 'dev-1', accountId: 'acct-tester-one' });
+    const second = await insertServerReport(payload, { deviceId: 'dev-2', accountId: 'acct-tester-two' });
     expect(first.ok && first.report.id).toBe('8M3K2P');
     expect(second.ok && isCanonicalReportId(second.report.id)).toBe(true);
     if (second.ok) expect(second.report.id).not.toBe('8M3K2P');

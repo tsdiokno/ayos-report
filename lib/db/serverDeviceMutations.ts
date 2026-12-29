@@ -11,7 +11,6 @@ import {
   ResolveDeviceIdentityParams,
   ResolveDeviceIdentityResult,
   resolveExistingDeviceIdentity,
-  resolveUniqueDeviceHandle,
 } from './storeLogic';
 
 export async function resolveOrRegisterServerDeviceIdentity(
@@ -32,16 +31,6 @@ export async function resolveOrRegisterServerDeviceIdentity(
       state.deviceIdentities = {};
     }
 
-    /** Deterministic handle claim, probed against every identity already registered. */
-    const resolveFallbackHandle = () =>
-      resolveUniqueDeviceHandle({
-        deviceId: ctx.deviceId,
-        isHandleTaken: (handle) =>
-          Object.values(state.deviceIdentities || {}).some(
-            (identity) => identity.usernameNormalized === handle
-          ),
-      });
-
     let existing: DeviceIdentityRecord | undefined = state.deviceIdentities[ctx.deviceId];
     if (existing && ctx.isProd && existing.isDemo) {
       delete state.deviceIdentities[ctx.deviceId];
@@ -50,12 +39,7 @@ export async function resolveOrRegisterServerDeviceIdentity(
     }
 
     if (existing) {
-      const resolved = resolveExistingDeviceIdentity(
-        existing,
-        params,
-        ctx,
-        existing.username ? '' : await resolveFallbackHandle()
-      );
+      const resolved = resolveExistingDeviceIdentity(existing, params, ctx);
       if (!resolved.ok) return resolved;
 
       if (resolved.needsUpdate) {
@@ -66,14 +50,7 @@ export async function resolveOrRegisterServerDeviceIdentity(
       return resolved.result;
     }
 
-    const needsHandle = !(
-      ctx.invalidatedDevSession ? ctx.candidate : ctx.cookieUser || ctx.candidate
-    );
-    const created = prepareNewDeviceIdentity(
-      params,
-      ctx,
-      needsHandle ? await resolveFallbackHandle() : ''
-    );
+    const created = prepareNewDeviceIdentity(params, ctx);
     if (!created.ok) return created;
 
     state.deviceIdentities[ctx.deviceId] = created.result.identity;

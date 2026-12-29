@@ -10,7 +10,6 @@
  * no extra parse.
  */
 import { getDeviceIdentitySnapshot } from '../deviceAuth';
-import { normalizeHandle } from '../pseudonymHandle';
 
 export const STATE_NAMESPACE_SEPARATOR = '::';
 const ADOPTION_MARKER_PREFIX = 'civicreporter_state_namespace_owner_v1';
@@ -19,11 +18,10 @@ function sanitizeNamespacePart(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-/** `handle` once the device is registered, otherwise a provisional per-device bucket. */
+/** `account` bucket once the device has an account, otherwise a provisional per-device bucket. */
 export function resolveStateNamespace(): string {
   const snapshot = getDeviceIdentitySnapshot();
-  const handle = normalizeHandle(snapshot.username);
-  if (handle) return handle;
+  if (snapshot.accountId) return `acct-${sanitizeNamespacePart(snapshot.accountId)}`;
   const deviceId = sanitizeNamespacePart(snapshot.deviceId || '');
   return deviceId ? `anon-${deviceId}` : 'anon-local';
 }

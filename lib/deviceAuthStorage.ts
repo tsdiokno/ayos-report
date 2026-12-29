@@ -1,4 +1,3 @@
-import { sanitizeUsername } from './security';
 import { isProdEnv } from './demoConfig';
 import { bytesToBase64Url } from './utils';
 
@@ -9,8 +8,14 @@ export interface StoredIdbDeviceRecord {
   publicKeyJwk: JsonWebKey | null;
   privateKey?: CryptoKey;
   publicKey?: CryptoKey;
+  /** Opaque account id this device is linked to; null until provisioned/restored. */
+  accountId: string | null;
+  /** The saved account recovery phrase (local only, never sent as an identity). */
+  recoveryPhrase: string | null;
+  /** Local-only cosmetic handle; never sent as an identity. */
   username: string | null;
-  lockedAt: string | null;
+  /** Pre-migration handle awaiting the bridge (temporary; cleared once migrated). */
+  legacyHandle?: string | null;
   /** Durable human-verification credential, mirrored so localStorage loss is recoverable. */
   verifyToken?: string | null;
   verifyExpiresAt?: number | null;
@@ -21,8 +26,10 @@ export interface StoredIdbDeviceRecord {
 interface LocalDeviceMeta {
   envMode?: 'demo' | 'production';
   deviceId?: string;
+  accountId?: string | null;
+  recoveryPhrase?: string | null;
   username?: string | null;
-  lockedAt?: string | null;
+  legacyHandle?: string | null;
   publicKeyJwk?: JsonWebKey | null;
   verifyToken?: string | null;
   verifyExpiresAt?: number | null;
@@ -74,8 +81,10 @@ export function readLocalMeta(): LocalDeviceMeta | null {
 export function writeLocalMeta(meta: {
   envMode?: 'demo' | 'production';
   deviceId: string;
+  accountId: string | null;
+  recoveryPhrase: string | null;
   username: string | null;
-  lockedAt: string | null;
+  legacyHandle: string | null;
   publicKeyJwk: JsonWebKey | null;
   verifyToken?: string | null;
   verifyExpiresAt?: number | null;
@@ -237,12 +246,8 @@ export async function deriveDeviceIdFromJwk(jwk: JsonWebKey): Promise<string> {
   return `dev-${bytesToBase64Url(new Uint8Array(digest)).slice(0, 26)}`;
 }
 
-export async function createFreshDeviceRecord(
-  seedUsername?: string | null,
-  seedLockedAt?: string | null
-): Promise<StoredIdbDeviceRecord> {
+export async function createFreshDeviceRecord(): Promise<StoredIdbDeviceRecord> {
   const now = new Date().toISOString();
-  const cleanUser = seedUsername ? sanitizeUsername(seedUsername) || null : null;
   const envMode = isProdEnv() ? 'production' : 'demo';
 
   if (typeof window !== 'undefined' && window.crypto?.subtle) {
@@ -261,8 +266,10 @@ export async function createFreshDeviceRecord(
         publicKeyJwk,
         privateKey: keyPair.privateKey,
         publicKey: keyPair.publicKey,
-        username: cleanUser,
-        lockedAt: cleanUser ? seedLockedAt || now : null,
+        accountId: null,
+        recoveryPhrase: null,
+        username: null,
+        legacyHandle: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -281,8 +288,10 @@ export async function createFreshDeviceRecord(
     envMode,
     deviceId: fallbackId,
     publicKeyJwk: null,
-    username: cleanUser,
-    lockedAt: cleanUser ? seedLockedAt || now : null,
+    accountId: null,
+    recoveryPhrase: null,
+    username: null,
+    legacyHandle: null,
     createdAt: now,
     updatedAt: now,
   };

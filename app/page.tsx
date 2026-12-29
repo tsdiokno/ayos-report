@@ -139,8 +139,8 @@ export default function HomePage() {
   const filterPresets = useFilterPresets();
   const installBanner = useInstallBanner();
   const feedTip = useFeedTipNote();
-  // Mirrors this handle's presets/activity/bookmarks to the server so a restored handle
-  // can carry them to another device (see lib/pseudonymHandle.ts).
+  // Mirrors this account's presets/activity/bookmarks to the server so a restored account
+  // can carry them to another device (see lib/accountKey.ts).
   useHandleStateSync();
   // Re-reads the authoritative report snapshot on focus/resume: the local database is a
   // cache and the CDN feed can be minutes behind, so a long-lived tab or an installed app

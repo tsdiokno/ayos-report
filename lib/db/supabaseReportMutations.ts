@@ -32,7 +32,7 @@ import { loadSupabaseFixEvidenceRows } from './supabaseFixEvidence';
 
 export async function insertSupabaseReport(
   rawInput: unknown,
-  verifiedAuth?: { deviceId?: string; lockedUsername?: string | null }
+  verifiedAuth?: { deviceId?: string; accountId?: string | null }
 ): Promise<
   | { ok: true; report: ReportRecord }
   | { ok: false; status: 400 | 409; error: string }

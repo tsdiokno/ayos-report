@@ -3,7 +3,6 @@
 import { useEffect } from 'react';
 import { getSignedDeviceHeaders, getDeviceIdentitySnapshot, subscribeDeviceIdentity } from '@/lib/deviceAuth';
 import { getVerifySessionHeaders } from '@/lib/verifySession';
-import { isValidHandle } from '@/lib/pseudonymHandle';
 import {
   buildHandleStateSnapshot,
   coerceHandleStateSnapshot,
@@ -49,7 +48,7 @@ export function useHandleStateSync(): void {
     let isPulling = false;
     let hasPulled = false;
 
-    const hasHandle = () => isValidHandle(getDeviceIdentitySnapshot().username);
+    const hasHandle = () => Boolean(getDeviceIdentitySnapshot().accountId);
 
     const push = async () => {
       pushTimer = null;

@@ -25,7 +25,6 @@ import {
   isProductionModeRuntime,
 } from '../demoConfig';
 import { isValidSafeId, sanitizeText, stripForbiddenObjectKeys } from '../security';
-import { normalizeHandle } from '../pseudonymHandle';
 import {
   normalizeFixProofRecord,
   normalizeReportRecordWithOrigin,
@@ -222,9 +221,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
       {
         deviceId: string;
         publicKeyJwk?: JsonWebKey | null;
-        username: string | null;
-        usernameNormalized?: string | null;
-        lockedAt?: string | null;
+        accountId: string | null;
         isDemo?: boolean;
         createdAt: string;
         updatedAt: string;
@@ -238,17 +235,42 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
       const rec = stripForbiddenObjectKeys(rawRec as Record<string, unknown>);
       const recIsDemo = Boolean(rec.isDemo);
       if (isProd && recIsDemo) continue;
-      const username = typeof rec.username === 'string' ? sanitizeText(rec.username, 32) : '';
+      const accountId = typeof rec.accountId === 'string' ? sanitizeText(rec.accountId, 64) : '';
       out[id] = {
         deviceId: id,
         publicKeyJwk:
           rec.publicKeyJwk && typeof rec.publicKeyJwk === 'object'
             ? (rec.publicKeyJwk as JsonWebKey)
             : null,
-        username: username.length >= 2 ? username : null,
-        usernameNormalized: username.length >= 2 ? username.toLowerCase() : null,
-        lockedAt: typeof rec.lockedAt === 'string' ? toSafeIsoString(rec.lockedAt) : null,
+        accountId: accountId || null,
         isDemo: recIsDemo,
+        createdAt: toSafeIsoString(rec.createdAt),
+        updatedAt: toSafeIsoString(rec.updatedAt),
+      };
+    }
+    return out;
+  };
+
+  const sanitizeAccounts = (input: unknown) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
+    const out: Record<
+      string,
+      { accountId: string; publicKeyJwk: JsonWebKey; createdAt: string; updatedAt: string }
+    > = {};
+    for (const [id, rawRec] of Object.entries(cleanInput)) {
+      if (!isValidSafeId(id) || !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) {
+        continue;
+      }
+      const rec = stripForbiddenObjectKeys(rawRec as Record<string, unknown>);
+      const jwk = rec.publicKeyJwk;
+      if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk)) continue;
+      const key = jwk as Record<string, unknown>;
+      if (key.kty !== 'EC' || key.crv !== 'P-256') continue;
+      if (typeof key.x !== 'string' || typeof key.y !== 'string') continue;
+      out[id] = {
+        accountId: id,
+        publicKeyJwk: { kty: 'EC', crv: 'P-256', x: key.x, y: key.y },
         createdAt: toSafeIsoString(rec.createdAt),
         updatedAt: toSafeIsoString(rec.updatedAt),
       };
@@ -466,19 +488,17 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
     const cleanInput = stripForbiddenObjectKeys(input as Record<string, unknown>);
     const out: Record<string, HandleStateRecord> = {};
-    for (const [handleKey, rawRec] of Object.entries(cleanInput)) {
+    for (const [accountKey, rawRec] of Object.entries(cleanInput)) {
       if (!rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) continue;
       const rec = stripForbiddenObjectKeys(rawRec as Record<string, unknown>);
-      const handleNormalized =
-        typeof rec.handleNormalized === 'string' ? normalizeHandle(rec.handleNormalized) : '';
-      if (!handleNormalized || handleNormalized !== handleKey) continue;
+      const accountId = isValidSafeId(accountKey) ? accountKey : '';
+      if (!accountId) continue;
       const asIds = (value: unknown): string[] =>
         Array.isArray(value)
           ? Array.from(new Set(value.filter((v): v is string => isValidSafeId(v)))).slice(0, 500)
           : [];
-      out[handleNormalized] = {
-        handle: handleNormalized,
-        handleNormalized,
+      out[accountId] = {
+        accountId,
         deviceId: typeof rec.deviceId === 'string' ? sanitizeText(rec.deviceId, 128) : '',
         filterPresets: Array.isArray(rec.filterPresets) ? rec.filterPresets.slice(0, 50) : [],
         activityEvents: Array.isArray(rec.activityEvents) ? rec.activityEvents.slice(0, 200) : [],
@@ -503,6 +523,7 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
     verificationsByReport: sanitizeVoteMap(candidate.verificationsByReport),
     fixVotesByReport: sanitizeVoteMap(candidate.fixVotesByReport),
     deviceIdentities: sanitizeDeviceIdentities(candidate.deviceIdentities),
+    accounts: sanitizeAccounts(candidate.accounts),
     handleStates: sanitizeHandleStates(candidate.handleStates),
     systemConfig,
     ipSubmissions,
@@ -523,6 +544,7 @@ function createEmptyDatabaseState(): NormalizedDatabaseState {
     verificationsByReport: {},
     fixVotesByReport: {},
     deviceIdentities: {},
+    accounts: {},
     handleStates: {},
     systemConfig: {},
     ipSubmissions: [],

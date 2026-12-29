@@ -11,7 +11,11 @@ import {
 } from '@/lib/verifySession';
 import { isClientTurnstileEnabled, isTurnstileMissingInProd } from '@/components/TurnstileWidget';
 
-export type SubmissionGateAction = 'create_report' | 'submit_fix' | 'confirm_report';
+export type SubmissionGateAction =
+  | 'create_report'
+  | 'submit_fix'
+  | 'confirm_report'
+  | 'legacy_handle_migrate';
 
 interface UseSubmissionGateOptions {
   action: SubmissionGateAction;

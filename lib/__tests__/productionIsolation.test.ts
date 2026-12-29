@@ -215,22 +215,18 @@ describe('production data isolation & persistence parity', () => {
   it('strips dev cookies, demo records, and sample image paths when production offload is active', () => {
     const devToken = signDeviceCookieToken({
       deviceId: 'dev-sample-1234',
-      username: 'DevTesterAlias',
-      lockedAt: '2026-04-01T00:00:00.000Z',
       env: 'demo',
       iat: Date.now(),
     });
     const prodToken = signDeviceCookieToken({
       deviceId: 'dev-sample-5678',
-      username: 'RealCitizen',
-      lockedAt: '2026-04-01T00:00:00.000Z',
       env: 'production',
       iat: Date.now(),
     });
 
     process.env.OFFLOAD_DUMMY_DATA = 'true';
     expect(verifyDeviceCookieToken(devToken)).toBeNull();
-    expect(verifyDeviceCookieToken(prodToken)?.username).toBe('RealCitizen');
+    expect(verifyDeviceCookieToken(prodToken)?.deviceId).toBe('dev-sample-5678');
     expect(sanitizeSafeImageUrl('/images/ph_road_pothole_1793237331296.jpg')).toBe('');
 
     const snapshot = upgradeDatabaseSnapshot({
@@ -292,11 +288,11 @@ describe('production data isolation & persistence parity', () => {
           status: 'resolved',
           anonymousAlias: 'SpoofedAlias',
         },
-        { deviceId: 'dev-author-1', lockedUsername: 'LockedCitizen' }
+        { deviceId: 'dev-author-1', accountId: 'acct-locked-citizen' }
       );
       expect(valid.ok).toBe(true);
       if (valid.ok) {
-        expect(valid.report.anonymousAlias).toBe('LockedCitizen');
+        expect(valid.report.anonymousAlias).toBe('acct-locked-citizen');
         expect(valid.report.verificationsCount).toBe(1);
         expect(valid.report.status).toBe('reported');
       }
@@ -318,7 +314,7 @@ describe('production data isolation & persistence parity', () => {
         clientId: 'dev-fixer-2',
         hasPhoto: true,
         photoDataUrl: 'data:image/webp;base64,PROOFONE',
-        lockedUsername: 'VerifiedFixer',
+        accountId: 'acct-verified-fixer',
         proofId: 'proof-first-1',
         fixLocation: { coordinates: { lat: 14.6091, lng: 120.9903 }, source: 'exif' },
         photoMeta: {
@@ -339,9 +335,9 @@ describe('production data isolation & persistence parity', () => {
         deviceId: 'dev-crypto-1',
         publicKeyJwk: jwkA,
         cryptographicallyVerified: true,
-        candidateUsername: 'FirstHandle',
       });
-      expect(reg.ok && reg.identity.username).toBe('FirstHandle');
+      expect(reg.ok).toBe(true);
+      if (reg.ok) expect(reg.identity.accountId).toBeNull();
       expect(
         await resolveDevice({ deviceId: 'dev-crypto-1', publicKeyJwk: jwkB, cryptographicallyVerified: true })
       ).toEqual({ ok: false, status: 403, error: 'Device public key mismatch.' });

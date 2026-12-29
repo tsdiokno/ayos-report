@@ -77,7 +77,6 @@ describe('deploy pipeline & security hardening invariants', () => {
       deviceId: 'dev-legacy-1234',
       publicKeyJwk: null,
       cryptographicallyVerified: false,
-      candidateUsername: 'CitizenOne',
     });
     expect(first.ok).toBe(true);
 
@@ -86,7 +85,6 @@ describe('deploy pipeline & security hardening invariants', () => {
       publicKeyJwk: null,
       cryptographicallyVerified: false,
       cookieIdentity: null,
-      candidateUsername: 'Attacker',
     });
     expect(hijackAttempt.ok).toBe(false);
     if (!hijackAttempt.ok) expect(hijackAttempt.status).toBe(401);
@@ -97,8 +95,6 @@ describe('deploy pipeline & security hardening invariants', () => {
       cryptographicallyVerified: true,
       cookieIdentity: {
         deviceId: 'dev-legacy-1234',
-        username: 'CitizenOne',
-        lockedAt: '2026-11-22T00:00:00.000Z',
       },
     });
     expect(legitimateCookie.ok).toBe(true);

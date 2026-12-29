@@ -77,16 +77,10 @@ export async function POST(
       }
     }
 
-    const candidateUsername =
-      typeof validated.registeredUsername === 'string'
-        ? validated.registeredUsername
-        : null;
-
     const identityRes = await resolveIdentityForRequest({
       req,
       ip,
       clientId: parsed.data.clientId,
-      candidateUsername,
     });
     if (!identityRes.ok) return identityRes.response;
 

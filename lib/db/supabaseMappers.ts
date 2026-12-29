@@ -1,7 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { DeviceIdentityRecord, FixProofRecord, ReportRecord } from '../types';
 import { normalizeFixProofRecord, normalizeReportRecord } from './migrations';
-import { normalizeUsernameKey, sanitizeUsername } from '../security';
 import { deriveReportDisplayTitle } from '../reportTitle';
 
 export interface DbReportRow {
@@ -61,9 +60,7 @@ export interface DbFixProofRow {
 export interface DbDeviceIdentityRow {
   device_id: string;
   public_key_jwk: JsonWebKey | null;
-  username: string | null;
-  username_normalized: string | null;
-  locked_at: string | null;
+  account_id?: string | null;
   is_demo?: boolean;
   created_at: string;
   updated_at: string;
@@ -277,13 +274,10 @@ export function fromDbProofRow(row: DbFixProofRow): FixProofRecord | null {
 }
 
 export function fromDbDeviceRow(row: DbDeviceIdentityRow): DeviceIdentityRecord {
-  const cleanUser = row.username ? sanitizeUsername(row.username) || null : null;
   return {
     deviceId: row.device_id,
     publicKeyJwk: row.public_key_jwk || null,
-    username: cleanUser,
-    usernameNormalized: cleanUser ? normalizeUsernameKey(cleanUser) : null,
-    lockedAt: row.locked_at || null,
+    accountId: row.account_id || null,
     isDemo: Boolean(row.is_demo),
     createdAt: row.created_at,
     updatedAt: row.updated_at,

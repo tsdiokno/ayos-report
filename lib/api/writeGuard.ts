@@ -17,8 +17,7 @@ import { getCachedThrottleStage } from '@/lib/systemConfig';
 
 interface ResolvedIdentityShape {
   deviceId: string;
-  username: string | null;
-  lockedAt?: string | null;
+  accountId: string | null;
 }
 
 export function enforceWriteRateLimit(
@@ -112,7 +111,6 @@ export async function resolveIdentityForRequest(params: {
   req: NextRequest;
   ip: string;
   clientId?: unknown;
-  candidateUsername?: string | null;
 }): Promise<
   | {
       ok: true;
@@ -121,7 +119,7 @@ export async function resolveIdentityForRequest(params: {
     }
   | { ok: false; response: NextResponse }
 > {
-  const { req, ip, clientId, candidateUsername = null } = params;
+  const { req, ip, clientId } = params;
   const auth = await verifyDeviceRequest(
     req,
     typeof clientId === 'string' ? clientId : undefined
@@ -140,7 +138,6 @@ export async function resolveIdentityForRequest(params: {
     deviceId: auth.deviceId,
     publicKeyJwk: auth.publicKeyJwk,
     cryptographicallyVerified: auth.cryptographicallyVerified,
-    candidateUsername,
     cookieIdentity: auth.cookieIdentity,
     rejectedDevCookie: auth.rejectedDevCookie,
     checkNewDeviceRateLimit: () => checkNewDeviceRegistrationLimit(ip),
@@ -174,9 +171,7 @@ export async function resolveIdentityForRequest(params: {
 export function serializePublicDeviceIdentity(identity: ResolvedIdentityShape) {
   return {
     deviceId: identity.deviceId,
-    username: identity.username,
-    lockedAt: identity.lockedAt || null,
-    isLocked: Boolean(identity.username),
+    accountId: identity.accountId,
   };
 }
 
@@ -187,7 +182,5 @@ export function attachResolvedDeviceCookie(
   res.headers.set('Cache-Control', 'no-store, max-age=0');
   attachDeviceSessionCookie(res, {
     deviceId: identity.deviceId,
-    username: identity.username,
-    lockedAt: identity.lockedAt || null,
   });
 }

@@ -169,10 +169,26 @@ export const VerifyReportRequestSchema = z.object({
 export const DeviceSessionPostSchema = z.object({
   deviceId: SafeIdSchema.optional(),
   clientId: SafeIdSchema.optional(),
-  username: z.string().trim().max(64).optional(),
   turnstileToken: z.string().trim().max(4096).optional(),
-  /** Opt-in: type an existing handle (`word-nnnnnn`) to carry that identity here. */
-  restoreHandle: z.string().trim().max(64).optional(),
+});
+
+/** Registers this device's phrase-derived account public key (no readable alias). */
+export const AccountRegisterPostSchema = z.object({
+  publicKeyJwk: z.unknown(),
+});
+
+/** Restore proof: the account public key plus an account-key signature over the request. */
+export const AccountRestorePostSchema = z.object({
+  publicKeyJwk: z.unknown(),
+  timestamp: z.string().trim().max(64).optional(),
+  nonce: z.string().trim().max(128).optional(),
+  signature: z.string().trim().max(256).optional(),
+});
+
+/** Legacy-handle migration bridge: the client handle hash + the new account public key. */
+export const LegacyIdentityMigrationPostSchema = z.object({
+  legacyAliasHash: z.string().trim().min(8).max(128),
+  recoveryPublicKeyJwk: z.unknown(),
 });
 
 /**

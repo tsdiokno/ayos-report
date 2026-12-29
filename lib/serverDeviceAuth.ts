@@ -1,6 +1,6 @@
 import crypto, { webcrypto } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { isValidSafeId, sanitizeUsername } from './security';
+import { isValidSafeId } from './security';
 import { checkRateLimit } from './serverSecurity';
 import { isProductionModeRuntime } from './demoConfig';
 import { bytesToBase64Url } from './utils';
@@ -12,8 +12,6 @@ const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365 * 2; // 2 years
 
 export interface DeviceSessionCookiePayload {
   deviceId: string;
-  username: string | null;
-  lockedAt: string | null;
   env?: 'demo' | 'production';
   iat: number;
 }
@@ -89,11 +87,8 @@ export function verifyDeviceCookieToken(
     if (isProductionModeRuntime() && parsed.env !== 'production') {
       return null;
     }
-    const cleanUser = parsed.username ? sanitizeUsername(parsed.username) || null : null;
     return {
       deviceId: parsed.deviceId.trim(),
-      username: cleanUser,
-      lockedAt: typeof parsed.lockedAt === 'string' ? parsed.lockedAt : null,
       env: parsed.env === 'production' || parsed.env === 'demo' ? parsed.env : undefined,
       iat: typeof parsed.iat === 'number' ? parsed.iat : Date.now(),
     };
@@ -134,12 +129,10 @@ function isNonProdSignedCookie(
 
 export function attachDeviceSessionCookie(
   res: NextResponse,
-  payload: { deviceId: string; username: string | null; lockedAt: string | null }
+  payload: { deviceId: string }
 ): void {
   const token = signDeviceCookieToken({
     deviceId: payload.deviceId,
-    username: payload.username,
-    lockedAt: payload.lockedAt,
     env: isProductionModeRuntime() ? 'production' : 'demo',
     iat: Date.now(),
   });
@@ -153,7 +146,7 @@ export function attachDeviceSessionCookie(
   });
 }
 
-function checkAndConsumeNonce(deviceId: string, nonce: string, now: number): boolean {
+export function checkAndConsumeNonce(deviceId: string, nonce: string, now: number): boolean {
   if (!globalForDeviceAuth.__civicReporterNonceCache) {
     globalForDeviceAuth.__civicReporterNonceCache = new Map();
   }

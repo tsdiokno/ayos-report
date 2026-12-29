@@ -106,16 +106,11 @@ export async function POST(
 
     const contributorAlias =
       typeof validated.contributorAlias === 'string' ? validated.contributorAlias : undefined;
-    const candidateUsername =
-      typeof validated.registeredUsername === 'string'
-        ? validated.registeredUsername
-        : contributorAlias || null;
 
     const identityRes = await resolveIdentityForRequest({
       req,
       ip,
       clientId: body.clientId,
-      candidateUsername,
     });
     if (!identityRes.ok) return identityRes.response;
 
@@ -156,7 +151,7 @@ export async function POST(
         photo: validated,
         ipHash: quota.ipHash,
         uploaderDeviceId: identityRes.identity.deviceId,
-        uploaderAlias: identityRes.identity.username,
+        uploaderAlias: identityRes.identity.accountId,
         userAgent: req.headers.get('user-agent'),
       });
       if (photoGate) return photoGate;
@@ -173,7 +168,7 @@ export async function POST(
       photoMeta: validated.photoMeta,
       fixLocation: validated.fixLocation,
       contributorAlias,
-      lockedUsername: identityRes.identity.username,
+      accountId: identityRes.identity.accountId,
       proofId,
     });
 

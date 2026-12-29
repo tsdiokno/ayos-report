@@ -46,10 +46,13 @@ export {
   recordServerFix,
 };
 export {
-  findHandleOwnerDeviceIds,
   readServerHandleState,
   writeServerHandleState,
 } from './serverHandleState';
+export {
+  registerAccountForDevice,
+  restoreAccountForDevice,
+} from './serverAccounts';
 export { listServerVerificationEvents } from './serverVerificationEvents';
 
 export async function getServerDatabaseSnapshot(): Promise<{

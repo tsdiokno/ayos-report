@@ -2,12 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getClientIp,
   hashClientIp,
-  isHandleRestoreEnabled,
   isTurnstileEnabled,
   verifyTurnstileToken,
 } from '@/lib/serverSecurity';
-import { PersistenceConfigError, findHandleOwnerDeviceIds } from '@/lib/db/serverStore';
-import { evaluateHandleRestore, normalizeHandle } from '@/lib/pseudonymHandle';
+import { PersistenceConfigError } from '@/lib/db/serverStore';
 import {
   createVerifySessionToken,
   isVerifySessionNearExpiry,
@@ -15,11 +13,7 @@ import {
   verifyVerifySessionToken,
 } from '@/lib/api/verifySession';
 import { DeviceSessionPostSchema } from '@/lib/moderation/schemas';
-import { moderateText } from '@/lib/moderation/text';
-import {
-  buildModeration422Response,
-  zodErrorTo422Response,
-} from '@/lib/moderation/serverResponse';
+import { zodErrorTo422Response } from '@/lib/moderation/serverResponse';
 import {
   attachResolvedDeviceCookie,
   enforceWriteRateLimit,
@@ -95,17 +89,7 @@ export async function POST(req: NextRequest) {
 
     const schemaCheck = DeviceSessionPostSchema.safeParse(parsed.data);
     if (!schemaCheck.success) {
-      return zodErrorTo422Response(schemaCheck.error, 'username');
-    }
-
-    if (schemaCheck.data.username) {
-      const usernameGate = moderateText({
-        field: 'username',
-        value: schemaCheck.data.username,
-      });
-      if (!usernameGate.ok) {
-        return buildModeration422Response(usernameGate);
-      }
+      return zodErrorTo422Response(schemaCheck.error);
     }
 
     // Optional Turnstile exchange: a verified token unlocks the durable, device-bound
@@ -124,46 +108,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let candidateUsername =
-      typeof schemaCheck.data.username === 'string' ? schemaCheck.data.username : null;
-
-    // Handle restore (opt-in, behind HANDLE_RESTORE_ENABLED): typing the public handle
-    // carries that identity here. The handle is printed on reports, so it is a bearer
-    // code — a fresh human verification is still required before it is claimed.
-    const restoreHandle =
-      typeof schemaCheck.data.restoreHandle === 'string'
-        ? normalizeHandle(schemaCheck.data.restoreHandle)
-        : '';
-    if (restoreHandle) {
-      if (isTurnstileEnabled() && !turnstileToken) {
-        return NextResponse.json(
-          {
-            error: 'Human verification is required before restoring a handle.',
-            turnstileRequired: true,
-          },
-          { status: 403 }
-        );
-      }
-      const decision = evaluateHandleRestore({
-        rawHandle: restoreHandle,
-        isRestoreEnabled: isHandleRestoreEnabled(),
-        ownerDeviceIds: await findHandleOwnerDeviceIds(restoreHandle),
-      });
-      if (!decision.ok) {
-        const status = decision.reason === 'restore_disabled' ? 403 : 422;
-        return NextResponse.json(
-          { error: decision.reason, handleRestore: decision.reason },
-          { status }
-        );
-      }
-      candidateUsername = decision.handle;
-    }
-
     const identityRes = await resolveIdentityForRequest({
       req,
       ip,
       clientId: parsed.data.deviceId || parsed.data.clientId,
-      candidateUsername,
     });
     if (!identityRes.ok) return identityRes.response;
 

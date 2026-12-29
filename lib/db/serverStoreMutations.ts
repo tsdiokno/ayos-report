@@ -43,7 +43,7 @@ export type InsertReportResult =
  */
 export async function insertServerReport(
   rawInput: unknown,
-  verifiedAuth?: { deviceId?: string; lockedUsername?: string | null }
+  verifiedAuth?: { deviceId?: string; accountId?: string | null }
 ): Promise<InsertReportResult> {
   if (isSupabaseConfigured()) {
     return insertSupabaseReport(rawInput, verifiedAuth);

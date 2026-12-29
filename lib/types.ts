@@ -174,10 +174,20 @@ export interface ReportRecord {
 export interface DeviceIdentityRecord {
   deviceId: string;
   publicKeyJwk?: JsonWebKey | null;
-  username: string | null;
-  usernameNormalized?: string | null;
-  lockedAt?: string | null;
+  /** The account this device is linked to (opaque id); null until provisioned/restored. */
+  accountId: string | null;
   isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * One account identity: a recovery-phrase-derived public key. The private half never leaves
+ * the device, and no readable alias is ever stored — the account id is an opaque token.
+ */
+export interface AccountRecord {
+  accountId: string;
+  publicKeyJwk: JsonWebKey;
   createdAt: string;
   updatedAt: string;
 }
@@ -342,7 +352,9 @@ export interface NormalizedDatabaseState {
   verificationsByReport: Record<string, string[]>;
   fixVotesByReport: Record<string, string[]>;
   deviceIdentities?: Record<string, DeviceIdentityRecord>;
-  /** Handle-scoped session snapshot carried across a restore (`word-nnnnnn` → state). */
+  /** Account identities keyed by opaque account id (recovery public keys only). */
+  accounts?: Record<string, AccountRecord>;
+  /** Account-scoped session snapshot carried across a restore (account id → state). */
   handleStates?: Record<string, HandleStateRecord>;
   systemConfig?: Partial<SystemConfigLimits>;
   ipSubmissions?: IpSubmissionEntry[];
@@ -373,12 +385,11 @@ export interface DispatchBounceEntry {
 }
 
 /**
- * Server-side mirror of one handle's session state (presets, activity, interaction ids).
- * Keyed by the normalized handle; `deviceId` records the last writer for audit trails.
+ * Server-side mirror of one account's session state (presets, activity, interaction ids).
+ * Keyed by the opaque account id; `deviceId` records the last writer for audit trails.
  */
 export interface HandleStateRecord {
-  handle: string;
-  handleNormalized: string;
+  accountId: string;
   deviceId: string;
   filterPresets: unknown[];
   activityEvents: unknown[];
