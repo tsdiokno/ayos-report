@@ -56,6 +56,14 @@ const AgencyInquiryModal = dynamic(
   () => import('@/components/AgencyInquiryModal').then((m) => m.AgencyInquiryModal),
   { ssr: false }
 );
+const TermsOfServiceModal = dynamic(
+  () => import('@/components/TermsOfServiceModal').then((m) => m.TermsOfServiceModal),
+  { ssr: false }
+);
+const PrivacyPolicyModal = dynamic(
+  () => import('@/components/PrivacyPolicyModal').then((m) => m.PrivacyPolicyModal),
+  { ssr: false }
+);
 const InstallAppModal = dynamic(
   () => import('@/components/InstallAppModal').then((m) => m.InstallAppModal),
   { ssr: false }
@@ -109,6 +117,8 @@ export default function HomePage() {
   const [isFaqOpen, setIsFaqOpen] = useState(false);
   const [isFromDevelopersOpen, setIsFromDevelopersOpen] = useState(false);
   const [isAgencyInquiryOpen, setIsAgencyInquiryOpen] = useState(false);
+  const [isTermsOfServiceOpen, setIsTermsOfServiceOpen] = useState(false);
+  const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(false);
   // Bumped by a `ViewErrorBoundary` retry: the new key rebuilds the lazy view, which re-runs the
   // import that failed (React.lazy would otherwise rethrow the cached rejection forever).
   const [viewAttempt, setViewAttempt] = useState(0);
@@ -299,6 +309,8 @@ export default function HomePage() {
         onOpenFaq={() => setIsFaqOpen(true)}
         onOpenFromDevelopers={() => setIsFromDevelopersOpen(true)}
         onOpenAgencyInquiry={() => setIsAgencyInquiryOpen(true)}
+        onOpenTermsOfService={() => setIsTermsOfServiceOpen(true)}
+        onOpenPrivacyPolicy={() => setIsPrivacyPolicyOpen(true)}
         onOpenInstallGuide={
           installBanner.shouldShowInstallIcon ? installBanner.openModal : undefined
         }
@@ -553,6 +565,20 @@ export default function HomePage() {
         <AgencyInquiryModal
           isOpen={isAgencyInquiryOpen}
           onClose={() => setIsAgencyInquiryOpen(false)}
+        />
+      )}
+
+      {isTermsOfServiceOpen && (
+        <TermsOfServiceModal
+          isOpen={isTermsOfServiceOpen}
+          onClose={() => setIsTermsOfServiceOpen(false)}
+        />
+      )}
+
+      {isPrivacyPolicyOpen && (
+        <PrivacyPolicyModal
+          isOpen={isPrivacyPolicyOpen}
+          onClose={() => setIsPrivacyPolicyOpen(false)}
         />
       )}
 

@@ -1,7 +1,15 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { BarChart3, Building2, Download, Heart, HelpCircle } from 'lucide-react';
+import {
+  BarChart3,
+  Building2,
+  Download,
+  Heart,
+  HelpCircle,
+  ScrollText,
+  ShieldCheck,
+} from 'lucide-react';
 import { PrimaryNavTab } from './MobileTabBar';
 import { Button } from './Button';
 import { APP_NAME } from '@/lib/brand';
@@ -14,6 +22,8 @@ interface HeaderProps {
   onOpenFaq?: () => void;
   onOpenFromDevelopers?: () => void;
   onOpenAgencyInquiry?: () => void;
+  onOpenTermsOfService?: () => void;
+  onOpenPrivacyPolicy?: () => void;
   onOpenInstallGuide?: () => void;
 }
 
@@ -23,6 +33,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenFaq,
   onOpenFromDevelopers,
   onOpenAgencyInquiry,
+  onOpenTermsOfService,
+  onOpenPrivacyPolicy,
   onOpenInstallGuide,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -58,7 +70,9 @@ export const Header: React.FC<HeaderProps> = ({
     onOpenAgencyLeaderboard ||
       onOpenFaq ||
       onOpenFromDevelopers ||
-      onOpenAgencyInquiry
+      onOpenAgencyInquiry ||
+      onOpenTermsOfService ||
+      onOpenPrivacyPolicy
   );
 
   return (
@@ -173,6 +187,38 @@ export const Header: React.FC<HeaderProps> = ({
                       >
                         <Building2 className="w-4 h-4 text-yellow-600 shrink-0" />
                         <span className="text-left">Representing a Government Agency?</span>
+                      </Button>
+                    )}
+
+                    {onOpenTermsOfService && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          onOpenTermsOfService();
+                        }}
+                        className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800"
+                      >
+                        <ScrollText className="w-4 h-4 text-yellow-600 shrink-0" />
+                        <span>Terms of Service</span>
+                      </Button>
+                    )}
+
+                    {onOpenPrivacyPolicy && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsMenuOpen(false);
+                          onOpenPrivacyPolicy();
+                        }}
+                        className="w-full justify-start gap-2.5 px-3 py-2 text-xs font-semibold text-stone-800"
+                      >
+                        <ShieldCheck className="w-4 h-4 text-yellow-600 shrink-0" />
+                        <span>Privacy Policy</span>
                       </Button>
                     )}
                   </div>
