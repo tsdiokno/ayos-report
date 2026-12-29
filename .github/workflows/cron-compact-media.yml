@@ -9,6 +9,9 @@ on:
     - cron: '23 18 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # One job, no job-level `if:` and no `needs:` on purpose: the old two-job workflow showed the
 # other job as "skipped" on every scheduled run, and a job-level skip is a silent green run.
 # The `secrets` context is not available in a job-level `if:`, so the check runs as a step and

@@ -76,6 +76,19 @@ export function formatManilaTimestamp(isoOrDate: string | Date): string {
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}+08:00`;
 }
 
+/**
+ * Renders one chain-of-custody value safely inside a Markdown table cell: the backslash that
+ * introduces an escape is escaped first (so `\|` stays literal), then the column separator,
+ * inline-code delimiter and row-breaking newlines.
+ */
+function escapeMarkdownTableCell(value: string): string {
+  return String(value ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .replace(/\r?\n/g, ' ');
+}
+
 export function buildPhilippineLegalArtifacts(params: {
   incidentId: string;
   triggerSource: CsamTriggerSource;
@@ -212,7 +225,7 @@ export function buildPhilippineLegalArtifacts(params: {
   const custodyRows = params.chainOfCustody
     .map(
       (evt, idx) =>
-        `| ${idx + 1} | \`${evt.timestampPht}\` | \`${evt.timestampUtc}\` | ${evt.actor} | ${evt.action} | ${evt.details.replace(/\|/g, '\\|')} |`
+        `| ${idx + 1} | \`${escapeMarkdownTableCell(evt.timestampPht)}\` | \`${escapeMarkdownTableCell(evt.timestampUtc)}\` | ${escapeMarkdownTableCell(evt.actor)} | ${escapeMarkdownTableCell(evt.action)} | ${escapeMarkdownTableCell(evt.details)} |`
     )
     .join('\n');
 
