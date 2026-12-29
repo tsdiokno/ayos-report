@@ -22,7 +22,6 @@ import {
 } from '@/lib/activityFormat';
 import { ReportCard } from './ReportCard';
 import { EmptyStateCard } from './EmptyStateCard';
-import { LegacyHandleMigration } from './LegacyHandleMigration';
 import { Button } from './Button';
 import { SurfaceCard } from './SurfaceCard';
 import { resolveFixedVote } from '@/lib/reportVoting';
@@ -208,8 +207,6 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
           />
         </div>
       </div>
-
-      <LegacyHandleMigration />
 
       {/* Inline Full Report Cards for Saved, or Two-Line Event Log for Activity/Reports/Updates */}
       {activeFilter === 'saved' ? (

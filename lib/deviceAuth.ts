@@ -4,7 +4,6 @@ import { sanitizeUsername } from './security';
 import { isProdEnv } from './demoConfig';
 import { bytesToBase64Url } from './utils';
 import { getVerifySessionHeaders, getVerifySessionToken, setVerifySessionToken } from './verifySession';
-import { computeLegacyAliasHash, isLegacyMigrationOpenClient } from './legacyAlias';
 import {
   clearLocalMeta,
   createFreshDeviceRecord,
@@ -26,8 +25,6 @@ export interface DeviceIdentitySnapshot {
   username: string | null;
   /** The saved account recovery phrase (local only; the user's backup). */
   recoveryPhrase: string | null;
-  /** Pre-migration handle awaiting the bridge (temporary; cleared once migrated). */
-  legacyHandle: string | null;
   isLocked: boolean;
   initialized: boolean;
 }
@@ -49,7 +46,6 @@ let cachedSnapshot: DeviceIdentitySnapshot = {
   accountId: null,
   username: null,
   recoveryPhrase: null,
-  legacyHandle: null,
   isLocked: false,
   initialized: false,
 };
@@ -63,7 +59,6 @@ function setSnapshot(next: DeviceIdentitySnapshot) {
     cachedSnapshot.accountId === next.accountId &&
     cachedSnapshot.username === next.username &&
     cachedSnapshot.recoveryPhrase === next.recoveryPhrase &&
-    cachedSnapshot.legacyHandle === next.legacyHandle &&
     cachedSnapshot.isLocked === next.isLocked &&
     cachedSnapshot.initialized === next.initialized
   ) {
@@ -86,7 +81,6 @@ export function subscribeDeviceIdentity(callback: () => void): () => void {
             accountId: meta.accountId || null,
             username: clean,
             recoveryPhrase: meta.recoveryPhrase || null,
-            legacyHandle: meta.legacyHandle || null,
             isLocked: Boolean(meta.accountId),
             initialized: true,
           });
@@ -96,7 +90,6 @@ export function subscribeDeviceIdentity(callback: () => void): () => void {
             accountId: null,
             username: null,
             recoveryPhrase: null,
-            legacyHandle: null,
             isLocked: false,
             initialized: false,
           });
@@ -119,7 +112,6 @@ const SERVER_SNAPSHOT: DeviceIdentitySnapshot = {
   accountId: null,
   username: null,
   recoveryPhrase: null,
-  legacyHandle: null,
   isLocked: false,
   initialized: false,
 };
@@ -135,7 +127,6 @@ export function getDeviceIdentitySnapshot(): DeviceIdentitySnapshot {
         accountId: meta.accountId || null,
         username: clean,
         recoveryPhrase: meta.recoveryPhrase || null,
-        legacyHandle: meta.legacyHandle || null,
         isLocked: Boolean(meta.accountId),
         initialized: true,
       };
@@ -165,7 +156,6 @@ async function commitDeviceIdentityUpdate(params: {
   accountId: string | null;
   recoveryPhrase: string | null;
   username: string | null;
-  legacyHandle: string | null;
   now?: string;
 }): Promise<DeviceIdentitySnapshot | null> {
   if (!memoryKeyRecord) return null;
@@ -176,7 +166,6 @@ async function commitDeviceIdentityUpdate(params: {
     accountId: params.accountId,
     recoveryPhrase: params.recoveryPhrase,
     username: params.username,
-    legacyHandle: params.legacyHandle,
     updatedAt: now,
   };
   await writeIdbRecord(memoryKeyRecord);
@@ -186,7 +175,6 @@ async function commitDeviceIdentityUpdate(params: {
     accountId: params.accountId,
     recoveryPhrase: params.recoveryPhrase,
     username: params.username,
-    legacyHandle: params.legacyHandle,
     publicKeyJwk: memoryKeyRecord.publicKeyJwk,
     verifyToken: memoryKeyRecord.verifyToken ?? null,
     verifyExpiresAt: memoryKeyRecord.verifyExpiresAt ?? null,
@@ -196,7 +184,6 @@ async function commitDeviceIdentityUpdate(params: {
     accountId: params.accountId,
     username: params.username,
     recoveryPhrase: params.recoveryPhrase,
-    legacyHandle: params.legacyHandle,
     isLocked: Boolean(params.accountId),
     initialized: true,
   };
@@ -222,7 +209,6 @@ async function persistVerifyCredential(token: string, expiresAt?: number): Promi
     accountId: record.accountId,
     recoveryPhrase: record.recoveryPhrase,
     username: record.username,
-    legacyHandle: record.legacyHandle ?? null,
     publicKeyJwk: record.publicKeyJwk,
     verifyToken: token,
     verifyExpiresAt: expiresAt ?? null,
@@ -247,49 +233,15 @@ async function registerAccountKey(publicKeyJwk: unknown): Promise<string | null>
   }
 }
 
-type LegacyMigrationOutcome =
-  | { ok: true; accountId: string }
-  | { ok: false; error: string };
-
-async function callLegacyMigration(params: {
-  legacyAliasHash: string;
-  recoveryPublicKeyJwk: unknown;
-}): Promise<LegacyMigrationOutcome> {
-  try {
-    const headers = await getSignedDeviceHeaders('POST', '/api/device/migrate-identity');
-    const res = await fetch('/api/device/migrate-identity', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      credentials: 'same-origin',
-      cache: 'no-store',
-      body: JSON.stringify(params),
-    });
-    const data = (await res.json().catch(() => null)) as
-      | { ok?: boolean; accountId?: string; error?: string }
-      | null;
-    if (res.ok && data?.accountId) return { ok: true, accountId: data.accountId };
-    if (data?.error) return { ok: false, error: data.error };
-    if (res.status === 403) return { ok: false, error: 'migration_closed' };
-    return { ok: false, error: 'migration_failed' };
-  } catch {
-    return { ok: false, error: 'migration_network_failed' };
-  }
-}
-
 type ProvisionedAccount = {
   accountId: string | null;
   recoveryPhrase: string | null;
   username: string | null;
-  legacyHandle: string | null;
 };
 
 /**
- * Resolves (or provisions) this device's account.
- *
- * Order matters: an existing account is adopted; a device that still holds a pre-migration
- * handle first tries the legacy bridge (staying "pending" — never fresh-provisioned — when
- * the backfill has not run yet); only a device with no legacy handle, or one whose handle
- * expired at sunset, gets a fresh account.
+ * Resolves (or provisions) this device's account: an existing account is adopted; otherwise
+ * the device generates a recovery phrase, derives the account public key and registers it.
  */
 async function ensureAccountProvisioned(params: {
   serverAccountId: string | null;
@@ -298,49 +250,12 @@ async function ensureAccountProvisioned(params: {
   let accountId = params.serverAccountId || rec?.accountId || null;
   let recoveryPhrase = rec?.recoveryPhrase || null;
   let username = rec?.username || null;
-  let legacyHandle = rec?.legacyHandle || null;
-
-  // A pre-migration device has a legacy handle and no recovery phrase yet — it may already
-  // carry a backfilled account id, so the missing phrase is the discriminator (the bridge is
-  // what attaches the recovery key; adopting the account id first would skip that).
-  if (!legacyHandle && username && !recoveryPhrase) {
-    legacyHandle = username;
-  }
 
   const mod = await import('./accountKey');
 
-  if (legacyHandle && isLegacyMigrationOpenClient()) {
-    if (!recoveryPhrase || !mod.isValidRecoveryPhrase(recoveryPhrase)) {
-      recoveryPhrase = mod.generateRecoveryPhrase();
-    }
-    if (!username) username = mod.generateCosmeticHandle();
-    try {
-      const legacyAliasHash = await computeLegacyAliasHash(legacyHandle);
-      if (legacyAliasHash) {
-        const derived = await mod.deriveAccountKeyFromPhrase(recoveryPhrase);
-        const result = await callLegacyMigration({
-          legacyAliasHash,
-          recoveryPublicKeyJwk: derived.publicKeyJwk,
-        });
-        if (result.ok) {
-          return { accountId: result.accountId, recoveryPhrase, username, legacyHandle: null };
-        }
-        if (result.error === 'legacy_handle_not_found' || result.error === 'ambiguous_handle') {
-          // Backfill not run yet, or a shared handle: stay pending, never overwrite the
-          // legacy identity with a fresh account.
-          return { accountId: null, recoveryPhrase, username, legacyHandle };
-        }
-        // migration_closed or another error: fall through (adopt the account or start fresh).
-      }
-    } catch {
-      return { accountId: null, recoveryPhrase, username, legacyHandle };
-    }
-    legacyHandle = null;
-  }
-
   if (accountId) {
     if (!username) username = mod.generateCosmeticHandle();
-    return { accountId, recoveryPhrase, username, legacyHandle: null };
+    return { accountId, recoveryPhrase, username };
   }
 
   if (!recoveryPhrase || !mod.isValidRecoveryPhrase(recoveryPhrase)) {
@@ -354,29 +269,7 @@ async function ensureAccountProvisioned(params: {
   } catch {
     accountId = null;
   }
-  return { accountId, recoveryPhrase, username, legacyHandle: null };
-}
-
-/**
- * Adopts an account restored through the legacy bridge or the recovery-phrase restore: sets
- * the account id + new recovery phrase locally (the device's own keypair is untouched).
- */
-export async function adoptRestoredAccount(
-  accountId: string,
-  recoveryPhrase: string
-): Promise<DeviceIdentitySnapshot | null> {
-  await initDeviceAuth();
-  const current = getDeviceIdentitySnapshot();
-  const mod = await import('./accountKey');
-  const username = current.username || mod.generateCosmeticHandle();
-  const envMode = isProdEnv() ? 'production' : 'demo';
-  return commitDeviceIdentityUpdate({
-    envMode,
-    accountId,
-    recoveryPhrase,
-    username,
-    legacyHandle: null,
-  });
+  return { accountId, recoveryPhrase, username };
 }
 
 export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
@@ -417,7 +310,6 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
         (meta?.username ? sanitizeUsername(meta.username) || null : null);
     const recoveredAccountId = staleDevWiped ? null : record?.accountId || meta?.accountId || null;
     const recoveredPhrase = staleDevWiped ? null : record?.recoveryPhrase || meta?.recoveryPhrase || null;
-    const recoveredLegacy = staleDevWiped ? null : record?.legacyHandle || meta?.legacyHandle || null;
 
     if (!record) {
       record = await createFreshDeviceRecord();
@@ -426,7 +318,6 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       (!record.username && recoveredUsername) ||
       (!record.accountId && recoveredAccountId) ||
       (!record.recoveryPhrase && recoveredPhrase) ||
-      (!record.legacyHandle && recoveredLegacy) ||
       !record.envMode
     ) {
       record = {
@@ -434,7 +325,6 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
         envMode,
         accountId: record.accountId || recoveredAccountId || null,
         recoveryPhrase: record.recoveryPhrase || recoveredPhrase || null,
-        legacyHandle: record.legacyHandle || recoveredLegacy || null,
         username: record.username || recoveredUsername || null,
         updatedAt: new Date().toISOString(),
       };
@@ -448,7 +338,6 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       accountId: record.accountId,
       recoveryPhrase: record.recoveryPhrase,
       username: record.username,
-      legacyHandle: record.legacyHandle ?? null,
       publicKeyJwk: record.publicKeyJwk,
       verifyToken: record.verifyToken ?? null,
       verifyExpiresAt: record.verifyExpiresAt ?? null,
@@ -459,7 +348,6 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       accountId: record.accountId,
       username: record.username,
       recoveryPhrase: record.recoveryPhrase,
-      legacyHandle: record.legacyHandle ?? null,
       isLocked: Boolean(record.accountId),
       initialized: true,
     });
@@ -498,7 +386,6 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
               accountId: null,
               recoveryPhrase: null,
               username: null,
-              legacyHandle: null,
             })) || cachedSnapshot
           );
         }
@@ -509,15 +396,13 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
         if (
           provisioned.accountId !== record.accountId ||
           provisioned.recoveryPhrase !== record.recoveryPhrase ||
-          provisioned.username !== record.username ||
-          (provisioned.legacyHandle ?? null) !== (record.legacyHandle ?? null)
+          provisioned.username !== record.username
         ) {
           const committed = await commitDeviceIdentityUpdate({
             envMode,
             accountId: provisioned.accountId,
             recoveryPhrase: provisioned.recoveryPhrase,
             username: provisioned.username,
-            legacyHandle: provisioned.legacyHandle,
           });
           if (committed) return committed;
         }
@@ -555,7 +440,6 @@ export async function bindDeviceUsernameOnSubmit(
     accountId: current.accountId,
     recoveryPhrase: current.recoveryPhrase,
     username: clean,
-    legacyHandle: current.legacyHandle,
   });
   if (committed) {
     return committed;

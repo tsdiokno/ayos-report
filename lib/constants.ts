@@ -524,12 +524,6 @@ export const PSEUDONYM_HANDLE_WORDS = [
 
 /** `word-nnnnnn` → the numeric block is a fixed 6-digit, zero-padded group. */
 export const PSEUDONYM_HANDLE_NUMBER_MODULO = 1_000_000;
-/**
- * Temporary legacy-handle migration window: after this instant the bridge endpoint and the
- * legacy-handle UI stop accepting old handles, and `device_identities.legacy_alias_hash` can
- * be dropped. Single source for the server guard and the client sunset notice.
- */
-export const LEGACY_MIGRATION_SUNSET_AT = '2027-01-28T00:00:00.000Z';
 /** Caps for the carried-over session snapshot (`handle_states`). */
 export const HANDLE_STATE_MAX_PRESETS = 50;
 export const HANDLE_STATE_MAX_ID_SET = 500;

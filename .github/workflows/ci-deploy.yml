@@ -74,9 +74,7 @@ jobs:
       - name: Check secrets
         id: check
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # Two of these are not secret in nature (`SUPABASE_URL`, and the *public* Turnstile site
@@ -108,17 +106,11 @@ jobs:
               echo "::warning title=Deploy skipped::Repository secret $name resolves empty. Add it under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow. SUPABASE_URL and NEXT_PUBLIC_TURNSTILE_SITE_KEY may live in Variables instead."
             done
           fi
-          if [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_PROJECT_REF" ] && [ -n "$SUPABASE_DB_PASSWORD" ]; then
+          if [ -n "$SUPABASE_DB_URL" ]; then
             echo "supabase_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "supabase_ready=false" >> "$GITHUB_OUTPUT"
-            # A skipped migration job prints nothing at all today, which is how a schema change can
-            # sit unapplied while every run reports green. Name each missing piece instead.
-            for name in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT_REF SUPABASE_DB_PASSWORD; do
-              if [ -z "${!name}" ]; then
-                echo "::warning title=Migrations skipped::Repository secret $name resolves empty, so supabase db push cannot run. Migrations stay manual until it is set."
-              fi
-            done
+            echo "::error title=Migrations cannot run::Repository secret SUPABASE_DB_URL resolves empty. Add the Supabase Postgres connection string (Project Settings → Database → Connection string → URI, Session pooler) so scripts/apply-supabase-migrations.mjs can apply pending migrations."
           fi
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "cloudflare_ready=true" >> "$GITHUB_OUTPUT"
@@ -140,29 +132,35 @@ jobs:
           fi
 
   supabase-migrate:
-    name: Apply Supabase Migrations (includes viral hardening schema)
+    name: Apply Supabase Migrations
     needs: [quality-gate, preflight]
+    # Runs on every push to main (and a dispatch). It is deliberately NOT gated on a secret
+    # check: a skipped migration must fail the run, not pass silently, because the code being
+    # deployed depends on the new schema. A missing SUPABASE_DB_URL fails this job.
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' &&
-      needs.preflight.outputs.supabase_ready == 'true'
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v3
-        with:
-          version: latest
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
 
-      - name: Link & push migrations to Supabase
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply pending Supabase migrations
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: |
-          supabase link --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
-          supabase db push
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: node scripts/apply-supabase-migrations.mjs
 
   cloudflare-deploy:
     name: Deploy to Cloudflare Pages + Functions
@@ -174,7 +172,7 @@ jobs:
     if: >-
       always() &&
       needs.quality-gate.result == 'success' &&
-      (needs.supabase-migrate.result == 'success' || needs.supabase-migrate.result == 'skipped') &&
+      needs.supabase-migrate.result == 'success' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
       needs.preflight.outputs.cloudflare_ready == 'true' &&

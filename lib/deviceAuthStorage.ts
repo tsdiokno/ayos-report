@@ -14,8 +14,6 @@ export interface StoredIdbDeviceRecord {
   recoveryPhrase: string | null;
   /** Local-only cosmetic handle; never sent as an identity. */
   username: string | null;
-  /** Pre-migration handle awaiting the bridge (temporary; cleared once migrated). */
-  legacyHandle?: string | null;
   /** Durable human-verification credential, mirrored so localStorage loss is recoverable. */
   verifyToken?: string | null;
   verifyExpiresAt?: number | null;
@@ -29,7 +27,6 @@ interface LocalDeviceMeta {
   accountId?: string | null;
   recoveryPhrase?: string | null;
   username?: string | null;
-  legacyHandle?: string | null;
   publicKeyJwk?: JsonWebKey | null;
   verifyToken?: string | null;
   verifyExpiresAt?: number | null;
@@ -84,7 +81,6 @@ export function writeLocalMeta(meta: {
   accountId: string | null;
   recoveryPhrase: string | null;
   username: string | null;
-  legacyHandle: string | null;
   publicKeyJwk: JsonWebKey | null;
   verifyToken?: string | null;
   verifyExpiresAt?: number | null;
@@ -269,7 +265,6 @@ export async function createFreshDeviceRecord(): Promise<StoredIdbDeviceRecord> 
         accountId: null,
         recoveryPhrase: null,
         username: null,
-        legacyHandle: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -291,7 +286,6 @@ export async function createFreshDeviceRecord(): Promise<StoredIdbDeviceRecord> 
     accountId: null,
     recoveryPhrase: null,
     username: null,
-    legacyHandle: null,
     createdAt: now,
     updatedAt: now,
   };

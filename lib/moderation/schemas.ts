@@ -185,12 +185,6 @@ export const AccountRestorePostSchema = z.object({
   signature: z.string().trim().max(256).optional(),
 });
 
-/** Legacy-handle migration bridge: the client handle hash + the new account public key. */
-export const LegacyIdentityMigrationPostSchema = z.object({
-  legacyAliasHash: z.string().trim().min(8).max(128),
-  recoveryPublicKeyJwk: z.unknown(),
-});
-
 /**
  * Client attestation of the on-device face/plate blur.
  *
