@@ -40,7 +40,10 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
           <p className={SECTION_BODY_CLASS}>
             At {APP_NAME}, privacy is built into how the app works by design. Our core principle is
             simple:{' '}
-            <strong>we do not collect your personal identity, and we do not track you.</strong>{' '}
+            <strong>
+              we do not collect your personal identity, we require no sign-up, and we do not track
+              you.
+            </strong>{' '}
             Please read this policy to understand what stays on your device, what gets sent when you
             submit a report, and what falls outside our control.
           </p>
@@ -69,22 +72,61 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
                 or telemetry to monitor how you click or navigate the App.
               </li>
               <li>
-                <strong>No Accounts or Identifiers:</strong> We do not ask for your name, email
-                address, phone number, or government ID. Nobody—not even us—can trace a public
-                report back to a user ID or identity. On the platform, you are anonymous.
+                <strong>No Accounts or Personal Identifiers:</strong> We do not ask for your name,
+                email address, phone number, or government ID. Nobody—not even us—can trace a public
+                report back to a real-world person. On the platform, you are anonymous (aside from
+                the temporary IP checks used strictly for anti-spam protection described in Section
+                7).
               </li>
             </ul>
           </div>
         </section>
 
         <section className={SECTION_CARD_CLASS}>
-          <h3 className={SECTION_HEADING_CLASS}>3. Local-First Storage &amp; On-Device Processing</h3>
-          <p className={SECTION_BODY_CLASS}>
-            Everything related to your personal activity—such as your history and submitted
-            reports—is stored <strong>100% locally on your own device/browser</strong>, not on our
-            servers. You can use that local data to restore or view your activity, and it remains
-            under your control on your machine.
-          </p>
+          <h3 className={SECTION_HEADING_CLASS}>3. Anonymous by Design (No Sign-Up, No Accounts)</h3>
+          <div className={SECTION_BODY_CLASS}>
+            <p>
+              {APP_NAME} does not have traditional accounts, usernames, or passwords. Instead, the
+              App is built so that{' '}
+              <strong>everyone stays anonymous—even from us:</strong>
+            </p>
+            <ul className={BULLET_LIST_CLASS}>
+              <li>
+                <strong>Your Identity Stays on Your Device:</strong> When you use the App, your
+                device creates its own private digital lock-and-key in the background. Only the
+                &quot;lock&quot; is shared with our servers (<strong>Supabase</strong>) so the App
+                can recognize your device&apos;s submissions. The &quot;key&quot; never leaves your
+                device.
+              </li>
+              <li>
+                <strong>No Way for Us to Identify You:</strong> We never receive your name, email,
+                or phone number, and we cannot read or reconstruct your secret key—even if we looked
+                directly inside our own database. Any friendly display name you see in the App stays
+                strictly on your device and is not tied to your real identity.
+              </li>
+              <li>
+                <strong>Restoring on Another Device (Save Your Recovery Phrase):</strong> Because we
+                don&apos;t store your email or password, there is no &quot;Forgot Password&quot;
+                button. To keep your report history if you switch phones or clear your browser, the
+                App gives you a <strong>secret recovery phrase</strong>. When you enter that phrase
+                on a new device, your device uses it to prove it&apos;s you—without ever sending the
+                phrase itself to our servers.{' '}
+                <strong>
+                  If you lose your recovery phrase, we cannot recover it or reset your access for
+                  you.
+                </strong>
+              </li>
+              <li>
+                <strong>Temporary Beta Transition (Until January 28, 2027):</strong> Early beta users
+                who had an older display handle can still move their past activity to the new
+                recovery-phrase system—either automatically on the same device or by entering their
+                old handle once on a new device. During this upgrade, readable handles are
+                permanently replaced with one-way protected codes so they cannot be read in our
+                database. After <strong>January 28, 2027</strong>, older handles will expire and can
+                no longer be used to restore history.
+              </li>
+            </ul>
+          </div>
         </section>
         <section className={SECTION_CARD_CLASS}>
           <h3 className={SECTION_HEADING_CLASS}>
@@ -101,8 +143,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
             <ul className={BULLET_LIST_CLASS}>
               <li>
                 The App loads its privacy-checking tools locally so they run quickly and ensure
-                unredacted photos do not reach our AI checkers or our backend servers (such as{' '}
-                <strong>Supabase</strong>).
+                unredacted photos do not reach our AI checkers or our backend servers (Supabase).
               </li>
               <li>
                 The App automatically detects and helps redact sensitive visual details—such as{' '}
@@ -126,9 +167,9 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
                 <strong>We do not track your location in the background.</strong>
               </li>
               <li>
-                <strong>Image EXIF / GPS Coordinates:</strong> When you upload a photo, the App
-                reads its GPS coordinates (EXIF metadata) solely to determine where the issue is
-                located and to help verify/confirm whether multiple reports refer to the same civic
+                <strong>Image Location Data (GPS / EXIF):</strong> When you upload a photo, the App
+                reads the location coordinates embedded in the image solely to determine where the
+                issue is located and to help verify whether multiple reports refer to the same civic
                 issue.
               </li>
               <li>
@@ -144,7 +185,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
           <h3 className={SECTION_HEADING_CLASS}>6. Safety &amp; AI Content Moderation</h3>
           <p className={SECTION_BODY_CLASS}>
             To keep the community safe and prevent spam or inappropriate content, we currently use{' '}
-            <strong>OpenAI&apos;s image moderation API</strong> to automatically screen uploaded
+            <strong>OpenAI&apos;s image moderation tool</strong> to automatically screen uploaded
             images. This helps ensure that reports remain appropriate for everyone viewing the
             platform without compromising your personal identity. Additionally, we plan to integrate
             dedicated <strong>CSAM (Child Sexual Abuse Material) detection</strong> in a future
@@ -152,8 +193,31 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
           </p>
         </section>
         <section className={SECTION_CARD_CLASS}>
+          <h3 className={SECTION_HEADING_CLASS}>7. Anti-Spam, Rate Limiting &amp; Site Security</h3>
+          <div className={SECTION_BODY_CLASS}>
+            <p>
+              To protect the App, its users, and the site from spam, automated abuse, and overload,
+              we use two limited security measures:
+            </p>
+            <ul className={BULLET_LIST_CLASS}>
+              <li>
+                <strong>IP-Based Rate Limiting:</strong> The App checks IP addresses strictly to
+                enforce submission limits and prevent spam or malicious behavior. We do{' '}
+                <strong>not</strong> use your IP address to track your browsing, profile you, or link
+                it to a personal identity.
+              </li>
+              <li>
+                <strong>Cloudflare Turnstile:</strong> We use{' '}
+                <strong>Cloudflare Turnstile</strong> on our submission entry points as an extra
+                security check to verify requests and protect the platform from bots and abuse.
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section className={SECTION_CARD_CLASS}>
           <h3 className={SECTION_HEADING_CLASS}>
-            7. Government Representatives &amp; Email Dispatches
+            8. Government Representatives &amp; Email Dispatches
           </h3>
           <div className={SECTION_BODY_CLASS}>
             <p>
@@ -180,7 +244,7 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
                 <strong>Google Maps</strong> (for the location), the{' '}
                 <strong>permalink to the issue</strong> within {APP_NAME}, and the{' '}
                 <strong>redacted image</strong> of the issue. We take precautions to prevent link
-                injections or redirects so that recipients are protected when opening our
+                tampering or unexpected redirects so recipients are protected when opening our
                 dispatches.
               </li>
             </ul>
@@ -188,11 +252,11 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
         </section>
 
         <section className={SECTION_CARD_CLASS}>
-          <h3 className={SECTION_HEADING_CLASS}>8. Changes to This Policy</h3>
+          <h3 className={SECTION_HEADING_CLASS}>9. Changes to This Policy</h3>
           <p className={SECTION_BODY_CLASS}>
-            As {APP_NAME} evolves (for example, adding new safety or moderation features), we may
-            update this Privacy Policy. Any changes will be reflected by the &quot;Last
-            Updated&quot; date at the top of this page.
+            As {APP_NAME} evolves (for example, adding new safety features or completing the beta
+            transition window), we may update this Privacy Policy. Any changes will be reflected by
+            the &quot;Last Updated&quot; date at the top of this page.
           </p>
         </section>
       </ModalBody>

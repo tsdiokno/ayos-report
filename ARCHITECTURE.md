@@ -79,7 +79,17 @@ To uphold **low-to-no human moderation**, automated workflows and deterministic 
 
 * **Anti-Spam Rate Limiting:** A deterministic throttling algorithm regulates how frequently emails are sent per issue over a given timeframe, preventing agency inboxes from being flooded and protecting sender reputation.
 
-### 5. Code Quality, Maintainability & End-to-End Security
+### 5. Anonymous Identity & Blind Account Recovery
+
+AyosReport deliberately avoids traditional user accounts, emails, or passwords to protect the **privacy and anonymity** of reporters. Instead, it uses a **blind identity model**:
+
+* **Passphrase-Based Identity:** No signup form is required. The app generates a unique passphrase locally for the user to serve as their anonymous identity.
+
+* **Device Challenge-Response:** To verify and reconcile identity without storing personally identifiable information (PII), the server issues a challenge tied to the device and reconciles the response with the client.
+
+* **Accountless Restoration:** Users can restore their history and state on a device using their passphrase, giving them continuity without exposing who they are.
+
+### 6. Code Quality, Maintainability & End-to-End Security
 
 Following a major UI refactor that introduced shared helpers and utilities, the repository enforces strict engineering standards typical of mature human-maintained projects:
 

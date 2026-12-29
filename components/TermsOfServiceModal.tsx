@@ -63,13 +63,12 @@ export const TermsOfServiceModal: React.FC<TermsOfServiceModalProps> = ({
             <ul className={BULLET_LIST_CLASS}>
               <li>
                 <strong>Automated Analysis &amp; Location Detection:</strong> When you submit a
-                report, the App analyzes your uploaded photo and device/image data using artificial
-                intelligence and deterministic algorithms (along with data such as the Philippine
-                Standard Geographic Code, or PSGC) to identify the issue, determine the location,
-                and estimate which agency should receive it. While we provide tools for you to review
-                and edit these details before submitting—and we strive to make our automation as
-                accurate as possible—there is always a chance that automated detections may be
-                inaccurate.
+                report, the App analyzes your uploaded photo and location data using artificial
+                intelligence and automated logic (including public geographic data such as the
+                Philippine Standard Geographic Code, or PSGC) to identify the issue, estimate the
+                location, and determine which agency should receive it. We provide tools so you can
+                review and edit these details before submitting—and we strive to make our automation
+                as accurate as possible—but automated detections may still be inaccurate.
               </li>
               <li>
                 <strong>Automated Email Dispatch:</strong> We test this system to the best of our
@@ -79,7 +78,7 @@ export const TermsOfServiceModal: React.FC<TermsOfServiceModalProps> = ({
               <li>
                 <strong>Manual Contact Options (Call / SMS):</strong> For other channels—such as the
                 contact buttons to <strong>call</strong> an agency or send an{' '}
-                <strong>SMS</strong>—the App simply provides the best contact data we have on file.
+                <strong>SMS</strong>—the App simply displays the best contact data we have on file.
                 We do not automate calls or text messages; you are responsible for initiating and
                 sending those yourself.
               </li>
@@ -91,7 +90,7 @@ export const TermsOfServiceModal: React.FC<TermsOfServiceModalProps> = ({
           <h3 className={SECTION_HEADING_CLASS}>3. Handling of Agency Replies</h3>
           <p className={SECTION_BODY_CLASS}>
             When agencies reply to emails dispatched by the App,{' '}
-            <strong>those replies are sent back to us, not directly to you.</strong> We retain full
+            <strong>those replies come back to us, not directly to you.</strong> We retain full
             discretion over how we manage, review, or store those replies. Currently, replies are
             not forwarded to users; however, in future versions of the App, we may use those email
             replies to help update the status of reports on the platform.
@@ -107,9 +106,9 @@ export const TermsOfServiceModal: React.FC<TermsOfServiceModalProps> = ({
             </p>
             <ul className={BULLET_LIST_CLASS}>
               <li>
-                <strong>Anti-Abuse Guardrails:</strong> We use automated algorithms and guardrails
-                to detect and prevent suspicious behavior, spam, vote manipulation, or false status
-                updates (such as someone falsely marking an unresolved issue as &quot;fixed&quot;).
+                <strong>Anti-Abuse Guardrails:</strong> We use automated checks to detect and
+                prevent suspicious behavior, spam, vote manipulation, or false status updates (such
+                as someone falsely marking an unresolved issue as &quot;fixed&quot;).
                 However, we cannot guarantee that every false or inflated report will be caught.
               </li>
               <li>
