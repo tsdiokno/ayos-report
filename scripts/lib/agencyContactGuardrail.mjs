@@ -30,22 +30,35 @@ const QUOTE_MIN_CHARS = 12;
 const QUOTE_MAX_CHARS = 300;
 const SNIPPET_RADIUS = 220;
 
+const NAMED_ENTITIES = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+const ENTITY_PATTERN = /&(nbsp|amp|lt|gt|quot|apos|#39|#x[0-9a-f]+|#\d+);/gi;
+
+/**
+ * Single-pass entity decode: each entity is replaced exactly once, so `&amp;lt;` stays the
+ * literal text `&lt;` instead of being decoded twice into `<`.
+ */
 function decodeEntities(text) {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (match, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-    })
-    .replace(/&#(\d+);/g, (match, dec) => {
-      const code = Number(dec);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-    });
+  return text.replace(ENTITY_PATTERN, (match, entity) => {
+    const lower = entity.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, lower)) {
+      return NAMED_ENTITIES[lower];
+    }
+    if (lower === '#39') return "'";
+    const code = lower.startsWith('#x')
+      ? Number.parseInt(lower.slice(2), 16)
+      : Number.parseInt(lower.slice(1), 10);
+    return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+      ? String.fromCodePoint(code)
+      : match;
+  });
 }
 
 /** Visible-ish text: scripts, styles, comments and tags removed, entities decoded. */

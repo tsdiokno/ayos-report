@@ -4,7 +4,7 @@ import {
   ARCHIVE_COMPACT_MAX_PX,
   ARCHIVE_COMPACT_QUALITY,
 } from '@/lib/constants';
-import { extractR2MediaKey, resolvePublicAssetUrl } from '@/lib/assetUrl';
+import { extractR2MediaKey, getAssetsBaseUrl, getConfiguredAssetOrigin } from '@/lib/assetUrl';
 import { getSupabaseClient, isSupabaseConfigured } from '@/lib/db/supabaseStore';
 import { syncReportsFeedToR2 } from '@/lib/feedSync';
 import { isR2Configured, putR2Object } from '@/lib/r2Storage';
@@ -15,14 +15,69 @@ export const dynamic = 'force-dynamic';
 
 const MAX_BATCH = 25;
 
-async function compactViaCloudflareImages(
-  reqOrigin: string,
-  imageUrl: string
-): Promise<Uint8Array | null> {
-  const sourceUrl = imageUrl.startsWith('http')
-    ? imageUrl
-    : `${reqOrigin}${resolvePublicAssetUrl(imageUrl)}`;
+function toAllowedOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
 
+/**
+ * Builds the only URL this route will ever fetch: a regex-validated R2 media key placed on an
+ * origin that comes from server configuration (`APP_URL`, `NEXT_PUBLIC_ASSETS_BASE_URL`,
+ * `R2_PUBLIC_BASE_URL`) — never from the stored row's host and never from the request Host.
+ * Returns null when no configured origin can serve the key, so the row is skipped rather than
+ * fetched from an untrusted host.
+ */
+function resolveCompactionSourceUrl(rawUrl: string, key: string): string | null {
+  const assetBase = getAssetsBaseUrl();
+  const configuredAssetOrigin = getConfiguredAssetOrigin();
+  const r2PublicBase = (process.env.R2_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const r2PublicOrigin = toAllowedOrigin(r2PublicBase);
+  const appOrigin = toAllowedOrigin(process.env.APP_URL || '');
+
+  const allowedOrigins = new Set(
+    [configuredAssetOrigin, r2PublicOrigin, appOrigin].filter((o): o is string => Boolean(o))
+  );
+
+  // A stored absolute URL is honored only when its origin is allow-listed and its path is the
+  // validated key; query, hash and credentials are dropped.
+  try {
+    const stored = new URL(rawUrl);
+    if (
+      (stored.protocol === 'https:' || stored.protocol === 'http:') &&
+      allowedOrigins.has(stored.origin) &&
+      stored.pathname.endsWith(`/${key}`)
+    ) {
+      return `${stored.origin}${stored.pathname}`;
+    }
+  } catch {
+    // Not an absolute URL; fall through to the configured bases.
+  }
+
+  const bases: string[] = [];
+  if (!assetBase.startsWith('/') && configuredAssetOrigin) bases.push(assetBase);
+  if (r2PublicOrigin) bases.push(r2PublicBase);
+  if (appOrigin) bases.push(`${appOrigin}/cdn`);
+
+  for (const base of bases) {
+    try {
+      const candidate = new URL(`${base}/${key}`);
+      if (allowedOrigins.has(candidate.origin) && candidate.pathname.endsWith(`/${key}`)) {
+        return candidate.toString();
+      }
+    } catch {
+      // Try the next configured base.
+    }
+  }
+  return null;
+}
+
+async function compactViaCloudflareImages(sourceUrl: string): Promise<Uint8Array | null> {
   const res = await fetch(sourceUrl, {
     cf: {
       image: {
@@ -90,7 +145,7 @@ export async function GET(req: NextRequest) {
     }>;
 
     let compactedCount = 0;
-    const reqOrigin = new URL(req.url).origin;
+    let skippedNoOriginCount = 0;
     const nowIso = new Date().toISOString();
 
     for (const row of rows) {
@@ -101,8 +156,13 @@ export async function GET(req: NextRequest) {
       for (const rawUrl of urls) {
         const key = extractR2MediaKey(rawUrl);
         if (!key) continue;
+        const sourceUrl = resolveCompactionSourceUrl(rawUrl, key);
+        if (!sourceUrl) {
+          skippedNoOriginCount += 1;
+          continue;
+        }
 
-        const transformed = await compactViaCloudflareImages(reqOrigin, rawUrl).catch(() => null);
+        const transformed = await compactViaCloudflareImages(sourceUrl).catch(() => null);
         if (transformed) {
           await putR2Object({
             key,
@@ -131,6 +191,12 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    if (skippedNoOriginCount > 0) {
+      console.warn(
+        `[compact-media] skipped=${skippedNoOriginCount} reason=no_configured_asset_origin (set APP_URL, NEXT_PUBLIC_ASSETS_BASE_URL or R2_PUBLIC_BASE_URL)`
+      );
+    }
+
     if (compactedCount > 0) {
       invalidateSystemStatusCache();
       await syncReportsFeedToR2();
@@ -141,6 +207,7 @@ export async function GET(req: NextRequest) {
         ok: true,
         inspected: rows.length,
         compacted: compactedCount,
+        skippedNoOrigin: skippedNoOriginCount,
       },
       {
         headers: { 'Cache-Control': 'no-store, max-age=0' },

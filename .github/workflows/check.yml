@@ -3,6 +3,9 @@ name: Check
 on:
   push:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Typecheck, Lint, Tests & Baseline Checks

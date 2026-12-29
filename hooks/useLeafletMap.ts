@@ -29,6 +29,22 @@ export interface ConfiguredTileLayer {
 }
 
 /**
+ * True when a tile URL template genuinely targets Carto's basemap CDN. Leaflet expands `{s}`
+ * into a subdomain label, which is not a parsable host, so the placeholder is swapped for a
+ * synthetic label before parsing; the hostname is then compared exactly (or as a true
+ * subdomain), never by substring, so `evil-basemaps.cartocdn.com.example` is not mistaken for Carto.
+ */
+function isCartoBasemapUrl(rawUrl: string): boolean {
+  try {
+    const candidate = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+    const { hostname } = new URL(candidate.replace(/\{s\}/gi, 'a'));
+    return hostname === 'basemaps.cartocdn.com' || hostname.endsWith('.basemaps.cartocdn.com');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Adds the configured Leaflet map layer, in priority order:
  * 1. Optional Protomaps vector `.pmtiles` layer when `NEXT_PUBLIC_PMTILES_URL` is configured.
  * 2. Explicit raster `NEXT_PUBLIC_TILE_URL` override.
@@ -58,7 +74,7 @@ export async function addConfiguredTileLayer(
 
   const customTileUrl = (process.env.NEXT_PUBLIC_TILE_URL || '').trim();
   if (customTileUrl) {
-    const isCarto = customTileUrl.includes('basemaps.cartocdn.com');
+    const isCarto = isCartoBasemapUrl(customTileUrl);
     const attribution = isCarto ? CARTO_ATTRIBUTION : OSM_ATTRIBUTION;
     const layer = L.tileLayer(customTileUrl, {
       maxZoom: MAP_MAX_ZOOM,

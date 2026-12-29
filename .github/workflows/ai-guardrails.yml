@@ -36,6 +36,9 @@ on:
       - '.github/workflows/ai-guardrails.yml'
       - '.clinerules/workflows/ai-check.md'
 
+permissions:
+  contents: read
+
 jobs:
   ai-guardrails:
     name: AI Guardrails (pnpm test:ai)
