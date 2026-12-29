@@ -15,7 +15,8 @@
  *   5. moves `handle_states_legacy` rows into the account-keyed `handle_states` and deletes
  *      the legacy rows.
  *
- * After it runs no readable handle remains in Supabase.
+ * After it runs no readable handle remains in Supabase. Run it BEFORE migration 0019, which
+ * drops the readable columns and `handle_states_legacy` that this script reads.
  *
  * Usage (hosted only):
  *   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... DEVICE_AUTH_SECRET=... \
