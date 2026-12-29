@@ -19,6 +19,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dns from 'node:dns/promises';
 import pg from 'pg';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,20 +48,63 @@ function describeError(error) {
   return parts.length > 0 ? parts.join(' ') : String(error);
 }
 
-function connectionHint() {
+function parseDbUrlShape() {
   try {
-    const host = new URL(dbUrl).hostname.toLowerCase();
-    if (host.startsWith('db.') && host.endsWith('.supabase.co')) {
-      return (
-        ' Hint: the direct db.<project-ref>.supabase.co host is IPv6-only, which GitHub-hosted ' +
-        'runners cannot reach. Use the Session pooler URI instead (Project Settings → Database → ' +
-        'Connection string → Session pooler: aws-0-<region>.pooler.supabase.com, user postgres.<project-ref>).'
-      );
+    const url = new URL(dbUrl);
+    let user = '';
+    try {
+      user = decodeURIComponent(url.username || '');
+    } catch {
+      user = url.username || '';
     }
+    return {
+      ok: true,
+      host: url.hostname.toLowerCase(),
+      port: url.port || '5432',
+      user,
+      hasPassword: Boolean(url.password),
+    };
   } catch {
-    // Not a parseable URL; let the pg error speak for itself.
+    return { ok: false };
   }
-  return '';
+}
+
+/** Safe connection-shape diagnostics (no password) + actionable hints. Never prints the secret. */
+function describeUrlShape() {
+  const shape = parseDbUrlShape();
+  if (!shape.ok) {
+    return (
+      ' SUPABASE_DB_URL is not a parseable URL — special characters in the password must be ' +
+      'percent-encoded; copy the URI directly from the Supabase dashboard.'
+    );
+  }
+  const hints = [];
+  if (shape.host.startsWith('db.') && shape.host.endsWith('.supabase.co')) {
+    hints.push(
+      'the direct db.<project-ref>.supabase.co host is IPv6-only and unreachable from ' +
+        'GitHub-hosted runners — use the Session pooler URI (aws-0-<region>.pooler.supabase.com, ' +
+        'user postgres.<project-ref>)'
+    );
+  }
+  if (shape.host.endsWith('.pooler.supabase.com') && !shape.user.includes('.')) {
+    hints.push('pooler connections need the user "postgres.<project-ref>"');
+  }
+  if (!shape.hasPassword) hints.push('the URI has no password');
+  const base = `host=${shape.host} port=${shape.port} user=${shape.user || '(none)'} password=${
+    shape.hasPassword ? 'set' : 'missing'
+  }`;
+  return hints.length > 0 ? ` ${base} — ${hints.join('; ')}.` : ` ${base}.`;
+}
+
+async function describeDns() {
+  const shape = parseDbUrlShape();
+  if (!shape.ok) return '';
+  try {
+    const addresses = await dns.lookup(shape.host, { all: true });
+    return ` dns=${addresses.map((a) => `${a.address}(IPv${a.family})`).join(',')}`;
+  } catch (error) {
+    return ` dns_lookup_failed: ${describeError(error)}`;
+  }
 }
 
 /** Drops `sslmode` so the explicit `ssl` option always wins (avoids verify-full cert failures). */
@@ -114,7 +158,11 @@ async function main() {
   try {
     await client.connect();
   } catch (error) {
-    fail(`could not connect to Supabase Postgres: ${describeError(error)}.${connectionHint()}`);
+    fail(
+      `could not connect to Supabase Postgres: ${describeError(error)}.` +
+        describeUrlShape() +
+        (await describeDns())
+    );
   }
 
   try {
