@@ -983,6 +983,7 @@ export function useUploadReportForm({
         mapCoordinates,
         locationSource,
         locationAccuracyMeters,
+        roadClass,
         category,
         description,
         assignedAgency,

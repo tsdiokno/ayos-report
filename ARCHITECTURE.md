@@ -45,7 +45,13 @@ flowchart LR
 
 * **Hybrid Routing & Jurisdiction Validation:** Pairing visual classification with location data automatically identifies the responsible agency. If the visual context contradicts traditional map data (e.g., recognizing an *eskinita*/alley instead of a highway), the AI overrides the deterministic engine and reroutes the report to the correct jurisdiction.
 
-### 2. Traffic Spike Protection, Security & Cost Efficiency
+### 2. Mapping & Geospatial Jurisdiction
+
+* **Mapping Stack:** Built on **Leaflet**. It uses **OpenStreetMap** tiles for local development and switches to **CARTO** in production for better resource efficiency and cost control, paired with a reliable free-tier autocomplete service.
+* **Custom Barangay Boundaries (PSGC Level 4):** Default reverse-geocoding results can be inaccurate for local administrative divisions. To fix this, the map overlays **PSGC Level 4 (Barangay) polygon boundaries** to perform accurate jurisdiction placement.
+* **Shared Data Structure:** The polygon and jurisdiction structure is shared between the backend and the frontend filter component, keeping map display, issue filtering, and agency routing strictly in sync.
+
+### 3. Traffic Spike Protection, Security & Cost Efficiency
 
 Designed for an initial release with limited resources, the stack (**Cloudflare Workers**, **Cloudflare R2**, **Supabase**, and **GitHub**) is intentionally wired together to run on **free tiers**. This ensures the app stays fast and resilient against sudden traffic spikes while minimizing the risk of runaway infrastructure costs if usage grows.
 
@@ -59,7 +65,7 @@ Designed for an initial release with limited resources, the stack (**Cloudflare 
 
 * **Automatic Kill Switch / Valve Suppressor:** The app continuously monitors traffic conditions and uses environment-variable-driven circuit breakers to automatically enable stopgaps during high traffic spikes. Developers can also trigger this manually by toggling the environment variable and pushing a deployment.
 
-### 3. Automated Dispatch, Follow-Ups & Crowdsourced Verification
+### 4. Automated Dispatch, Follow-Ups & Crowdsourced Verification
 
 To uphold **low-to-no human moderation**, automated workflows and deterministic algorithms manage agency communication and issue lifecycles end-to-end:
 
@@ -73,7 +79,7 @@ To uphold **low-to-no human moderation**, automated workflows and deterministic 
 
 * **Anti-Spam Rate Limiting:** A deterministic throttling algorithm regulates how frequently emails are sent per issue over a given timeframe, preventing agency inboxes from being flooded and protecting sender reputation.
 
-### 4. Code Quality, Maintainability & End-to-End Security
+### 5. Code Quality, Maintainability & End-to-End Security
 
 Following a major UI refactor that introduced shared helpers and utilities, the repository enforces strict engineering standards typical of mature human-maintained projects:
 
@@ -83,9 +89,7 @@ Following a major UI refactor that introduced shared helpers and utilities, the 
 
 * **End-to-End Security:** Security checks run both inside the codebase and upstream on GitHub via **Dependabot** to keep dependencies and builds continuously monitored.
 
-## Mapping & Local Development
-
-* **Mapping Stack:** Built on **Leaflet**. It uses **OpenStreetMap** tiles for local development and switches to **CARTO** in production for better resource efficiency and cost control, paired with a reliable free-tier autocomplete service.
+## Local Development
 
 * **Zero-Config Local Data:** You do **not** need to connect to Supabase to run the app locally. Local development uses static **JSON files and dummy data**, which are automatically stripped out upon deployment in favor of live Supabase data in production.
 

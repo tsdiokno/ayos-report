@@ -1,173 +1,126 @@
-import { AGENCIES } from '../agencies';
-import { resolveRegionalAgencyInfo } from '../phProvincialAgencies';
-import type { AgencyId, ReportRecord } from '../types';
-import {
-  DISPATCH_RECIPIENTS,
-  type DispatchRecipientRow,
-  type DispatchRecipientScope,
-} from './recipients.data';
+import type { ReportRecord, ReverseGeocodeRoadClass } from '../types';
+import { resolveContact, type RoutingDecision, type RoutingRule } from './contactResolver';
+import { ROUTING_RECORDS } from './routingRecords';
 
 /**
- * The one decision behind every automated agency e-mail: who receives this report.
+ * Adapter from the v1 contact resolver to the dispatch target shape.
  *
- * The city/municipality is the lowest tier we mail (never a barangay). A report is routed by
- * its primary agency's scope: local issues try the jurisdiction table from city to region, a
- * national or utility agency uses its own resolved address, and anything unresolved goes to
- * the national 8888 default. The table is fed by the future CSV (`recipients.data.ts`); until
- * then the existing, valid agency contacts carry the load.
+ * One lookup function (`resolveContact`) owns every pick. `recipients.ts` no longer carries a
+ * second scoring path: it only maps the resolver decision to the e-mail fields and the plain
+ * log/template metadata. `roadClass` is inferred from OSM/road-name cues today, so it is saved
+ * on the report but never overrides the LGU until a verified road-class flag is supplied.
  */
 
-export type DispatchTier = 'city' | 'province' | 'region' | 'agency' | 'default';
+export type DispatchTier = 'city' | 'province' | 'region' | 'agency' | 'default' | 'triage';
+export type DispatchBasis = RoutingRule;
 
 export interface DispatchTarget {
   to: string[];
   cc: string[];
   tier: DispatchTier;
+  basis: DispatchBasis;
   officeName: string;
   jurisdiction: string;
   agencyCode: string;
+  matchedId?: string;
 }
 
-/** The overall default when nothing else resolves (verified national complaint route). */
+export interface DispatchReportLike {
+  category: ReportRecord['category'];
+  location: ReportRecord['location'];
+}
+
+export interface DispatchResolveContext {
+  roadClass?: ReverseGeocodeRoadClass | string;
+  /** Only true when an authoritative source confirmed the road class; inferred OSM is false. */
+  roadClassVerified?: boolean;
+}
+
+/** Generic default constants retained for callers/tests; per-category Cc comes from the resolver. */
 export const DISPATCH_DEFAULT_RECIPIENTS = {
   to: ['8888admin@malacanang.gov.ph'],
-  cc: ['email@contactcenterngbayan.gov.ph', 'citizens_feedback@dpwh.gov.ph'],
+  cc: [],
 } as const;
 
-/**
- * Which jurisdiction table scopes a primary agency may match. A national agency's own district
- * office still arrives as a `national` row with a `cityCode`, so the geography fields decide
- * specificity rather than the row's level.
- */
-const AGENCY_SCOPES: Record<AgencyId, readonly DispatchRecipientScope[]> = {
-  LGU_BARANGAY: ['city', 'province', 'region'],
-  PROVINCIAL_LGU: ['province', 'region'],
-  MMDA: ['region'],
-  DPWH: ['national'],
-  DENR_EMB: ['national'],
-  DOTR_LTFRB: ['national'],
-  TELCO_DICT: ['national'],
-  BFP_PNP: ['national'],
-  MERALCO_COOP: ['utility'],
-  MWSS_WATER: ['utility'],
-};
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function normalizeName(value?: string): string {
-  return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+function tierForRule(rule: RoutingRule): DispatchTier {
+  if (rule === 'city_category') return 'city';
+  if (rule === 'national_road_dpwh' || rule === 'verified_utility') return 'agency';
+  if (rule === 'triage') return 'triage';
+  return 'default';
 }
 
-function scoreRow(
-  row: DispatchRecipientRow,
-  report: ReportRecord,
-  allowed: readonly DispatchRecipientScope[]
-): number {
-  if (!allowed.includes(row.scope)) return -1;
-  if (row.agencyIds && row.agencyIds.length > 0 && !row.agencyIds.includes(report.primaryAgency)) {
-    return -1;
-  }
-  if (!EMAIL_PATTERN.test(row.email.trim())) return -1;
-
-  const location = report.location;
-  const sameRegion = !row.regionId || row.regionId === location.regionId;
-  const cityKey =
-    Boolean(row.cityCode && location.cityCode && row.cityCode === location.cityCode) ||
-    Boolean(
-      row.city &&
-        location.city &&
-        sameRegion &&
-        normalizeName(row.city) === normalizeName(location.city)
-    );
-  const provinceKey = Boolean(
-    row.province &&
-      location.province &&
-      normalizeName(row.province) === normalizeName(location.province)
-  );
-  const regionKey = Boolean(row.regionId && location.regionId && row.regionId === location.regionId);
-
-  if (row.scope === 'city') return cityKey ? 100 : -1;
-  if (row.scope === 'province') return provinceKey ? 70 : cityKey ? 65 : -1;
-  if (row.scope === 'region') return regionKey ? 50 : -1;
-  // National / utility rows may carry a district or co-op office geography. A row that names
-  // another city/province/region is not a match; only a geography-free row is universal.
-  if (cityKey) return 100;
-  if (provinceKey) return 70;
-  if (regionKey) return 50;
-  const hasGeography = Boolean(row.regionId || row.province || row.city || row.cityCode);
-  return hasGeography ? -1 : 30;
-}
-
-function pickRow(
-  report: ReportRecord,
-  allowed: readonly DispatchRecipientScope[]
-): DispatchRecipientRow | null {
-  let best: { row: DispatchRecipientRow; score: number } | null = null;
-  for (const row of DISPATCH_RECIPIENTS) {
-    const score = scoreRow(row, report, allowed);
-    if (score > (best?.score ?? -1)) best = { row, score };
-  }
-  return best?.row ?? null;
-}
-
-function tierForScope(scope: DispatchRecipientScope): DispatchTier {
-  if (scope === 'city') return 'city';
-  if (scope === 'province') return 'province';
-  if (scope === 'region') return 'region';
-  return 'agency';
-}
-
-function defaultTarget(): DispatchTarget {
+function targetFromDecision(decision: RoutingDecision): DispatchTarget {
+  const record = decision.matchedId
+    ? ROUTING_RECORDS.find((entry) => entry.id === decision.matchedId)
+    : undefined;
+  const isTriage = decision.rule === 'triage';
   return {
-    to: [...DISPATCH_DEFAULT_RECIPIENTS.to],
-    cc: [...DISPATCH_DEFAULT_RECIPIENTS.cc],
-    tier: 'default',
-    officeName: "8888 Citizens' Complaint Hotline / Office of the President",
-    jurisdiction:
-      "Office of the President · 8888 Citizens' Complaint Hotline · Contact Center ng Bayan · DPWH (for information)",
-    agencyCode: '8888',
+    to: decision.recipient ? [decision.recipient] : [],
+    cc: decision.cc,
+    tier: tierForRule(decision.rule),
+    basis: decision.rule,
+    officeName:
+      record?.officeName ||
+      (isTriage ? 'Manual routing' : "8888 Citizens' Complaint Hotline / Office of the President"),
+    jurisdiction: record?.jurisdictionLabel || (isTriage ? 'Unrouted concern' : ''),
+    agencyCode: record?.agencyCode || (isTriage ? 'TRIAGE' : '8888'),
+    ...(decision.matchedId ? { matchedId: decision.matchedId } : {}),
   };
 }
 
-export function resolveDispatchRecipient(report: ReportRecord): DispatchTarget {
-  const agencyId = report.primaryAgency;
-  const base = AGENCIES[agencyId];
-  const allowed = AGENCY_SCOPES[agencyId];
-  const row = pickRow(report, allowed);
+export function resolveDispatchRecipient(
+  report: DispatchReportLike,
+  context: DispatchResolveContext = {}
+): DispatchTarget {
+  const roadClass = context.roadClass ?? report.location.roadClass;
+  const decision = resolveContact(ROUTING_RECORDS, {
+    category: report.category,
+    location: report.location,
+    ...(roadClass ? { roadClass } : {}),
+    roadClassVerified: context.roadClassVerified === true,
+  });
+  return targetFromDecision(decision);
+}
 
-  if (row) {
-    return {
-      to: [row.email.trim()],
-      cc: [],
-      tier: tierForScope(row.scope),
-      officeName:
-        row.officeName?.trim() ||
-        row.city?.trim() ||
-        row.province?.trim() ||
-        row.regionId?.trim() ||
-        base.fullName,
-      jurisdiction: base.jurisdiction,
-      agencyCode: base.code,
-    };
-  }
+export interface SavedDispatchDecision {
+  recipient: string;
+  cc: string[];
+  rule: RoutingRule;
+}
 
-  // Local issues have no national inbox that represents them; their valid route is a
-  // city/province/region row or the default. A national agency or utility keeps its own
-  // resolved address (the regional co-op / water district / department desk).
-  if (agencyId !== 'LGU_BARANGAY' && agencyId !== 'PROVINCIAL_LGU') {
-    const resolved = resolveRegionalAgencyInfo(base, report.location);
-    const email = (resolved.email || '').trim();
-    if (EMAIL_PATTERN.test(email)) {
-      return {
-        to: [email],
-        cc: [],
-        tier: 'agency',
-        officeName: resolved.fullName,
-        jurisdiction: resolved.jurisdiction,
-        agencyCode: resolved.code,
-      };
-    }
-  }
+function findRecordForSaved(
+  report: DispatchReportLike,
+  recipient: string,
+  rule: RoutingRule
+) {
+  const email = recipient.trim().toLowerCase();
+  const matches = ROUTING_RECORDS.filter(
+    (entry) => entry.email.trim().toLowerCase() === email && entry.status !== 'needs_check'
+  ).filter((entry) => {
+    if (entry.category !== report.category && entry.category !== '*') return false;
+    if (rule === 'city_category') return entry.jurisdiction === 'city';
+    if (rule === 'national_road_dpwh') return entry.jurisdiction === 'national' && !entry.isFallback;
+    if (rule === 'national_fallback') return entry.isFallback === true;
+    if (rule === 'verified_utility') return entry.jurisdiction === 'utility';
+    return false;
+  });
+  return matches.find((entry) => entry.category === report.category) || matches[0] || null;
+}
 
-  return defaultTarget();
+/** Rebuild a follow-up target from the decision saved on the initial dispatch row. */
+export function resolveDispatchTargetFromSaved(
+  report: DispatchReportLike,
+  saved: SavedDispatchDecision
+): DispatchTarget {
+  const record = findRecordForSaved(report, saved.recipient, saved.rule);
+  return {
+    to: saved.recipient ? [saved.recipient] : [],
+    cc: saved.cc,
+    tier: tierForRule(saved.rule),
+    basis: saved.rule,
+    officeName: record?.officeName || saved.recipient || 'Agency contact',
+    jurisdiction: record?.jurisdictionLabel || '',
+    agencyCode: record?.agencyCode || (saved.rule === 'national_fallback' ? '8888' : 'AGENCY'),
+    ...(record ? { matchedId: record.id } : {}),
+  };
 }

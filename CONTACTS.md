@@ -9,7 +9,7 @@ This document mirrors the code — it is not a second home for these values. If 
 | §1 Report issue → responsible office | `lib/agencies.ts` (`CATEGORY_LABELS`, `deduceAccountableAgency`) |
 | §2 National agency directory | `lib/agencies.ts` (`AGENCIES`) |
 | §3 Regional utility overrides | `lib/phProvincialAgencies.ts` (`resolveRegionalAgencyInfo`) |
-| §4 Automated dispatch (city → province → region → agency → default) | `lib/reportDispatch/recipients.ts`, `recipients.data.ts` |
+| §4 Dispatch routing (category + city → city → province → region → agency → default) | `lib/reportDispatch/recipients.ts`, `recipients.data.ts`; sources `data/philippines_lgus_email.csv` + `data/agency-contacts.json` |
 | §5 In-app escalation channels | `components/AgencyContactActions.tsx` |
 
 **Legend**
@@ -138,45 +138,27 @@ Every report category has a default agency. The deterministic rule engine (`dedu
 
 ## §4 Automated dispatch — where a submitted report's e-mail lands
 
-When automated agency dispatch is enabled on a deployment, submitting a report sends **one** initial e-mail for the report, and confirmation-milestone follow-ups go out only on new "I saw this too" votes (never on fix votes). Which inbox it goes to is decided once, by `resolveDispatchRecipient`, in this precedence order:
+When agency dispatch is enabled on a deployment, submitting a report sends **one** initial e-mail for the report, and confirmation-milestone follow-ups go out only on new "I saw this too" votes (never on fix votes). One resolver (`lib/reportDispatch/contactResolver.ts`), wired through `resolveDispatchRecipient`, makes the v1 decision; the `mailto:` button uses the same resolver. A saved decision (`recipient`, `Cc`, `rule`) is written to `dispatch_ledger` at dispatch and reused for follow-ups.
 
-| Order | Tier | Who it can match | How the address is chosen |
-|---|---|---|---|
-| 1 | `city` | LGU & Barangay | Jurisdiction table row matching the report's city (PSGC `cityCode` or city name) |
-| 2 | `province` | LGU & Barangay, Provincial LGU | Jurisdiction table row matching the report's province |
-| 3 | `region` | LGU & Barangay, Provincial LGU, MMDA | Jurisdiction table row matching the report's region |
-| 4 | `agency` | DPWH, DENR-EMB, DOTr & LTFRB, Telco & DICT, BFP & PNP (national scope); Meralco / Electric and Water utilities (utility scope) | The resolved agency or regional-utility e-mail from §2 / §3 |
-| 5 | `default` | anything unresolved | The national fallback route below |
+**V1 resolution order:**
 
-**Per-agency scope** — which tiers an agency's reports may match (`AGENCY_SCOPES`):
+1. **No LGU city/municipality contact** → national fallback `8888admin@malacanang.gov.ph`; `citizens_feedback@dpwh.gov.ph` is copied **only** for road-related categories (`roads_potholes`, `bridges_structures`, `traffic_signals_signs`, `sidewalk_hazards`). With no fallback record the decision is `triage` (no e-mail sent; visible in the `[dispatch]` log as `outcome=skipped reason=triage`).
+2. **LGU city/municipality contact found** → the LGU wins by default, including over national, utility, DOTr, DENR and MMDA primary-agency assignments.
+   - **Confirmed national road** (`roadClassVerified === true` plus an explicit DPWH national-road record): DPWH is the recipient; the LGU is copied (or 8888 when no LGU match exists). Inferred `roadClass` from OSM/road-name cues does **not** override the LGU yet; it is still saved on the report as `location.roadClass`.
+   - **Verified utility** (`serviceAreaVerified === true` for that service area): the utility is the recipient and the LGU is copied. No utility currently qualifies as verified.
+   - Otherwise the **LGU city contact** is used.
+3. Duplicate matches are rejected by `validateRoutingRecords` at build/import/test time; the runtime resolver fails safe to `triage` (`reason=duplicate_match`) instead of crashing a live report.
 
-| Primary agency | Scopes it can match |
-|---|---|
-| LGU & Barangay | city, province, region |
-| Provincial LGU | province, region |
-| MMDA | region |
-| DPWH | national |
-| DENR-EMB | national |
-| DOTr & LTFRB | national |
-| Telco & DICT (NTC desk) | national |
-| BFP & PNP | national |
-| Meralco / Electric Co-op | utility |
-| Water utility | utility |
-
-**Default national route (tier 5):**
+**Fallback route (no LGU city contact):**
 
 | Field | Address |
 |---|---|
 | To | `8888admin@malacanang.gov.ph` |
-| Cc | `email@contactcenterngbayan.gov.ph` |
-| Cc | `citizens_feedback@dpwh.gov.ph` |
+| Cc | `citizens_feedback@dpwh.gov.ph` only for road-related categories; otherwise empty |
 
-Office recorded for the default tier: **8888 Citizens' Complaint Hotline / Office of the President**.
+Office recorded for the fallback tier: **8888 Citizens' Complaint Hotline / Office of the President**.
 
-> **Current state:** the jurisdiction table (`DISPATCH_RECIPIENTS`) is generated from `data/agency-contacts.json` by `pnpm contacts:build` (only `status: "active"` registry entries are emitted) and has **0 rows** until the registry is seeded. The weekly `.github/workflows/agency-contacts.yml` refresh re-checks flagged, bounced, never-checked and >90-day entries and opens a review PR with any verified change. While the table is empty, no city / province / region row matches, so:
-> - reports whose primary agency is **LGU & Barangay** or **Provincial LGU** fall through to the **default 8888 route** above;
-> - **national and utility** agency reports use the resolved agency / utility e-mail from §2–§3;
-> - **barangays are never mailed** — the city/municipality is the lowest tier.
+> **Current state:** LGU city rows come from `data/philippines_lgus_email.csv` via `pnpm contacts:build`; no utility record is marked service-area-verified and no active registry-only rows exist yet. `barangays` are never mailed — the city/municipality is the lowest tier. The weekly `.github/workflows/agency-contacts.yml` refresh still owns the registry verification trail.
 
 ---
 
@@ -187,7 +169,7 @@ Office recorded for the default tier: **8888 Citizens' Complaint Hotline / Offic
 | Channel | What it opens | Driven by | Notes |
 |---|---|---|---|
 | Call | `tel:` dialer | `phoneCallNumber` (falls back to digits from `hotline`) | Primary button; label shows the first segment of the hotline |
-| E-mail | `mailto:` with a pre-filled subject and formal complaint body (report ID, issue, location, severity, permalink, agency rationale) | `email` | Opens the citizen's own mail client — the app sends nothing unless automated dispatch is enabled (§4) |
+| E-mail | `mailto:` with a pre-filled subject and formal complaint body (report ID, issue, location, severity, permalink, agency rationale) | `resolveDispatchRecipient(report).to[0]` | Same resolver as dispatch (§4); hidden when the decision is triage. Opens the citizen's own mail client — the app sends nothing unless dispatch is enabled |
 | Text / SMS | `sms:` with a short pre-filled complaint body | `smsNumber` | Shown only when the agency has an SMS number |
 | Portal | Opens the official complaint portal in a new tab | `complaintPortalUrl` / `portalName` | Shown only when the URL is `https://` |
 | Copy brief | Copies the plain-text complaint to the clipboard | — | For Viber / Messenger / other chat channels |

@@ -12,6 +12,7 @@ import {
 import { UrbanReport, AgencyInfo, AgencyId } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
+import { resolveDispatchRecipient } from '@/lib/reportDispatch/recipients';
 import { Button, buttonVariants } from './Button';
 import { APP_NAME, REPORT_NOW_CONTACT_NOTE } from '@/lib/brand';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -42,6 +43,9 @@ export const AgencyContactActions: React.FC<AgencyContactActionsProps> = ({
     !agencyProp && !agencyId && report
       ? resolveRegionalAgencyInfo(baseAgency, report.location)
       : baseAgency;
+  const dispatchTarget = report ? resolveDispatchRecipient(report) : null;
+  const resolvedEmail =
+    (dispatchTarget?.to[0] || '').trim() || (!report ? agency.email.trim() : '');
 
   const categoryMeta = report ? CATEGORY_LABELS[report.category] : null;
 
@@ -101,7 +105,9 @@ Please prioritize inspection, response times, and hazardous condition remediatio
 Reference Public Watchdog Record:
 Logged via ${APP_NAME} (Public Infrastructure Watchdog).`
   );
-  const mailtoUrl = `mailto:${agency.email}?subject=${emailSubject}&body=${emailBody}`;
+  const mailtoUrl = resolvedEmail
+    ? `mailto:${resolvedEmail}?subject=${emailSubject}&body=${emailBody}`
+    : '';
 
   // Short SMS complaint body
   const smsBody = encodeURIComponent(
@@ -177,19 +183,21 @@ Logged via ${APP_NAME}`;
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {/* Email Complaint Option */}
-          <a
-            href={mailtoUrl}
-            className={buttonVariants({
-              variant: 'default',
-              size: 'md',
-              className: 'min-h-[42px] px-3.5 py-2.5 justify-start text-left gap-2.5',
-            })}
-          >
-            <Mail className="w-4 h-4 text-stone-800 shrink-0" />
-            <span className="text-xs font-bold text-stone-950 truncate">
-              Send Complaint E-mail
-            </span>
-          </a>
+          {mailtoUrl && (
+            <a
+              href={mailtoUrl}
+              className={buttonVariants({
+                variant: 'default',
+                size: 'md',
+                className: 'min-h-[42px] px-3.5 py-2.5 justify-start text-left gap-2.5',
+              })}
+            >
+              <Mail className="w-4 h-4 text-stone-800 shrink-0" />
+              <span className="text-xs font-bold text-stone-950 truncate">
+                Send Complaint E-mail
+              </span>
+            </a>
+          )}
 
           {/* SMS / Text Option (if available) */}
           {smsUrl && (

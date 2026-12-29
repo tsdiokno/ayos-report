@@ -113,9 +113,21 @@ async function readRecentSupabaseRows(
     .filter((row): row is LedgerRow => row !== null);
 }
 
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = error.code || '';
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    /column .* does not exist/i.test(error.message || '')
+  );
+}
+
 async function claimSupabase(params: {
   reportId: string;
   agencyEmail: string;
+  ccEmails: string[];
+  rule?: string;
   tier?: string;
   milestone: number;
   kind: DispatchKind;
@@ -126,13 +138,22 @@ async function claimSupabase(params: {
   const cap = evaluateCaps(rows, params.agencyEmail, now);
   if (!cap.ok) return { decision: 'skipped', reason: cap.reason };
 
-  const { error } = await supabase.from(LEDGER_TABLE).insert({
+  const baseRow = {
     report_id: params.reportId,
     agency_email: params.agencyEmail,
     milestone: params.milestone,
     kind: params.kind,
     ...(params.tier ? { tier: params.tier } : {}),
+  };
+  let { error } = await supabase.from(LEDGER_TABLE).insert({
+    ...baseRow,
+    cc_emails: params.ccEmails,
+    ...(params.rule ? { dispatch_rule: params.rule } : {}),
   });
+  if (error && isMissingColumnError(error)) {
+    // Pre-migration database: still claim/send, but the decision cannot be persisted yet.
+    ({ error } = await supabase.from(LEDGER_TABLE).insert(baseRow));
+  }
   if (error) {
     if (error.code === '23505') {
       return { decision: 'skipped', reason: 'already_dispatched' };
@@ -145,6 +166,8 @@ async function claimSupabase(params: {
 async function claimLocal(params: {
   reportId: string;
   agencyEmail: string;
+  ccEmails: string[];
+  rule?: string;
   tier?: string;
   milestone: number;
   kind: DispatchKind;
@@ -178,6 +201,8 @@ async function claimLocal(params: {
     const next: DispatchLedgerEntry = {
       reportId: params.reportId,
       agencyEmail: params.agencyEmail,
+      ...(params.ccEmails.length > 0 ? { ccEmails: params.ccEmails } : {}),
+      ...(params.rule ? { rule: params.rule } : {}),
       ...(params.tier ? { tier: params.tier } : {}),
       milestone: params.milestone,
       kind: params.kind,
@@ -218,6 +243,82 @@ export async function listClaimedMilestones(reportId: string): Promise<number[]>
   );
 }
 
+function normalizeCcEmails(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return Array.from(
+    new Set(
+      value
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => normalizeEmail(item))
+        .filter(Boolean)
+    )
+  ).slice(0, 10);
+}
+
+function normalizeRule(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, 40) : null;
+}
+
+export interface InitialDispatchDecision {
+  recipient: string;
+  ccEmails: string[];
+  rule: string | null;
+}
+
+/** Reads the saved decision from the milestone-0 row so follow-ups reuse recipient/Cc/rule. */
+export async function getInitialDispatchDecision(
+  reportId: string
+): Promise<InitialDispatchDecision | null> {
+  const id = (reportId || '').trim();
+  if (!id) return null;
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    let error: { code?: string; message?: string } | null = null;
+    let data: unknown[] | null = null;
+    const primary = await supabase
+      .from(LEDGER_TABLE)
+      .select('agency_email, cc_emails, dispatch_rule')
+      .eq('report_id', id)
+      .eq('milestone', 0)
+      .limit(1);
+    error = primary.error;
+    data = primary.data;
+    if (error && isMissingColumnError(error)) {
+      const fallback = await supabase
+        .from(LEDGER_TABLE)
+        .select('agency_email')
+        .eq('report_id', id)
+        .eq('milestone', 0)
+        .limit(1);
+      error = fallback.error;
+      data = fallback.data;
+    }
+    if (error) throw new Error(error.message || 'dispatch_ledger_read_failed');
+    const row = (data ?? [])[0] as
+      | { agency_email?: unknown; cc_emails?: unknown; dispatch_rule?: unknown }
+      | undefined;
+    const recipient = typeof row?.agency_email === 'string' ? row.agency_email.trim() : '';
+    if (!recipient) return null;
+    return {
+      recipient,
+      ccEmails: normalizeCcEmails(row?.cc_emails),
+      rule: normalizeRule(row?.dispatch_rule),
+    };
+  }
+
+  const state = await loadStateFromDisk();
+  const entry = (state.dispatchLedger || []).find(
+    (item) => item.reportId === id && normalizeMilestone(item.milestone) === 0
+  );
+  if (!entry?.agencyEmail) return null;
+  return {
+    recipient: entry.agencyEmail,
+    ccEmails: normalizeCcEmails(entry.ccEmails),
+    rule: normalizeRule(entry.rule),
+  };
+}
+
 /**
  * Atomically claims one dispatch (`milestone` 0 for the initial e-mail, 5/15/45 for follow-ups)
  * after checking the shared delivery caps. A storage failure claims with `degraded` so the caller
@@ -226,12 +327,16 @@ export async function listClaimedMilestones(reportId: string): Promise<number[]>
 export async function claimDispatch(params: {
   reportId: string;
   agencyEmail: string;
+  ccEmails?: string[];
+  rule?: string;
   tier?: string;
   milestone?: number;
   kind?: DispatchKind;
 }): Promise<DispatchClaim> {
   const reportId = (params.reportId || '').trim();
   const agencyEmail = normalizeEmail(params.agencyEmail);
+  const ccEmails = normalizeCcEmails(params.ccEmails);
+  const rule = normalizeRule(params.rule) || undefined;
   const tier = (params.tier || '').trim() || undefined;
   const milestone = normalizeMilestone(params.milestone);
   const kind: DispatchKind = params.kind === 'followup' ? 'followup' : 'initial';
@@ -239,9 +344,9 @@ export async function claimDispatch(params: {
 
   try {
     if (isSupabaseConfigured()) {
-      return await claimSupabase({ reportId, agencyEmail, tier, milestone, kind });
+      return await claimSupabase({ reportId, agencyEmail, ccEmails, rule, tier, milestone, kind });
     }
-    return await claimLocal({ reportId, agencyEmail, tier, milestone, kind });
+    return await claimLocal({ reportId, agencyEmail, ccEmails, rule, tier, milestone, kind });
   } catch (err) {
     return { decision: 'claimed', degraded: `fail_open:${failureName(err)}` };
   }

@@ -97,9 +97,22 @@ export async function dispatchReportEmail(params: {
   }
 
   const target = resolveDispatchRecipient(params.report);
+  if (target.to.length === 0 || target.basis === 'triage') {
+    logDispatch({
+      reportId,
+      agencyCode: target.agencyCode,
+      tier: target.tier,
+      outcome: 'skipped',
+      reason: 'triage',
+      startedAt,
+    });
+    return { status: 'skipped', reason: 'triage', tier: target.tier };
+  }
   const claim = await claimDispatch({
     reportId,
     agencyEmail: target.to[0] || '',
+    ccEmails: target.cc,
+    rule: target.basis,
     tier: target.tier,
   });
   if (claim.decision === 'skipped') {

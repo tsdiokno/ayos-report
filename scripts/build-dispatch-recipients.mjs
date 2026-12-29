@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
- * Generates `lib/reportDispatch/recipients.data.ts` from `data/agency-contacts.json`.
+ * Generates `lib/reportDispatch/recipients.data.ts` from two data sources:
  *
- * Why a registry + generated table: the Worker never parses a data file at runtime, so the
- * jurisdiction table stays compiled into the bundle, while the human-maintained registry keeps
- * the verification metadata (status, contact page, source quote) that the weekly refresh
- * workflow (`.github/workflows/agency-contacts.yml`) edits through a reviewed pull request.
- * Same shape as `public/psgc/` and `lib/appleSplashImages.ts`: generated, committed output that
- * changes only when the source changes, so nothing runs during dev/build/deploy.
+ * - `data/agency-contacts.json` — the human-maintained registry whose verification metadata
+ *   (status, contact page, source quote) the weekly refresh workflow
+ *   (`.github/workflows/agency-contacts.yml`) edits through a reviewed pull request. Only
+ *   entries with `status: "active"` reach the runtime table.
+ * - `data/philippines_lgus_email.csv` — the city × issue-category LGU contact matrix. Populated
+ *   cells are emitted as `scope: "city"` rows carrying `categories`; blank cells emit nothing so
+ *   routing falls through to the registry/agency/default chain. City names resolve to PSGC
+ *   `cityCode`/province/region from `public/psgc/manifest.json`.
  *
- * Only entries with `status: "active"` reach the runtime table: an unverified or needs_check
- * discovery can never change live routing until a human merges the PR that marks it active.
+ * The Worker never parses a data file at runtime, so the jurisdiction table stays compiled into
+ * the bundle. Same shape as `public/psgc/` and `lib/appleSplashImages.ts`: generated, committed
+ * output that changes only when a source changes, so nothing runs during dev/build/deploy.
  *
  * Usage:
  *   node scripts/build-dispatch-recipients.mjs           (write the generated file)
@@ -22,11 +25,36 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const registryPath = join(root, 'data', 'agency-contacts.json');
+const lguMatrixPath = join(root, 'data', 'philippines_lgus_email.csv');
+const psgcManifestPath = join(root, 'public', 'psgc', 'manifest.json');
 const outputPath = join(root, 'lib', 'reportDispatch', 'recipients.data.ts');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SCOPES = ['city', 'province', 'region', 'national', 'utility'];
 const STATUSES = ['unverified', 'active', 'needs_check'];
+const ISSUE_CATEGORIES = [
+  'roads_potholes',
+  'spaghetti_wires',
+  'flooding_drainage',
+  'garbage_sanitation',
+  'streetlights_power',
+  'public_transit',
+  'water_leaks',
+  'sidewalk_hazards',
+  'illegal_parking_obstruction',
+  'encroachment_easement',
+  'traffic_signals_signs',
+  'bridges_structures',
+  'fallen_trees_vegetation',
+  'environmental_pollution',
+];
+const LGU_MATRIX_REQUIRED_COLUMNS = [
+  'Region',
+  'Province',
+  'City_or_Municipality',
+  'Type',
+  ...ISSUE_CATEGORIES,
+];
 // The generated table types `agencyIds` as `AgencyId[]`, so an unknown id fails `pnpm check`.
 // Listing them here turns a typo into a build error with a readable message instead.
 const AGENCY_IDS = [
@@ -78,6 +106,178 @@ function readRegistry() {
   }
   if (!Array.isArray(parsed)) fail(['the registry root must be a JSON array']);
   return parsed;
+}
+
+function normalizePlaceName(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Matches PSGC "City of X" / "X City" / "X (Alias)" against the matrix's shorter labels. */
+function cityMatchKey(value) {
+  return normalizePlaceName(value)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(city|municipality) of\s+/, '')
+    .replace(/\s+city$/, '')
+    .trim();
+}
+
+function parseCsvRows(text) {
+  const source = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch !== '\r') {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((cells) => cells.some((value) => value.trim() !== ''));
+}
+
+function readLguMatrixRows() {
+  let raw;
+  try {
+    raw = readFileSync(lguMatrixPath, 'utf8');
+  } catch (err) {
+    fail([`cannot read ${lguMatrixPath}: ${err.message}`]);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(psgcManifestPath, 'utf8'));
+  } catch (err) {
+    fail([`cannot read ${psgcManifestPath}: ${err.message}`]);
+  }
+
+  const csvRows = parseCsvRows(raw);
+  if (csvRows.length === 0) fail([`${lguMatrixPath} is empty`]);
+  const header = csvRows[0].map((value) => value.trim());
+  const missing = LGU_MATRIX_REQUIRED_COLUMNS.filter((column) => !header.includes(column));
+  if (missing.length > 0) {
+    fail([`${lguMatrixPath} is missing required column(s): ${missing.join(', ')}`]);
+  }
+
+  const regions = Array.isArray(manifest?.regions) ? manifest.regions : [];
+  const cities = (Array.isArray(manifest?.cities) ? manifest.cities : []).map((city) => {
+    const region = regions[city.ri] || {};
+    return {
+      code: city.code,
+      name: city.name,
+      province: city.province,
+      regionId: region.id || '',
+      regionName: region.name || '',
+      regionShortName: region.shortName || '',
+    };
+  });
+
+  const errors = [];
+  const grouped = new Map();
+  csvRows.slice(1).forEach((cells, index) => {
+    const rowNumber = index + 2;
+    const get = (column) => String(cells[header.indexOf(column)] || '').trim();
+    const cityLabel = get('City_or_Municipality');
+    const provinceLabel = get('Province');
+    const regionLabel = get('Region');
+
+    const categoryEmails = [];
+    for (const category of ISSUE_CATEGORIES) {
+      const email = get(category).toLowerCase();
+      if (!email) continue;
+      if (!EMAIL_PATTERN.test(email)) {
+        errors.push(
+          `${lguMatrixPath} row ${rowNumber} (${cityLabel}): ${category} is not a valid e-mail address`
+        );
+        continue;
+      }
+      categoryEmails.push({ category, email });
+    }
+    if (categoryEmails.length === 0) return;
+
+    const cityKey = cityMatchKey(cityLabel);
+    const provinceKey = normalizePlaceName(provinceLabel);
+    let matches = cities.filter(
+      (city) => cityMatchKey(city.name) === cityKey && normalizePlaceName(city.province) === provinceKey
+    );
+    if (matches.length > 1) {
+      const regionKey = normalizePlaceName(regionLabel);
+      const regionMatches = matches.filter(
+        (city) =>
+          normalizePlaceName(city.regionId) === regionKey ||
+          normalizePlaceName(city.regionName) === regionKey ||
+          normalizePlaceName(city.regionShortName) === regionKey
+      );
+      if (regionMatches.length > 0) matches = regionMatches;
+    }
+    if (matches.length !== 1) {
+      errors.push(
+        `${lguMatrixPath} row ${rowNumber} (${cityLabel}, ${provinceLabel}): ${
+          matches.length === 0 ? 'no' : 'multiple'
+        } PSGC city match(es)`
+      );
+      return;
+    }
+    const city = matches[0];
+
+    for (const { category, email } of categoryEmails) {
+      const key = `${city.code}|${email}`;
+      let group = grouped.get(key);
+      if (!group) {
+        group = {
+          email,
+          scope: 'city',
+          regionId: city.regionId,
+          province: city.province,
+          cityCode: city.code,
+          city: city.name,
+          categories: [],
+          officeName: `${cityLabel} Local Government Unit`,
+        };
+        grouped.set(key, group);
+      }
+      if (!group.categories.includes(category)) group.categories.push(category);
+    }
+  });
+
+  if (errors.length > 0) fail(errors);
+
+  const rows = [...grouped.values()];
+  for (const row of rows) {
+    row.categories.sort((a, b) => ISSUE_CATEGORIES.indexOf(a) - ISSUE_CATEGORIES.indexOf(b));
+  }
+  return rows;
 }
 
 function validate(entries) {
@@ -154,6 +354,7 @@ function toRow(entry) {
     province: stringField('province'),
     cityCode: stringField('cityCode'),
     city: stringField('city'),
+    categories: Array.isArray(entry.categories) ? [...entry.categories] : undefined,
     agencyIds: entry.agencyIds ? [...entry.agencyIds] : undefined,
     officeName: stringField('officeName'),
   };
@@ -189,27 +390,30 @@ function renderRow(row) {
   push('province', row.province);
   push('cityCode', row.cityCode);
   push('city', row.city);
+  push('categories', row.categories);
   push('agencyIds', row.agencyIds);
   push('officeName', row.officeName);
   return `  {\n${lines.join('\n')}\n  },`;
 }
 
-function renderFile(entries) {
-  const rows = entries
-    .filter((entry) => entry.status === 'active')
-    .map(toRow)
-    .sort(compareRows);
+function renderFile(entries, matrixRows) {
+  const rows = [
+    ...entries.filter((entry) => entry.status === 'active').map(toRow),
+    ...matrixRows,
+  ].sort(compareRows);
   const body = rows.length > 0 ? `[\n${rows.map(renderRow).join('\n')}\n]` : '[]';
-  return `import type { AgencyId } from '../types';
+  return `import type { AgencyId, IssueCategory } from '../types';
 
 /**
- * Jurisdiction -> inbox rows, generated from \`data/agency-contacts.json\` by
- * \`scripts/build-dispatch-recipients.mjs\` (\`pnpm contacts:build\`). Do not edit by hand.
+ * Jurisdiction -> inbox rows, generated from \`data/agency-contacts.json\` and
+ * \`data/philippines_lgus_email.csv\` by \`scripts/build-dispatch-recipients.mjs\`
+ * (\`pnpm contacts:build\`). Do not edit by hand.
  *
  * Each row pairs an address with a geography (\`regionId\`, \`province\`, \`cityCode\`/\`city\`) and an
- * office scope. Only registry entries marked active are emitted, so an unverified
- * discovery never reaches live routing; the verification trail lives in the registry. The Worker
- * never parses a data file at runtime — adding an office is a data-only change plus a rebuild.
+ * office scope. Registry rows carry the verification trail in \`data/agency-contacts.json\`; LGU
+ * matrix rows carry \`categories\` and match only reports in those issue categories. Only active
+ * registry entries and populated CSV cells are emitted. The Worker never parses a data file at
+ * runtime — adding an office is a data-only change plus a rebuild.
  */
 export type DispatchRecipientScope = 'city' | 'province' | 'region' | 'national' | 'utility';
 
@@ -222,6 +426,8 @@ export interface DispatchRecipientRow {
   /** PSGC adm3 code of the city/municipality; the strongest match key. */
   cityCode?: string;
   city?: string;
+  /** Issue categories this inbox handles; omitted means it is not category-restricted. */
+  categories?: IssueCategory[];
   /** Restricts the row to these report agencies; omitted means any agency of this scope. */
   agencyIds?: AgencyId[];
   officeName?: string;
@@ -233,7 +439,8 @@ export const DISPATCH_RECIPIENTS: DispatchRecipientRow[] = ${body};
 
 const entries = readRegistry();
 validate(entries);
-const rendered = renderFile(entries);
+const matrixRows = readLguMatrixRows();
+const rendered = renderFile(entries, matrixRows);
 const checkOnly = process.argv.includes('--check');
 
 if (checkOnly) {
@@ -254,7 +461,7 @@ if (checkOnly) {
   writeFileSync(outputPath, rendered, 'utf8');
   const activeCount = entries.filter((entry) => entry.status === 'active').length;
   console.log(
-    `agency-contacts: wrote lib/reportDispatch/recipients.data.ts (${activeCount} active of ${entries.length} registry entries).`
+    `agency-contacts: wrote lib/reportDispatch/recipients.data.ts (${activeCount} active of ${entries.length} registry entries, ${matrixRows.length} LGU matrix rows).`
   );
 }
 

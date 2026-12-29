@@ -38,6 +38,33 @@ function absoluteAssetUrl(imageUrl: string, origin: string): string {
   return `${base}${resolved.startsWith('/') ? '' : '/'}${resolved}`;
 }
 
+function buildRoutingNote(params: {
+  report: ReportRecord;
+  target: DispatchTarget;
+  categoryLabel: string;
+  location: string;
+}): string {
+  const { report, target, categoryLabel, location } = params;
+  const recipient = target.to[0] || target.officeName;
+  const city = report.location.city?.trim() || target.jurisdiction;
+
+  if (target.basis === 'city_category') {
+    return `Why you are receiving this: This ${categoryLabel} concern was reported in ${location}. We routed it to ${recipient} as the ${city} contact that handles this type of issue.`;
+  }
+  if (target.basis === 'national_road_dpwh') {
+    const copied = target.cc.length ? ` and copied ${target.cc.join(', ')} for coordination` : '';
+    return `Why you are receiving this: This ${categoryLabel} concern was confirmed on a national road in ${location}. We routed it to ${recipient}${copied}.`;
+  }
+  if (target.basis === 'verified_utility') {
+    const copied = target.cc.length ? ` and copied ${target.cc.join(', ')}` : '';
+    return `Why you are receiving this: This ${categoryLabel} concern was reported in ${location}. We routed it to ${recipient}, the utility verified for this service area,${copied}.`;
+  }
+  if (target.basis === 'triage') {
+    return `Why you are receiving this: We could not match this ${categoryLabel} concern in ${location} to a local or agency contact. This report is flagged for manual routing.`;
+  }
+  return `Why you are receiving this: We could not find a direct local or agency email for this ${categoryLabel} concern in ${location}, so we are forwarding it to the 8888 Citizens' Complaint Center to help direct it to the proper office.`;
+}
+
 export function buildAgencyDispatchEmail(params: {
   report: ReportRecord;
   target: DispatchTarget;
@@ -69,17 +96,19 @@ export function buildAgencyDispatchEmail(params: {
     ? `[${APP_NAME} #${report.id}] Update: ${followUp.milestone} neighbors confirmed — ${subjectLocation}`
     : `[${APP_NAME} #${report.id}] ${categoryLabel} — ${subjectLocation}`;
 
+  const location = locationReadout || 'the reported area';
+
   const text = [
     `To: ${target.officeName}`,
     `Jurisdiction: ${target.jurisdiction}`,
     '',
-    `This is an automated citizen infrastructure report forwarded via ${APP_NAME} (${origin}), a`,
-    'public civic-reporting platform that routes geo-tagged community issues to the local',
-    'government office responsible for them. No account or portal login is required to receive',
-    'or respond to this report.',
+    'Hello,',
+    '',
+    `A resident has reported a local infrastructure issue through ${APP_NAME} (${origin}), a public civic-reporting platform, and we are forwarding the details below for your office's attention. You do not need an account or login to review or reply to this email.`,
+    '',
     followUp
-      ? `This is a follow-up update: at least ${followUp.milestone} neighbors have now confirmed this issue.`
-      : 'It is sent once, when the report is first submitted; a follow-up update may follow if enough neighbors later confirm it.',
+      ? `This is a follow-up update to our earlier report—at least ${followUp.milestone} residents have now confirmed that this issue is still affecting the area.`
+      : 'We only send this initial notice once. If additional residents confirm the same issue, we will send a brief follow-up update.',
     '',
     '==================================================',
     'INCIDENT SUMMARY',
@@ -102,9 +131,9 @@ export function buildAgencyDispatchEmail(params: {
     description,
     '',
     '==================================================',
-    'AGENCY RATIONALE',
+    'ROUTING NOTE',
     '==================================================',
-    report.agencyRationale || 'Assigned based on local civic infrastructure jurisdiction.',
+    buildRoutingNote({ report, target, categoryLabel, location }),
     '',
     '==================================================',
     'EVIDENCE',
@@ -117,8 +146,8 @@ export function buildAgencyDispatchEmail(params: {
     '',
     '---',
     followUp
-      ? `Sent automatically by ${APP_NAME} Dispatch when a confirmation milestone was reached.`
-      : `Sent automatically by ${APP_NAME} Dispatch on first submission; a milestone update may follow if neighbors confirm this issue.`,
+      ? `Sent by ${APP_NAME} Dispatch when a neighbor confirmation milestone was reached.`
+      : `Sent by ${APP_NAME} Dispatch when this report was first submitted; a milestone update may follow if neighbors confirm the issue.`,
     'Reply to this message to reach the AyosReport team with a ticket number or status update.',
   ].join('\n');
 

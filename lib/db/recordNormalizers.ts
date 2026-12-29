@@ -8,6 +8,8 @@ import {
   ReportRecord,
   ReportSeverity,
   ReportStatus,
+  REVERSE_GEOCODE_ROAD_CLASSES,
+  type ReverseGeocodeRoadClass,
 } from '../types';
 import { getCoordinatesForReport } from '../photoMetadata';
 import {
@@ -121,6 +123,12 @@ export function normalizeReportRecordWithOrigin(
   const regionId = sanitizeText(rawLoc.regionId, 32);
   const region = sanitizeText(rawLoc.region, 64);
   const landmark = sanitizeText(rawLoc.landmark, 120);
+  const rawRoadClass = sanitizeText(rawLoc.roadClass, 40);
+  const roadClass: ReverseGeocodeRoadClass | undefined = (
+    REVERSE_GEOCODE_ROAD_CLASSES as readonly string[]
+  ).includes(rawRoadClass)
+    ? (rawRoadClass as ReverseGeocodeRoadClass)
+    : undefined;
 
   const derivedTitle = deriveReportDisplayTitle({
     category,
@@ -180,6 +188,7 @@ export function normalizeReportRecordWithOrigin(
         ...(regionId ? { regionId } : {}),
         ...(region ? { region } : {}),
         ...(landmark ? { landmark } : {}),
+        ...(roadClass ? { roadClass } : {}),
         coordinates: parsedCoords,
       },
       imageUrl,

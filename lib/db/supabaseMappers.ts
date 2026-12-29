@@ -22,6 +22,7 @@ export interface DbReportRow {
   region_id: string | null;
   region: string | null;
   landmark: string | null;
+  road_class?: string | null;
   latitude: number | null;
   longitude: number | null;
   image_url: string;
@@ -193,6 +194,7 @@ export function toDbReportRow(record: ReportRecord, includeExtendedCols = true):
     // Kept in the extended block so an un-migrated database still inserts by falling back to
     // the base row (the routing key is additive, never load-bearing for persistence).
     row.city_code = record.location.cityCode || null;
+    row.road_class = record.location.roadClass || null;
   }
   return row;
 }
@@ -216,6 +218,7 @@ export function fromDbReportRow(row: DbReportRow): ReportRecord | null {
       regionId: row.region_id ?? undefined,
       region: row.region ?? undefined,
       landmark: row.landmark ?? undefined,
+      roadClass: row.road_class ?? undefined,
       ...(typeof row.latitude === 'number' && typeof row.longitude === 'number'
         ? { coordinates: { lat: row.latitude, lng: row.longitude } }
         : {}),

@@ -48,11 +48,14 @@ export interface GeoCoordinates {
   lng: number;
 }
 
-export type ReverseGeocodeRoadClass =
-  | 'national_highway'
-  | 'city_arterial'
-  | 'local_street_or_alley'
-  | 'unknown';
+export const REVERSE_GEOCODE_ROAD_CLASSES = [
+  'national_highway',
+  'city_arterial',
+  'local_street_or_alley',
+  'unknown',
+] as const;
+
+export type ReverseGeocodeRoadClass = (typeof REVERSE_GEOCODE_ROAD_CLASSES)[number];
 
 /**
  * How a report's pin was produced. Single home for these four values: the client tags them in
@@ -89,6 +92,8 @@ export interface ReportLocation {
   region?: string;
   landmark?: string;
   coordinates?: GeoCoordinates;
+  /** OSM/road-name inferred road class, saved with the pin but not authoritative by itself. */
+  roadClass?: ReverseGeocodeRoadClass;
   /** Provenance of `coordinates`; recorded at submit, never re-derived on read. */
   source?: ReportLocationSource;
   /** Horizontal accuracy radius in metres, when the acquisition reported one. */
@@ -303,6 +308,10 @@ export interface PhotoCheckLedgerEntry {
 export interface DispatchLedgerEntry {
   reportId: string;
   agencyEmail: string;
+  /** Cc addresses saved with the initial decision and reused by follow-ups. */
+  ccEmails?: string[];
+  /** Resolver rule (`city_category`, `national_road_dpwh`, `verified_utility`, `national_fallback`, `triage`). */
+  rule?: string;
   tier?: string;
   /** 0 = initial dispatch; 5 / 15 / 45 = confirmation-milestone follow-up. */
   milestone?: number;

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ISSUE_CATEGORIES, REPORT_LOCATION_SOURCES } from '@/lib/types';
+import {
+  ISSUE_CATEGORIES,
+  REPORT_LOCATION_SOURCES,
+  REVERSE_GEOCODE_ROAD_CLASSES,
+} from '@/lib/types';
 import { ADDRESS_SEARCH_MIN_CHARS, IMAGE_ANALYSIS_MAX_DATA_URL_CHARS } from '@/lib/constants';
 import { REDACTION_SKIP_REASONS, REDACTION_TREATMENTS } from '@/lib/photoRedaction/types';
 import { MAX_IMAGE_DATA_URL_LENGTH, SAFE_ID_REGEX } from '@/lib/security';
@@ -44,6 +48,7 @@ export const CreateReportRequestSchema = z
         lat: z.number().finite(),
         lng: z.number().finite(),
       }),
+      roadClass: z.enum(REVERSE_GEOCODE_ROAD_CLASSES).optional(),
       // Provenance for triage: how the pin was produced, plus the accuracy the acquisition
       // reported. Both optional on purpose, so an older client simply omits them.
       source: z.enum(REPORT_LOCATION_SOURCES).optional(),

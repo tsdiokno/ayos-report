@@ -7,8 +7,13 @@ import {
   computeEffectiveConfirmationScore,
   selectEligibleFollowUpMilestone,
 } from './followupScore';
-import { claimDispatch, listClaimedMilestones } from './ledger';
-import { resolveDispatchRecipient, type DispatchTier } from './recipients';
+import { claimDispatch, getInitialDispatchDecision, listClaimedMilestones } from './ledger';
+import {
+  resolveDispatchRecipient,
+  resolveDispatchTargetFromSaved,
+  type DispatchTarget,
+  type DispatchTier,
+} from './recipients';
 import { buildAgencyDispatchEmail } from './template';
 import { sendAgencyDispatchEmail } from './transport';
 
@@ -113,10 +118,38 @@ export async function maybeDispatchFollowUp(params: {
   });
   if (!milestone) return { status: 'skipped', reason: 'no_milestone' };
 
-  const target = resolveDispatchRecipient(report);
+  let savedDecision = null;
+  try {
+    savedDecision = await getInitialDispatchDecision(reportId);
+  } catch {
+    // Legacy/unavailable ledger read: fall back to the same resolver on the report.
+    savedDecision = null;
+  }
+  const target =
+    savedDecision && savedDecision.rule
+      ? resolveDispatchTargetFromSaved(report, {
+          recipient: savedDecision.recipient,
+          cc: savedDecision.ccEmails,
+          rule: savedDecision.rule as DispatchTarget['basis'],
+        })
+      : resolveDispatchRecipient(report);
+  if (target.to.length === 0 || target.basis === 'triage') {
+    logFollowUp({
+      reportId,
+      agencyCode: target.agencyCode,
+      tier: target.tier,
+      milestone: milestone.threshold,
+      outcome: 'skipped',
+      reason: 'triage',
+      startedAt,
+    });
+    return { status: 'skipped', reason: 'triage', tier: target.tier };
+  }
   const claim = await claimDispatch({
     reportId,
     agencyEmail: target.to[0] || '',
+    ccEmails: target.cc,
+    rule: target.basis,
     tier: target.tier,
     milestone: milestone.threshold,
     kind: 'followup',

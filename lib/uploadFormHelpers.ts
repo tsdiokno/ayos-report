@@ -3,6 +3,7 @@ import {
   DB_SCHEMA_VERSION,
   IssueCategory,
   type ReportLocationSource,
+  type ReverseGeocodeRoadClass,
   UrbanReport,
   VisualRoadEnvironment,
 } from './types';
@@ -90,6 +91,8 @@ export function buildNewReportPayload(params: {
   locationSource?: ReportLocationSource | null;
   /** Accuracy radius from the device fix, when that is what located the report. */
   locationAccuracyMeters?: number | null;
+  /** OSM/road-name inferred road class saved with the pin; never authoritative by itself. */
+  roadClass?: ReverseGeocodeRoadClass | null;
   category: IssueCategory;
   description: string;
   assignedAgency: AgencyId;
@@ -111,6 +114,7 @@ export function buildNewReportPayload(params: {
     mapCoordinates,
     locationSource,
     locationAccuracyMeters,
+    roadClass,
     category,
     description,
     assignedAgency,
@@ -138,6 +142,7 @@ export function buildNewReportPayload(params: {
     region: reg ? reg.shortName : 'NCR',
     landmark: landmark.trim() || undefined,
     coordinates: mapCoordinates,
+    ...(roadClass ? { roadClass } : {}),
     source: locationSource || undefined,
     accuracyMeters:
       typeof locationAccuracyMeters === 'number' && locationAccuracyMeters > 0

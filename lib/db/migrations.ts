@@ -365,9 +365,20 @@ export function upgradeDatabaseSnapshot(raw: unknown): NormalizedDatabaseState {
       const dedupeKey = `${reportId}:${milestone}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
+      const ccEmails = Array.isArray(rec.ccEmails)
+        ? rec.ccEmails
+            .filter((value): value is string => typeof value === 'string')
+            .map((value) => sanitizeText(value, 320).toLowerCase())
+            .filter(Boolean)
+            .slice(0, 10)
+        : [];
       entries.push({
         reportId,
         agencyEmail,
+        ...(ccEmails.length > 0 ? { ccEmails } : {}),
+        ...(typeof rec.rule === 'string' && rec.rule.trim()
+          ? { rule: sanitizeText(rec.rule, 40) }
+          : {}),
         ...(typeof rec.tier === 'string' && rec.tier.trim()
           ? { tier: sanitizeText(rec.tier, 32) }
           : {}),
