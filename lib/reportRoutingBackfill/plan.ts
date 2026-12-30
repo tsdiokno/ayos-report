@@ -12,6 +12,7 @@ import type { IssueCategory, ReportLocation, ReportRecord } from '../types';
 type BackfillAction =
   | 'update_and_email'
   | 'update_only_resolved'
+  | 'update_only_locations'
   | 'skip_triage'
   | 'skip_unresolved';
 

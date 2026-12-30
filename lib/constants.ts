@@ -389,6 +389,9 @@ export const ROUTING_BACKFILL_CUTOFF_REPORT_ID = 'ZD2MM7';
 export const ROUTING_VERSION_CURRENT = 'v1';
 // One controlled batch per weekly run, safely inside the per-agency hourly/daily mail caps.
 export const ROUTING_BACKFILL_BATCH_SIZE = 10;
+// `--locations-only` walks the whole pre-anchor backlog; candidate rows are read in pages of this
+// size (all reads finish before any write, so the selection predicate stays stable).
+export const ROUTING_BACKFILL_PAGE_SIZE = 200;
 // The server-side share card is re-encoded at descending JPEG qualities until it fits the
 // dispatch attachment ceiling; past these attempts the row is left for the next run.
 export const ROUTING_BACKFILL_CARD_QUALITIES = [0.85, 0.75, 0.65] as const;

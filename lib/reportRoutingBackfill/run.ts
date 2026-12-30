@@ -2,6 +2,7 @@ import { extractR2MediaKey, resolvePublicAssetUrl } from '../assetUrl';
 import {
   ROUTING_BACKFILL_BATCH_SIZE,
   ROUTING_BACKFILL_CUTOFF_REPORT_ID,
+  ROUTING_BACKFILL_PAGE_SIZE,
   ROUTING_VERSION_CURRENT,
   SHARE_CARD_IMAGE_TIMEOUT_MS,
   SHARE_CARD_MAX_SOURCE_BYTES,
@@ -47,6 +48,7 @@ import {
 export interface RoutingBackfillResult {
   ok: boolean;
   dryRun: boolean;
+  locationsOnly: boolean;
   reason?: string;
   anchorId: string;
   anchorCreatedAt: string | null;
@@ -124,20 +126,34 @@ export async function runRoutingBackfill(params: {
   dryRun: boolean;
   origin: string;
   batchSize?: number;
+  /**
+   * `--locations-only`: fix PSGC location fields + `barangay_code` + `title` for the whole anchored
+   * backlog and never email. `routing_version`, `routing_status` and `agency_emailed_at` are left
+   * untouched (NULL) so the weekly email job still selects and emails these rows later.
+   */
+  locationsOnly?: boolean;
   anchorId?: string;
   log?: (line: string) => void;
 }): Promise<RoutingBackfillResult> {
   const log = params.log ?? ((line: string) => console.log(line));
+  const locationsOnly = params.locationsOnly === true;
   const startedAt = Date.now();
   const anchorId = (params.anchorId || ROUTING_BACKFILL_CUTOFF_REPORT_ID).trim();
-  const batchSize = Math.max(
+  // Email mode is one controlled batch (10). Locations-only walks everything; an explicit
+  // `batchSize` still caps it when the caller passes one.
+  const emailBatchSize = Math.max(
     1,
     Math.min(50, Math.floor(params.batchSize ?? ROUTING_BACKFILL_BATCH_SIZE))
   );
+  const locationCap =
+    typeof params.batchSize === 'number' && Number.isFinite(params.batchSize) && params.batchSize > 0
+      ? Math.max(1, Math.floor(params.batchSize))
+      : undefined;
 
   const result: RoutingBackfillResult = {
     ok: false,
     dryRun: params.dryRun,
+    locationsOnly,
     anchorId,
     anchorCreatedAt: null,
     scanned: 0,
@@ -175,44 +191,76 @@ export async function runRoutingBackfill(params: {
   }
   result.anchorCreatedAt = anchorCreatedAt;
 
-  const candidatesRes = await supabase
-    .from('reports')
-    .select('*')
-    .neq('id', anchorId)
-    .lt('created_at', anchorCreatedAt)
-    .eq('is_demo', false)
-    .is('archived_at', null)
-    .is('agency_emailed_at', null)
-    .not('latitude', 'is', null)
-    .not('longitude', 'is', null)
-    .or(
-      [
-        'city_code.is.null',
-        'routing_version.is.null',
-        `routing_version.neq.${ROUTING_VERSION_CURRENT}`,
-        'routing_status.is.null',
-        'routing_status.eq.deferred',
-        'routing_status.eq.failed',
-      ].join(',')
-    )
-    .order('created_at', { ascending: true })
-    .limit(batchSize);
-  if (candidatesRes.error) {
-    const err = candidatesRes.error as { code?: string; message?: string };
+  const candidateFilter = [
+    'city_code.is.null',
+    'routing_version.is.null',
+    `routing_version.neq.${ROUTING_VERSION_CURRENT}`,
+    'routing_status.is.null',
+    'routing_status.eq.deferred',
+    'routing_status.eq.failed',
+  ].join(',');
+  const mapCandidateError = (err: { code?: string; message?: string }): string => {
     const missingColumn =
       err.code === '42703' ||
       /agency_emailed_at|routing_status|routing_version|barangay_code/i.test(err.message || '');
-    return {
-      ...result,
-      reason: missingColumn ? 'migration_0021_required' : `candidates_read_failed:${err.message}`,
-    };
+    return missingColumn ? 'migration_0021_required' : `candidates_read_failed:${err.message}`;
+  };
+
+  const rows: DbReportRow[] = [];
+  if (locationsOnly) {
+    // Read the whole anchored backlog in pages BEFORE any write, so the selection predicate is
+    // stable (updates would otherwise drop rows out of the query mid-run). Failed resolutions
+    // stay in the table untouched, and this run still visits every other row once.
+    for (let offset = 0; ; offset += ROUTING_BACKFILL_PAGE_SIZE) {
+      const pageRes = await supabase
+        .from('reports')
+        .select('*')
+        .neq('id', anchorId)
+        .lt('created_at', anchorCreatedAt)
+        .eq('is_demo', false)
+        .is('archived_at', null)
+        .is('agency_emailed_at', null)
+        .not('latitude', 'is', null)
+        .not('longitude', 'is', null)
+        .or(candidateFilter)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + ROUTING_BACKFILL_PAGE_SIZE - 1);
+      if (pageRes.error) {
+        return { ...result, reason: mapCandidateError(pageRes.error) };
+      }
+      const pageRows = (pageRes.data ?? []) as DbReportRow[];
+      rows.push(...pageRows);
+      if (pageRows.length < ROUTING_BACKFILL_PAGE_SIZE) break;
+      if (locationCap && rows.length >= locationCap) break;
+    }
+    if (locationCap && rows.length > locationCap) rows.length = locationCap;
+  } else {
+    const candidatesRes = await supabase
+      .from('reports')
+      .select('*')
+      .neq('id', anchorId)
+      .lt('created_at', anchorCreatedAt)
+      .eq('is_demo', false)
+      .is('archived_at', null)
+      .is('agency_emailed_at', null)
+      .not('latitude', 'is', null)
+      .not('longitude', 'is', null)
+      .or(candidateFilter)
+      .order('created_at', { ascending: true })
+      .limit(emailBatchSize);
+    if (candidatesRes.error) {
+      return { ...result, reason: mapCandidateError(candidatesRes.error) };
+    }
+    rows.push(...((candidatesRes.data ?? []) as DbReportRow[]));
   }
 
-  const rows = (candidatesRes.data ?? []) as DbReportRow[];
   result.scanned = rows.length;
   if (rows.length === 0) {
     result.ok = true;
-    pushLine(`[backfill] anchor=${anchorId} scanned=0 dry=${params.dryRun ? 1 : 0}`);
+    pushLine(
+      `[backfill] anchor=${anchorId} scanned=0 dry=${params.dryRun ? 1 : 0} locations_only=${locationsOnly ? 1 : 0}`
+    );
     return result;
   }
 
@@ -285,13 +333,49 @@ export async function runRoutingBackfill(params: {
           officeName: target.officeName,
           jurisdiction: target.jurisdiction,
         },
-        action: isResolved ? 'update_only_resolved' : isTriage ? 'skip_triage' : 'update_and_email',
-        ...(isTriage && !isResolved ? { reason: 'triage' } : {}),
+        action: locationsOnly
+          ? 'update_only_locations'
+          : isResolved
+            ? 'update_only_resolved'
+            : isTriage
+              ? 'skip_triage'
+              : 'update_and_email',
+        ...(!locationsOnly && isTriage && !isResolved ? { reason: 'triage' } : {}),
       };
       result.previews.push(preview);
 
       if (params.dryRun) {
         pushLine(formatBackfillPreviewLine(preview));
+        continue;
+      }
+
+      if (locationsOnly) {
+        // Locations-only: PSGC codes, location fields and corrected title ONLY. `routing_version`,
+        // `routing_status` and `agency_emailed_at` stay untouched so the weekly e-mail job still
+        // selects this row (its `routing_status IS NULL` / `routing_version IS NULL` branches)
+        // and emails it later. No dispatch, no share card, no photo fetch.
+        const locationOnlyPatch: Record<string, unknown> = {
+          barangay: update.location.barangay || '',
+          barangay_code: admin.barangayCode || null,
+          city: update.location.city,
+          city_code: admin.cityCode,
+          province: update.location.province,
+          region_id: admin.regionId || null,
+          region: admin.region || null,
+          title: update.title,
+          updated_at: new Date().toISOString(),
+        };
+        const updateRes = await supabase
+          .from('reports')
+          .update(locationOnlyPatch)
+          .eq('id', report.id);
+        if (updateRes.error) {
+          throw new Error(`update_failed:${updateRes.error.message}`);
+        }
+        result.updated += 1;
+        pushLine(
+          `[backfill] report=${report.id} step=locations outcome=updated ms=${Date.now() - recordStarted}`
+        );
         continue;
       }
 
@@ -421,7 +505,7 @@ export async function runRoutingBackfill(params: {
 
   result.ok = true;
   pushLine(
-    `[backfill] anchor=${anchorId} dry=${params.dryRun ? 1 : 0} scanned=${result.scanned} updated=${result.updated} emailed=${result.emailed} skipped=${result.skipped} deferred=${result.deferred} ms=${Date.now() - startedAt}${result.stoppedReason ? ` stopped=${result.stoppedReason}` : ''}`
+    `[backfill] anchor=${anchorId} dry=${params.dryRun ? 1 : 0} locations_only=${locationsOnly ? 1 : 0} scanned=${result.scanned} updated=${result.updated} emailed=${result.emailed} skipped=${result.skipped} deferred=${result.deferred} ms=${Date.now() - startedAt}${result.stoppedReason ? ` stopped=${result.stoppedReason}` : ''}`
   );
   return result;
 }

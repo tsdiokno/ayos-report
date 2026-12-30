@@ -12,6 +12,11 @@ on:
         required: true
         default: true
         type: boolean
+      locationsOnly:
+        description: 'Locations only: fix PSGC locations + titles for the whole backlog, never email (also uncheck dryRun to apply)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: routing-backfill
@@ -93,5 +98,10 @@ jobs:
           AGENCY_DISPATCH_FROM: ${{ vars.AGENCY_DISPATCH_FROM }}
           AGENCY_DISPATCH_REPLY_TO: ${{ vars.AGENCY_DISPATCH_REPLY_TO }}
           BACKFILL_MODE_FLAG: ${{ steps.mode.outputs.flag }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_LOCATIONS_ONLY: ${{ inputs.locationsOnly }}
         run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_LOCATIONS_ONLY" = "true" ]; then
+            export ROUTING_BACKFILL_LOCATIONS_ONLY=true
+          fi
           node --import ./scripts/lib/ts-source-loader.mjs scripts/backfill-routing.mjs "$BACKFILL_MODE_FLAG"

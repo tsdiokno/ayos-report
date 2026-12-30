@@ -15,9 +15,16 @@
  * for up to `ROUTING_BACKFILL_BATCH_SIZE` = 10 records; writes/sends/pushes nothing). Pass
  * `--apply` (or `ROUTING_BACKFILL_APPLY=true`) to go live.
  *
+ * `--locations-only` (or `ROUTING_BACKFILL_LOCATIONS_ONLY=true`) fixes the PSGC location fields,
+ * `barangay_code` and `title` for the WHOLE anchored backlog in one run and never emails: no
+ * dispatch, no share card, no photos. `routing_version`, `routing_status` and `agency_emailed_at`
+ * are left untouched so the weekly e-mail job still picks the rows up later. An optional
+ * `--limit=N` caps the sweep.
+ *
  * Usage:
  *   node --import ./scripts/lib/ts-source-loader.mjs scripts/backfill-routing.mjs --dry-run
  *   node --import ./scripts/lib/ts-source-loader.mjs scripts/backfill-routing.mjs --apply
+ *   node --import ./scripts/lib/ts-source-loader.mjs scripts/backfill-routing.mjs --locations-only --apply
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -52,6 +59,9 @@ const args = process.argv.slice(2);
 const applyFlag = args.includes('--apply');
 const envApply = (process.env.ROUTING_BACKFILL_APPLY || '').trim().toLowerCase() === 'true';
 const dryRun = !(applyFlag || envApply);
+const locationsOnly =
+  args.includes('--locations-only') ||
+  (process.env.ROUTING_BACKFILL_LOCATIONS_ONLY || '').trim().toLowerCase() === 'true';
 const limitArg = args.find((arg) => arg.startsWith('--limit='));
 const batchSize = limitArg
   ? Number(limitArg.slice('--limit='.length))
@@ -67,6 +77,7 @@ const { runRoutingBackfill } = await import('../lib/reportRoutingBackfill/run.ts
 const result = await runRoutingBackfill({
   dryRun,
   origin,
+  locationsOnly,
   ...(Number.isFinite(batchSize) && batchSize > 0 ? { batchSize } : {}),
 });
 
@@ -81,7 +92,7 @@ if (!result.ok) {
 
 if (dryRun) {
   console.log(
-    `backfill-routing: DRY RUN — scanned ${result.scanned}, would update ${result.previews.length}. Re-run with --apply to write, email and refresh the feed.`
+    `backfill-routing: DRY RUN${locationsOnly ? ' (LOCATIONS ONLY)' : ''} — scanned ${result.scanned}, would update ${result.previews.length}. Re-run with --apply to write${locationsOnly ? ' and refresh the feed' : ', email and refresh the feed'}.`
   );
   process.exit(0);
 }
@@ -109,5 +120,5 @@ if (result.updated > 0) {
 }
 
 console.log(
-  `backfill-routing: applied batch scanned=${result.scanned} updated=${result.updated} emailed=${result.emailed} skipped=${result.skipped} deferred=${result.deferred}`
+  `backfill-routing: applied ${locationsOnly ? 'LOCATIONS-ONLY ' : ''}batch scanned=${result.scanned} updated=${result.updated} emailed=${result.emailed} skipped=${result.skipped} deferred=${result.deferred}`
 );
