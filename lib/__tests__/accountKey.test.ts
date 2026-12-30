@@ -1,31 +1,83 @@
 import { describe, expect, it } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import {
+  RECOVERY_PHRASE_WORD_COUNT,
   deriveAccountKeyFromPhrase,
   generateRecoveryPhrase,
   isValidRecoveryPhrase,
   normalizeRecoveryPhrase,
   signAccountAuth,
 } from '../accountKey';
+import { BIP39_ENGLISH_WORDS } from '../accountKeyWordlist';
 import { buildAccountAuthPayload } from '../accountKeyCanonical';
 
+const LEGACY_PHRASE = 'bayani-123456 kalsada-000001 tulay-654321 ilaw-111111 bantay-222222';
+
 describe('account recovery key', () => {
-  it('generates a valid high-entropy recovery phrase', () => {
-    const phrase = generateRecoveryPhrase();
-    expect(isValidRecoveryPhrase(phrase)).toBe(true);
-    expect(normalizeRecoveryPhrase(phrase)).toHaveLength(5);
+  it('ships the complete canonical BIP-39 English word list', () => {
+    expect(BIP39_ENGLISH_WORDS).toHaveLength(2048);
+    expect(new Set(BIP39_ENGLISH_WORDS).size).toBe(2048);
+    expect(BIP39_ENGLISH_WORDS.every((word) => /^[a-z]+$/.test(word))).toBe(true);
+    expect(BIP39_ENGLISH_WORDS[0]).toBe('abandon');
+    expect(BIP39_ENGLISH_WORDS[BIP39_ENGLISH_WORDS.length - 1]).toBe('zoo');
   });
 
-  it('normalizes a messy-but-valid phrase to the same tokens', () => {
+  it('generates a valid 12-word high-entropy recovery phrase', () => {
     const phrase = generateRecoveryPhrase();
-    const messy = `  ${phrase.toUpperCase().replace(/ /g, '   ')}  `;
+    const words = phrase.split(' ');
+    expect(RECOVERY_PHRASE_WORD_COUNT).toBe(12);
+    expect(words).toHaveLength(12);
+    expect(words.every((word) => BIP39_ENGLISH_WORDS.includes(word))).toBe(true);
+    expect(isValidRecoveryPhrase(phrase)).toBe(true);
+    expect(normalizeRecoveryPhrase(phrase)).toHaveLength(12);
+  });
+
+  it('normalizes a messy-but-valid 12-word phrase (case, extra spaces, line breaks)', () => {
+    const phrase = generateRecoveryPhrase();
+    const messy = `  ${phrase.toUpperCase().replace(/ /g, '  \n\t  ')}  `;
     expect(normalizeRecoveryPhrase(messy)).toEqual(normalizeRecoveryPhrase(phrase));
+    expect(isValidRecoveryPhrase(messy)).toBe(true);
+  });
+
+  it('rejects malformed phrases before any derivation', () => {
+    const phrase = generateRecoveryPhrase();
+    const elevenWords = phrase.split(' ').slice(0, 11).join(' ');
+    const unknownWord = `${phrase.split(' ').slice(0, 11).join(' ')} notaword`;
+    expect(normalizeRecoveryPhrase(elevenWords)).toEqual([]);
+    expect(normalizeRecoveryPhrase(unknownWord)).toEqual([]);
+    expect(normalizeRecoveryPhrase('')).toEqual([]);
+    expect(normalizeRecoveryPhrase(null)).toEqual([]);
+    expect(isValidRecoveryPhrase(elevenWords)).toBe(false);
+    expect(isValidRecoveryPhrase(unknownWord)).toBe(false);
+  });
+
+  it('still accepts the legacy five-token phrase format', () => {
+    expect(isValidRecoveryPhrase(LEGACY_PHRASE)).toBe(true);
+    expect(normalizeRecoveryPhrase(LEGACY_PHRASE)).toEqual(LEGACY_PHRASE.split(' '));
+    expect(
+      normalizeRecoveryPhrase(LEGACY_PHRASE.toUpperCase().replace(/ /g, '-'))
+    ).toEqual(LEGACY_PHRASE.split(' '));
+    expect(normalizeRecoveryPhrase('bayani-123456 kalsada-000001')).toEqual([]);
   });
 
   it('derives the same keypair deterministically from a phrase', async () => {
     const phrase = generateRecoveryPhrase();
     const a = await deriveAccountKeyFromPhrase(phrase);
-    const b = await deriveAccountKeyFromPhrase(phrase.toUpperCase().replace(/ /g, '-'));
+    const b = await deriveAccountKeyFromPhrase(
+      `  ${phrase.toUpperCase().replace(/ /g, '\n')}  `
+    );
+    expect(a.publicKeyJwk.x).toBe(b.publicKeyJwk.x);
+    expect(a.publicKeyJwk.y).toBe(b.publicKeyJwk.y);
+
+    const other = await deriveAccountKeyFromPhrase(generateRecoveryPhrase());
+    expect(other.publicKeyJwk.x).not.toBe(a.publicKeyJwk.x);
+  });
+
+  it('derives the legacy phrase deterministically across formatting variants', async () => {
+    const a = await deriveAccountKeyFromPhrase(LEGACY_PHRASE);
+    const b = await deriveAccountKeyFromPhrase(
+      LEGACY_PHRASE.toUpperCase().replace(/ /g, '-')
+    );
     expect(a.publicKeyJwk.x).toBe(b.publicKeyJwk.x);
     expect(a.publicKeyJwk.y).toBe(b.publicKeyJwk.y);
   });

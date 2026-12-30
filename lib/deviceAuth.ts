@@ -25,6 +25,8 @@ export interface DeviceIdentitySnapshot {
   username: string | null;
   /** The saved account recovery phrase (local only; the user's backup). */
   recoveryPhrase: string | null;
+  /** True when a phrase was just generated and the citizen has not confirmed saving it. */
+  recoveryBackupPending: boolean;
   isLocked: boolean;
   initialized: boolean;
 }
@@ -46,6 +48,7 @@ let cachedSnapshot: DeviceIdentitySnapshot = {
   accountId: null,
   username: null,
   recoveryPhrase: null,
+  recoveryBackupPending: false,
   isLocked: false,
   initialized: false,
 };
@@ -59,6 +62,7 @@ function setSnapshot(next: DeviceIdentitySnapshot) {
     cachedSnapshot.accountId === next.accountId &&
     cachedSnapshot.username === next.username &&
     cachedSnapshot.recoveryPhrase === next.recoveryPhrase &&
+    cachedSnapshot.recoveryBackupPending === next.recoveryBackupPending &&
     cachedSnapshot.isLocked === next.isLocked &&
     cachedSnapshot.initialized === next.initialized
   ) {
@@ -81,6 +85,8 @@ export function subscribeDeviceIdentity(callback: () => void): () => void {
             accountId: meta.accountId || null,
             username: clean,
             recoveryPhrase: meta.recoveryPhrase || null,
+            recoveryBackupPending:
+              Boolean(meta.recoveryPhrase) && meta.recoveryBackupAcknowledged === false,
             isLocked: Boolean(meta.accountId),
             initialized: true,
           });
@@ -90,6 +96,7 @@ export function subscribeDeviceIdentity(callback: () => void): () => void {
             accountId: null,
             username: null,
             recoveryPhrase: null,
+            recoveryBackupPending: false,
             isLocked: false,
             initialized: false,
           });
@@ -112,6 +119,7 @@ const SERVER_SNAPSHOT: DeviceIdentitySnapshot = {
   accountId: null,
   username: null,
   recoveryPhrase: null,
+  recoveryBackupPending: false,
   isLocked: false,
   initialized: false,
 };
@@ -127,6 +135,8 @@ export function getDeviceIdentitySnapshot(): DeviceIdentitySnapshot {
         accountId: meta.accountId || null,
         username: clean,
         recoveryPhrase: meta.recoveryPhrase || null,
+        recoveryBackupPending:
+          Boolean(meta.recoveryPhrase) && meta.recoveryBackupAcknowledged === false,
         isLocked: Boolean(meta.accountId),
         initialized: true,
       };
@@ -155,16 +165,22 @@ async function commitDeviceIdentityUpdate(params: {
   envMode: 'production' | 'demo';
   accountId: string | null;
   recoveryPhrase: string | null;
+  recoveryBackupAcknowledged?: boolean;
   username: string | null;
   now?: string;
 }): Promise<DeviceIdentitySnapshot | null> {
   if (!memoryKeyRecord) return null;
   const now = params.now || new Date().toISOString();
+  const phraseChanged = params.recoveryPhrase !== memoryKeyRecord.recoveryPhrase;
+  const recoveryBackupAcknowledged =
+    params.recoveryBackupAcknowledged ??
+    (phraseChanged ? false : Boolean(memoryKeyRecord.recoveryBackupAcknowledged));
   memoryKeyRecord = {
     ...memoryKeyRecord,
     envMode: params.envMode,
     accountId: params.accountId,
     recoveryPhrase: params.recoveryPhrase,
+    recoveryBackupAcknowledged,
     username: params.username,
     updatedAt: now,
   };
@@ -174,6 +190,7 @@ async function commitDeviceIdentityUpdate(params: {
     deviceId: memoryKeyRecord.deviceId,
     accountId: params.accountId,
     recoveryPhrase: params.recoveryPhrase,
+    recoveryBackupAcknowledged,
     username: params.username,
     publicKeyJwk: memoryKeyRecord.publicKeyJwk,
     verifyToken: memoryKeyRecord.verifyToken ?? null,
@@ -184,6 +201,7 @@ async function commitDeviceIdentityUpdate(params: {
     accountId: params.accountId,
     username: params.username,
     recoveryPhrase: params.recoveryPhrase,
+    recoveryBackupPending: Boolean(params.recoveryPhrase) && !recoveryBackupAcknowledged,
     isLocked: Boolean(params.accountId),
     initialized: true,
   };
@@ -208,6 +226,7 @@ async function persistVerifyCredential(token: string, expiresAt?: number): Promi
     deviceId: record.deviceId,
     accountId: record.accountId,
     recoveryPhrase: record.recoveryPhrase,
+    recoveryBackupAcknowledged: record.recoveryBackupAcknowledged,
     username: record.username,
     publicKeyJwk: record.publicKeyJwk,
     verifyToken: token,
@@ -310,6 +329,9 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
         (meta?.username ? sanitizeUsername(meta.username) || null : null);
     const recoveredAccountId = staleDevWiped ? null : record?.accountId || meta?.accountId || null;
     const recoveredPhrase = staleDevWiped ? null : record?.recoveryPhrase || meta?.recoveryPhrase || null;
+    const recoveredBackupAcknowledged = staleDevWiped
+      ? undefined
+      : record?.recoveryBackupAcknowledged ?? meta?.recoveryBackupAcknowledged;
 
     if (!record) {
       record = await createFreshDeviceRecord();
@@ -318,6 +340,8 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       (!record.username && recoveredUsername) ||
       (!record.accountId && recoveredAccountId) ||
       (!record.recoveryPhrase && recoveredPhrase) ||
+      (record.recoveryBackupAcknowledged === undefined &&
+        recoveredBackupAcknowledged !== undefined) ||
       !record.envMode
     ) {
       record = {
@@ -325,6 +349,8 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
         envMode,
         accountId: record.accountId || recoveredAccountId || null,
         recoveryPhrase: record.recoveryPhrase || recoveredPhrase || null,
+        recoveryBackupAcknowledged:
+          record.recoveryBackupAcknowledged ?? recoveredBackupAcknowledged,
         username: record.username || recoveredUsername || null,
         updatedAt: new Date().toISOString(),
       };
@@ -337,6 +363,7 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       deviceId: record.deviceId,
       accountId: record.accountId,
       recoveryPhrase: record.recoveryPhrase,
+      recoveryBackupAcknowledged: record.recoveryBackupAcknowledged,
       username: record.username,
       publicKeyJwk: record.publicKeyJwk,
       verifyToken: record.verifyToken ?? null,
@@ -348,6 +375,8 @@ export async function initDeviceAuth(): Promise<DeviceIdentitySnapshot> {
       accountId: record.accountId,
       username: record.username,
       recoveryPhrase: record.recoveryPhrase,
+      recoveryBackupPending:
+        Boolean(record.recoveryPhrase) && record.recoveryBackupAcknowledged === false,
       isLocked: Boolean(record.accountId),
       initialized: true,
     });
@@ -448,6 +477,107 @@ export async function bindDeviceUsernameOnSubmit(
   const fallbackSnap: DeviceIdentitySnapshot = { ...current, username: clean };
   setSnapshot(fallbackSnap);
   return fallbackSnap;
+}
+
+/**
+ * Marks the current recovery phrase as saved by the citizen. Cleared automatically when a
+ * new phrase is committed, so the backup sheet opens once per generated phrase.
+ */
+export async function acknowledgeRecoveryBackup(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const current = getDeviceIdentitySnapshot();
+  if (!current.recoveryPhrase) return;
+  if (!memoryKeyRecord) await initDeviceAuth();
+  const envMode = isProdEnv() ? 'production' : 'demo';
+  const committed = await commitDeviceIdentityUpdate({
+    envMode,
+    accountId: current.accountId,
+    recoveryPhrase: current.recoveryPhrase,
+    recoveryBackupAcknowledged: true,
+    username: current.username,
+  });
+  if (!committed) {
+    setSnapshot({ ...current, recoveryBackupPending: false });
+  }
+}
+
+/**
+ * Restores an existing account onto this device: derives the account keypair from the
+ * recovery phrase, signs the restore payload, and links the device to the matching account.
+ * The phrase is validated locally first; only its derived public key crosses the wire.
+ */
+export async function restoreAccountFromPhrase(
+  phrase: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (typeof window === 'undefined') return { ok: false, error: 'unavailable' };
+  const mod = await import('./accountKey');
+  const tokens = mod.normalizeRecoveryPhrase(phrase);
+  if (tokens.length === 0) return { ok: false, error: 'invalid_phrase' };
+  const canonicalPhrase = tokens.join(' ');
+
+  let derived: import('./accountKey').DerivedAccountKey;
+  try {
+    derived = await mod.deriveAccountKeyFromPhrase(canonicalPhrase);
+  } catch {
+    return { ok: false, error: 'invalid_phrase' };
+  }
+
+  const timestamp = String(Date.now());
+  const nonceBytes = new Uint8Array(12);
+  window.crypto.getRandomValues(nonceBytes);
+  const nonce = bytesToBase64Url(nonceBytes);
+  const signed = await mod.signAccountAuth({
+    method: 'POST',
+    path: '/api/device/account/restore',
+    derived,
+    timestamp,
+    nonce,
+  });
+
+  let res: Response;
+  try {
+    const headers = await getSignedDeviceHeaders('POST', '/api/device/account/restore');
+    res = await fetch('/api/device/account/restore', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+        ...getVerifySessionHeaders(),
+      },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify({
+        publicKeyJwk: signed.publicKeyJwk,
+        timestamp: signed.timestamp,
+        nonce: signed.nonce,
+        signature: signed.signature,
+      }),
+    });
+  } catch {
+    return { ok: false, error: 'network_error' };
+  }
+
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    accountId?: string;
+    error?: string;
+  } | null;
+  if (!res.ok || !data?.ok || !data.accountId) {
+    return { ok: false, error: data?.error || 'restore_failed' };
+  }
+
+  const current = await initDeviceAuth();
+  const envMode = isProdEnv() ? 'production' : 'demo';
+  const username = current.username || mod.generateCosmeticHandle();
+  const committed = await commitDeviceIdentityUpdate({
+    envMode,
+    accountId: data.accountId,
+    recoveryPhrase: canonicalPhrase,
+    recoveryBackupAcknowledged: true,
+    username,
+  });
+  if (!committed) return { ok: false, error: 'restore_failed' };
+  return { ok: true };
 }
 
 /**

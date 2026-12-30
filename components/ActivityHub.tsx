@@ -7,13 +7,16 @@ import {
   ClipboardList,
   Compass,
   Eye,
+  KeyRound,
   Plus,
   ChevronDown,
   ChevronRight,
+  RotateCcw,
   UserCheck,
 } from 'lucide-react';
 import { ActivityEventRecord, UrbanReport } from '@/lib/types';
 import { useDeviceIdentity } from '@/lib/useDeviceIdentity';
+import { acknowledgeRecoveryBackup } from '@/lib/deviceAuth';
 import {
   activityTitleIncludesLocation,
   buildActivityTimelineEntries,
@@ -32,6 +35,14 @@ const ReportDetailsModal = dynamic(
 );
 const MarkFixedModal = dynamic(
   () => import('./MarkFixedModal').then((m) => m.MarkFixedModal),
+  { ssr: false }
+);
+const RecoveryPhraseBackupModal = dynamic(
+  () => import('./RecoveryPhraseBackupModal').then((m) => m.RecoveryPhraseBackupModal),
+  { ssr: false }
+);
+const RestoreRecoveryPhraseModal = dynamic(
+  () => import('./RestoreRecoveryPhraseModal').then((m) => m.RestoreRecoveryPhraseModal),
   { ssr: false }
 );
 
@@ -75,6 +86,8 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
   const [activeFilter, setActiveFilter] = useState<ActivityFilter>('all');
   const [selectedReport, setSelectedReport] = useState<UrbanReport | null>(null);
   const [markFixedReport, setMarkFixedReport] = useState<UrbanReport | null>(null);
+  const [isBackupOpen, setIsBackupOpen] = useState(false);
+  const [isRestoreOpen, setIsRestoreOpen] = useState(false);
 
   const normalizedDeviceAlias = username ? username.trim().toLowerCase() : '';
 
@@ -145,7 +158,7 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
     <div className="max-w-2xl mx-auto w-full space-y-3 sm:space-y-4">
       {/* Minimal Header: Sole Section Title + Styled Activity Select */}
       <div className="px-4 sm:px-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <h1 className="text-xl sm:text-2xl font-black text-stone-950 tracking-tight">
             Your Activity
           </h1>
@@ -164,6 +177,28 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
               </p>
             )
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            {recoveryPhrase && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => setIsBackupOpen(true)}
+                className="text-[11px] whitespace-nowrap"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Back up phrase</span>
+              </Button>
+            )}
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => setIsRestoreOpen(true)}
+              className="text-[11px] whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Restore identity</span>
+            </Button>
+          </div>
         </div>
 
         <div className="relative w-full sm:w-56 min-w-0">
@@ -330,6 +365,26 @@ export const ActivityHub: React.FC<ActivityHubProps> = ({
           onClose={() => setMarkFixedReport(null)}
           report={liveMarkFixedReport}
           onVoteFixed={onVoteFixed}
+        />
+      )}
+
+      {isBackupOpen && recoveryPhrase && (
+        <RecoveryPhraseBackupModal
+          isOpen
+          phrase={recoveryPhrase}
+          onDismiss={() => {
+            setIsBackupOpen(false);
+            void acknowledgeRecoveryBackup().catch(() => {
+              // Storage failure: the sheet is closed for this session; the phrase stays visible here.
+            });
+          }}
+        />
+      )}
+
+      {isRestoreOpen && (
+        <RestoreRecoveryPhraseModal
+          isOpen
+          onClose={() => setIsRestoreOpen(false)}
         />
       )}
     </div>

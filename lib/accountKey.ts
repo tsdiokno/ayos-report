@@ -2,47 +2,65 @@
  * Client-side account (recovery) key: phrase generation, deterministic derivation and
  * request signing. The private half is never sent anywhere; only the public JWK is.
  *
- * A recovery phrase is `RECOVERY_PHRASE_TOKEN_COUNT` `word-nnnnnn` tokens drawn from the
- * existing handle vocabulary. Each token carries log2(64 × 10^6) ≈ 26 bits, so five tokens
- * give ~130 bits — enough that a stored public key cannot be brute-forced back to the
- * phrase (PBKDF2 stretches each guess but adds no entropy, so the phrase itself must be
- * strong). The phrase is the user's backup; the short cosmetic handle is not.
+ * A recovery phrase is `RECOVERY_PHRASE_WORD_COUNT` words drawn from the BIP-39 English
+ * 2048-word list (`lib/accountKeyWordlist.ts`): 12 × 11 = 132 bits, so a stored public key
+ * cannot be brute-forced back to the phrase (PBKDF2 stretches each guess but adds no
+ * entropy, so the phrase itself must be strong). The phrase is the user's backup; the short
+ * cosmetic handle is not. Legacy five-token `word-nnnnnn` phrases (~130 bits) stay valid
+ * and derive exactly the key they always did.
  */
 import { p256 } from '@noble/curves/nist.js';
 import {
   buildAccountAuthPayload,
   type AccountPublicJwk,
 } from './accountKeyCanonical';
+import { BIP39_ENGLISH_WORDS } from './accountKeyWordlist';
 import {
   PSEUDONYM_HANDLE_NUMBER_MODULO,
   PSEUDONYM_HANDLE_WORDS,
 } from './constants';
 import { bytesToBase64Url } from './utils';
 
-/** Tokens in a recovery phrase; 5 × ~26 bits ≈ 130 bits. */
-const RECOVERY_PHRASE_TOKEN_COUNT = 5;
+/** Words in a recovery phrase; 12 × log2(2048) = 132 bits (≥ 128). */
+export const RECOVERY_PHRASE_WORD_COUNT = 12;
+/** Tokens in the legacy recovery phrase format; 5 × ~26 bits ≈ 130 bits. */
+const LEGACY_RECOVERY_PHRASE_TOKEN_COUNT = 5;
 const RECOVERY_PHRASE_KDF_SALT = 'civicreporter.account.kdf.v1';
 const RECOVERY_PHRASE_KDF_ITERATIONS = 600_000;
-const TOKEN_REGEX = /([a-z]{4,8})-?(\d{6})/g;
+const LEGACY_TOKEN_REGEX = /([a-z]{4,8})-?(\d{6})/g;
+const RECOVERY_WORD_SET = new Set(BIP39_ENGLISH_WORDS);
 
 function utf8(value: string): Uint8Array {
   return new TextEncoder().encode(value);
 }
 
-/** Canonical tokens from a human-typed phrase, or `[]` when any token is unknown. */
+/**
+ * Canonical tokens from a human-typed phrase, or `[]` when the phrase is invalid.
+ *
+ * Whitespace is collapsed after trimming and lowercasing, so extra spaces, tabs, pasted line
+ * breaks and capitals never break recovery. A 12-word BIP-39 phrase must use words from the
+ * committed list; the legacy five-token `word-nnnnnn` format is still accepted so a saved
+ * backup keeps restoring the account it created.
+ */
 export function normalizeRecoveryPhrase(value: unknown): string[] {
   if (typeof value !== 'string') return [];
+  const compact = value.trim().toLowerCase();
+  if (!compact) return [];
+  const words = compact.split(/\s+/);
+  if (words.length === RECOVERY_PHRASE_WORD_COUNT) {
+    return words.every((word) => RECOVERY_WORD_SET.has(word)) ? words : [];
+  }
   const tokens: string[] = [];
-  for (const match of value.toLowerCase().matchAll(TOKEN_REGEX)) {
+  for (const match of compact.matchAll(LEGACY_TOKEN_REGEX)) {
     const word = match[1];
     if (!(PSEUDONYM_HANDLE_WORDS as readonly string[]).includes(word)) return [];
     tokens.push(`${word}-${match[2]}`);
   }
-  return tokens;
+  return tokens.length === LEGACY_RECOVERY_PHRASE_TOKEN_COUNT ? tokens : [];
 }
 
 export function isValidRecoveryPhrase(value: unknown): value is string {
-  return normalizeRecoveryPhrase(value).length === RECOVERY_PHRASE_TOKEN_COUNT;
+  return normalizeRecoveryPhrase(value).length > 0;
 }
 
 function formatRecoveryPhrase(tokens: readonly string[]): string {
@@ -57,11 +75,20 @@ function randomToken(): string {
   return `${PSEUDONYM_HANDLE_WORDS[wordIndex]}-${String(numeric).padStart(6, '0')}`;
 }
 
-/** A fresh, high-entropy recovery phrase (never sent; the user saves it). */
+/**
+ * A fresh, high-entropy recovery phrase (never sent; the user saves it).
+ *
+ * `crypto.getRandomValues` fills one 16-bit value per word; 2048 divides 2^16 exactly, so
+ * the modulo picks each of the 2048 words uniformly with no bias.
+ */
 export function generateRecoveryPhrase(): string {
-  const tokens: string[] = [];
-  for (let i = 0; i < RECOVERY_PHRASE_TOKEN_COUNT; i += 1) tokens.push(randomToken());
-  return formatRecoveryPhrase(tokens);
+  const indices = new Uint16Array(RECOVERY_PHRASE_WORD_COUNT);
+  crypto.getRandomValues(indices);
+  const words: string[] = [];
+  for (let i = 0; i < indices.length; i += 1) {
+    words.push(BIP39_ENGLISH_WORDS[indices[i] % BIP39_ENGLISH_WORDS.length]);
+  }
+  return formatRecoveryPhrase(words);
 }
 
 /** Local-only cosmetic handle (not a secret, never an identity). */
@@ -94,7 +121,7 @@ function bigIntToBytes32(value: bigint): Uint8Array {
  */
 export async function deriveAccountKeyFromPhrase(phrase: string): Promise<DerivedAccountKey> {
   const tokens = normalizeRecoveryPhrase(phrase);
-  if (tokens.length !== RECOVERY_PHRASE_TOKEN_COUNT) {
+  if (tokens.length === 0) {
     throw new Error('Invalid recovery phrase.');
   }
   const subtle = globalThis.crypto?.subtle;

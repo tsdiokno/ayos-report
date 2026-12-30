@@ -12,6 +12,8 @@ export interface StoredIdbDeviceRecord {
   accountId: string | null;
   /** The saved account recovery phrase (local only, never sent as an identity). */
   recoveryPhrase: string | null;
+  /** Whether the citizen confirmed saving the current phrase (cleared for a new phrase). */
+  recoveryBackupAcknowledged?: boolean;
   /** Local-only cosmetic handle; never sent as an identity. */
   username: string | null;
   /** Durable human-verification credential, mirrored so localStorage loss is recoverable. */
@@ -26,6 +28,7 @@ interface LocalDeviceMeta {
   deviceId?: string;
   accountId?: string | null;
   recoveryPhrase?: string | null;
+  recoveryBackupAcknowledged?: boolean;
   username?: string | null;
   publicKeyJwk?: JsonWebKey | null;
   verifyToken?: string | null;
@@ -80,6 +83,7 @@ export function writeLocalMeta(meta: {
   deviceId: string;
   accountId: string | null;
   recoveryPhrase: string | null;
+  recoveryBackupAcknowledged?: boolean;
   username: string | null;
   publicKeyJwk: JsonWebKey | null;
   verifyToken?: string | null;

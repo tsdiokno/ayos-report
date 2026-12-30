@@ -6,6 +6,7 @@ import './globals.css'; // Global styles
 import { AppSplash } from '@/components/AppSplash';
 import { BuildUpdateNotice } from '@/components/BuildUpdateNotice';
 import { GeoFenceModal } from '@/components/GeoFenceModal';
+import { RecoveryPhraseBackupHost } from '@/components/RecoveryPhraseBackupHost';
 import { RedactionWarmup } from '@/components/RedactionWarmup';
 
 import { APPLE_SPLASH_IMAGES } from '@/lib/appleSplashImages';
@@ -69,6 +70,7 @@ export default function RootLayout({children}: {children: React.ReactNode}) {
         <BuildUpdateNotice />
         {children}
         <GeoFenceModal />
+        <RecoveryPhraseBackupHost />
         <RedactionWarmup />
       </body>
     </html>

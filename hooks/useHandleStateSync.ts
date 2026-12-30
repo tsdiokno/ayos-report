@@ -46,9 +46,18 @@ export function useHandleStateSync(): void {
     let pushTimer: number | null = null;
     let lastPushed = '';
     let isPulling = false;
-    let hasPulled = false;
+    // Tracks which account was last pulled: restoring onto this device changes the account id,
+    // so the restored account's state must be pulled even though this effect already pulled once.
+    let lastPulledAccountId: string | null = null;
 
     const hasHandle = () => Boolean(getDeviceIdentitySnapshot().accountId);
+
+    const pullCurrentAccount = async () => {
+      const accountId = getDeviceIdentitySnapshot().accountId;
+      if (disposed || !accountId || accountId === lastPulledAccountId) return;
+      lastPulledAccountId = accountId;
+      await pull();
+    };
 
     const push = async () => {
       pushTimer = null;
@@ -117,16 +126,18 @@ export function useHandleStateSync(): void {
     };
 
     if (hasHandle()) {
-      hasPulled = true;
-      void pull();
+      void pullCurrentAccount();
     }
 
     // A handle only exists after `initDeviceAuth()` resolves, which can happen after this
-    // effect mounts. Pull once as soon as the identity appears so a restore lands immediately.
+    // effect mounts. Pull as soon as the identity appears — and again when a restore changes
+    // the account id — so restored state lands immediately.
     const unsubscribeDevice = subscribeDeviceIdentity(() => {
-      if (disposed || hasPulled || !hasHandle()) return;
-      hasPulled = true;
-      void pull();
+      if (disposed || !hasHandle()) return;
+      if (lastPulledAccountId !== getDeviceIdentitySnapshot().accountId) {
+        lastPulledAccountId = null;
+        void pullCurrentAccount();
+      }
     });
 
     const unsubscribeStorage = subscribeStorage(schedulePush);

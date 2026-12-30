@@ -150,6 +150,22 @@ async function openExplore(page: Page): Promise<void> {
   await page.addInitScript(() => {
     try {
       localStorage.setItem('civicreporter_geo_notice_dismissed_v1', '1');
+      // A newly generated recovery phrase opens the one-time backup sheet at app root.
+      // These baselines predate that sheet, so seed an already-acknowledged device identity
+      // (a valid 12-word phrase) instead of dismissing the sheet in every test.
+      localStorage.setItem(
+        'civicreporter_device_meta_v1',
+        JSON.stringify({
+          envMode: 'demo',
+          deviceId: 'dev-playwright',
+          accountId: null,
+          recoveryPhrase:
+            'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+          recoveryBackupAcknowledged: true,
+          username: null,
+          publicKeyJwk: null,
+        })
+      );
     } catch {
       // Storage unavailable: the notice decides on its own, as it does in the app.
     }
