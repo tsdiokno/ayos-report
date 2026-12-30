@@ -1,0 +1,97 @@
+name: Weekly Routing Backfill
+
+on:
+  schedule:
+    # Weekly, Monday 02:07 UTC (~10:07 PHT). Off the top of the hour on purpose: GitHub's
+    # scheduler delays on-the-hour crons (see cron-compact-media.yml).
+    - cron: '7 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      dryRun:
+        description: 'Dry run (preview only; uncheck to apply live updates, emails and the feed refresh)'
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: routing-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Scheduled runs stay in dry-run mode until the repository variable ROUTING_BACKFILL_LIVE is set
+# to `true` (Settings > Secrets and variables > Actions > Variables). A manual dispatch decides
+# via its `dryRun` input. Either way the script processes at most 10 anchored pre-v1 reports per
+# run, never mails a `resolved` report, and stops on the first delivery-cap deferral.
+jobs:
+  backfill:
+    name: Backfill pre-v1 routing and locations
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        id: check
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "backfill_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backfill_ready=false" >> "$GITHUB_OUTPUT"
+            for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY; do
+              if [ -z "${!name}" ]; then
+                echo "::warning title=Routing backfill skipped::Repository secret $name resolves empty. Add it under Settings > Secrets and variables > Actions (repository-level, not environment-scoped), then re-run this workflow."
+              fi
+            done
+          fi
+
+      - name: Resolve run mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dryRun }}
+          LIVE_VAR: ${{ vars.ROUTING_BACKFILL_LIVE }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_DRY_RUN" = "false" ]; then echo "flag=--apply" >> "$GITHUB_OUTPUT"; else echo "flag=--dry-run" >> "$GITHUB_OUTPUT"; fi
+          elif [ "$LIVE_VAR" = "true" ]; then
+            echo "flag=--apply" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=--dry-run" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check.outputs.backfill_ready == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        if: steps.check.outputs.backfill_ready == 'true'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        if: steps.check.outputs.backfill_ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies from lockfile
+        if: steps.check.outputs.backfill_ready == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Run routing backfill
+        if: steps.check.outputs.backfill_ready == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          AGENCY_DISPATCH_ENABLED: ${{ vars.AGENCY_DISPATCH_ENABLED || 'true' }}
+          AGENCY_DISPATCH_PROVIDER: ${{ vars.AGENCY_DISPATCH_PROVIDER || 'resend' }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          AGENCY_DISPATCH_FROM: ${{ vars.AGENCY_DISPATCH_FROM }}
+          AGENCY_DISPATCH_REPLY_TO: ${{ vars.AGENCY_DISPATCH_REPLY_TO }}
+          BACKFILL_MODE_FLAG: ${{ steps.mode.outputs.flag }}
+        run: |
+          node --import ./scripts/lib/ts-source-loader.mjs scripts/backfill-routing.mjs "$BACKFILL_MODE_FLAG"

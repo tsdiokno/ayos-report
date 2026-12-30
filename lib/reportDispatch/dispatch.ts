@@ -66,6 +66,13 @@ export async function dispatchReportEmail(params: {
   report: ReportRecord;
   origin: string;
   cardDataUrl: string;
+  /**
+   * Bypasses the 1 h staleness gate. Set ONLY by the armed weekly routing backfill
+   * (`lib/reportRoutingBackfill/run.ts`): it bounds its own batch with a creation-time anchor and
+   * still claims the same milestone-0 ledger row and provider idempotency key, so a backfilled
+   * report can never be mailed twice. Every other caller leaves this unset.
+   */
+  allowStale?: boolean;
 }): Promise<DispatchOutcome> {
   const startedAt = Date.now();
   const reportId = params.report.id;
@@ -83,9 +90,14 @@ export async function dispatchReportEmail(params: {
   }
 
   // Dispatch runs immediately after the create flow; a report old enough that the create-flow
-  // caller is gone must never be mailed by a later, unattended request.
+  // caller is gone must never be mailed by a later, unattended request. The one exception is
+  // the armed routing backfill, which explicitly opts in via `allowStale`.
   const createdMs = new Date(params.report.createdAt).getTime();
-  if (Number.isFinite(createdMs) && Date.now() - createdMs > DISPATCH_MAX_REPORT_AGE_MS) {
+  if (
+    !params.allowStale &&
+    Number.isFinite(createdMs) &&
+    Date.now() - createdMs > DISPATCH_MAX_REPORT_AGE_MS
+  ) {
     logDispatch({ reportId, outcome: 'skipped', reason: 'stale', startedAt });
     return { status: 'skipped', reason: 'stale' };
   }

@@ -20,6 +20,7 @@
     "clean": "next clean",
     "offload:dummy": "node scripts/offload-dummy-data.mjs",
     "contacts:build": "node scripts/build-dispatch-recipients.mjs",
+    "backfill:routing": "node --import ./scripts/lib/ts-source-loader.mjs scripts/backfill-routing.mjs",
     "psgc:build": "node --max-old-space-size=8192 scripts/build-psgc-admin.mjs",
     "splash:build": "node scripts/build-splash-images.mjs",
     "models:sync": "node scripts/sync-redaction-assets.mjs",

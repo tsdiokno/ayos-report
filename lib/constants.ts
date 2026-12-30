@@ -376,8 +376,22 @@ export const DISPATCH_LEDGER_MAX_LOCAL_ENTRIES = 10_000;
 export const DISPATCH_BOUNCE_WEBHOOK_MAX_BYTES = 64 * 1024;
 export const DISPATCH_BOUNCE_WEBHOOK_MAX_SKEW_SECONDS = 300;
 export const DISPATCH_BOUNCE_LOCAL_MAX_ENTRIES = 2_000;
-// Dispatch runs immediately after the create flow; a stale report is never mailed.
+// Dispatch runs immediately after the create flow; a stale report is never mailed. The only
+// caller that passes `allowStale` is the armed weekly routing backfill (`lib/reportRoutingBackfill/`),
+// which is bounded by its own cutoff anchor, batch size and the shared ledger claim.
 export const DISPATCH_MAX_REPORT_AGE_MS = 60 * 60 * 1000;
+// --- Weekly routing backfill (`scripts/backfill-routing.mjs`) --------------------------------
+// Everything created before this report existed belongs to the pre-v1 routing backlog; the job
+// excludes the anchor itself and never touches a newer submission.
+export const ROUTING_BACKFILL_CUTOFF_REPORT_ID = 'ZD2MM7';
+// Reports stamped with this version were routed by the consolidated v1 resolver and are never
+// selected by the backfill job.
+export const ROUTING_VERSION_CURRENT = 'v1';
+// One controlled batch per weekly run, safely inside the per-agency hourly/daily mail caps.
+export const ROUTING_BACKFILL_BATCH_SIZE = 10;
+// The server-side share card is re-encoded at descending JPEG qualities until it fits the
+// dispatch attachment ceiling; past these attempts the row is left for the next run.
+export const ROUTING_BACKFILL_CARD_QUALITIES = [0.85, 0.75, 0.65] as const;
 // Confirmation-milestone follow-ups (`lib/reportDispatch/followupScore.ts`). A new confirmation
 // weighs at most `Δt / 180s` against the previous one, and each salted IP-prefix bucket is
 // capped so one network cannot carry a report over a milestone. The time floors are measured

@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { ROUTING_VERSION_CURRENT } from '../constants';
 import { DeviceIdentityRecord, FixProofRecord, ReportRecord } from '../types';
 import { normalizeFixProofRecord, normalizeReportRecord } from './migrations';
 import { deriveReportDisplayTitle } from '../reportTitle';
@@ -17,7 +18,13 @@ export interface DbReportRow {
   barangay: string;
   city: string;
   city_code?: string | null;
+  barangay_code?: string | null;
   province: string;
+  /** Routing system that claimed the report (`v1`); NULL on the pre-v1 backlog. */
+  routing_version?: string | null;
+  /** Backfill processing marker: sent | skipped_resolved | triage | already_dispatched | deferred | failed. */
+  routing_status?: string | null;
+  agency_emailed_at?: string | null;
   region_id: string | null;
   region: string | null;
   landmark: string | null;
@@ -192,6 +199,9 @@ export function toDbReportRow(record: ReportRecord, includeExtendedCols = true):
     // the base row (the routing key is additive, never load-bearing for persistence).
     row.city_code = record.location.cityCode || null;
     row.road_class = record.location.roadClass || null;
+    // Stamping every new report with the current routing version keeps the weekly backfill
+    // job (which only selects pre-v1 / unversioned rows) away from live submissions.
+    row.routing_version = ROUTING_VERSION_CURRENT;
   }
   return row;
 }

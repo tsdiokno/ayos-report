@@ -16,13 +16,16 @@ const CARD_SCRIM_INK = 'rgba(12,10,9,0.94)';
 const CARD_PLACEHOLDER_INK = '#78716c';
 
 // Geometry of `public/icon.svg`, redrawn from its own path data so the mark stays vector-crisp
-// and costs no extra network request (and therefore cannot taint the canvas).
-const LOGO_VIEWBOX = 512;
-const LOGO_CORNER_RADIUS = 112;
-const LOGO_GLYPH_OFFSET = { x: 96, y: 106 } as const;
-const LOGO_GLYPH_SCALE = 13.3333;
-const LOGO_GLYPH_STROKE = 2.4;
-const LOGO_GLYPH_PATHS = ['m3 11 18-5v12L3 14v-3z', 'M11.6 16.8a3 3 0 1 1-5.8-1.6'] as const;
+// and costs no extra network request (and therefore cannot taint the canvas). Exported so the
+// server-side card renderer (`lib/reportShareCardServer.ts`) draws the identical mark.
+export const SHARE_CARD_LOGO = {
+  viewBox: 512,
+  cornerRadius: 112,
+  glyphOffset: { x: 96, y: 106 },
+  glyphScale: 13.3333,
+  glyphStroke: 2.4,
+  glyphPaths: ['m3 11 18-5v12L3 14v-3z', 'M11.6 16.8a3 3 0 1 1-5.8-1.6'],
+} as const;
 
 export interface ShareCardLayout {
   width: number;
@@ -278,21 +281,22 @@ export function drawShareLogo(
   size: number,
   accent: string = MAP_PIN_COLORS.accent
 ): void {
-  const unit = size / LOGO_VIEWBOX;
+  const logo = SHARE_CARD_LOGO;
+  const unit = size / logo.viewBox;
   ctx.save();
 
-  roundedRectPath(ctx, x, y, size, LOGO_CORNER_RADIUS * unit);
+  roundedRectPath(ctx, x, y, size, logo.cornerRadius * unit);
   ctx.fillStyle = accent;
   ctx.fill();
 
   if (typeof Path2D === 'function') {
-    ctx.translate(x + LOGO_GLYPH_OFFSET.x * unit, y + LOGO_GLYPH_OFFSET.y * unit);
-    ctx.scale(LOGO_GLYPH_SCALE * unit, LOGO_GLYPH_SCALE * unit);
+    ctx.translate(x + logo.glyphOffset.x * unit, y + logo.glyphOffset.y * unit);
+    ctx.scale(logo.glyphScale * unit, logo.glyphScale * unit);
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = LOGO_GLYPH_STROKE;
+    ctx.lineWidth = logo.glyphStroke;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const pathData of LOGO_GLYPH_PATHS) {
+    for (const pathData of logo.glyphPaths) {
       ctx.stroke(new Path2D(pathData));
     }
   }
