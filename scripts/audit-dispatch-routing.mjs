@@ -13,6 +13,10 @@ import {
   DuplicateRoutingMatchError,
   resolveContact,
 } from '../lib/reportDispatch/contactResolver.ts';
+import {
+  getDefaultRecipients,
+  NATIONAL_ROAD_FALLBACK_CATEGORIES,
+} from '../lib/reportDispatch/defaultRecipients.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const agenciesSource = readFileSync(join(root, 'lib', 'agencies.ts'), 'utf8');
@@ -62,7 +66,8 @@ function readRecipientRows() {
 }
 
 const ROWS = readRecipientRows();
-const DEFAULT_TO = '8888admin@malacanang.gov.ph';
+const DEFAULT_RECIPIENTS = getDefaultRecipients(undefined);
+const DEFAULT_TO = DEFAULT_RECIPIENTS.to[0];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Canonical-style records for the v1 resolver candidate: current CSV rows expanded to one
@@ -99,23 +104,26 @@ for (const category of ROAD_RELATED_CATEGORIES) {
     email: 'citizens_feedback@dpwh.gov.ph',
     status: 'active',
   });
+}
+for (const category of NATIONAL_ROAD_FALLBACK_CATEGORIES) {
+  const defaults = getDefaultRecipients(category);
   CONTACT_RECORDS.push({
-    id: `fallback-8888-${category}`,
+    id: `fallback-national-${category}`,
     category,
     jurisdiction: 'national',
     isFallback: true,
-    email: DEFAULT_TO,
-    cc: ['citizens_feedback@dpwh.gov.ph'],
+    email: defaults.to[0],
+    cc: defaults.cc,
     status: 'active',
   });
 }
 CONTACT_RECORDS.push({
-  id: 'fallback-8888-*',
+  id: 'fallback-national-*',
   category: '*',
   jurisdiction: 'national',
   isFallback: true,
-  email: DEFAULT_TO,
-  cc: [],
+  email: DEFAULT_RECIPIENTS.to[0],
+  cc: DEFAULT_RECIPIENTS.cc,
   status: 'active',
 });
 
@@ -279,7 +287,7 @@ function row(cells) {
 }
 
 console.log(`Rows in generated table: ${ROWS.length} (active registry rows: ${ROWS.filter((r) => !r.categories || r.categories.length === 0).length})`);
-console.log('B Registry jurisdiction is — for every case (0 active registry rows). D Default is 8888admin@malacanang.gov.ph for every case.');
+console.log(`B Registry jurisdiction is — for every case (0 active registry rows). D Default is ${DEFAULT_TO} (Contact Center ng Bayan; DPWH for road/drainage categories).`);
 console.log('');
 console.log(row(header));
 console.log(row(header.map(() => '---')));

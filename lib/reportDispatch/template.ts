@@ -3,6 +3,7 @@ import { CATEGORY_LABELS } from '../agencies';
 import { resolvePublicAssetUrl } from '../assetUrl';
 import { deriveReportDisplayTitle, formatFullLocationReadout } from '../reportTitle';
 import type { ReportRecord } from '../types';
+import { NATIONAL_FALLBACK_NOTE } from './defaultRecipients';
 import type { DispatchTarget } from './recipients';
 
 /**
@@ -53,7 +54,8 @@ function buildRoutingNote(params: {
   }
   if (target.basis === 'national_road_dpwh') {
     const copied = target.cc.length ? ` and copied ${target.cc.join(', ')} for coordination` : '';
-    return `Why you are receiving this: This ${categoryLabel} concern was confirmed on a national road in ${location}. We routed it to ${recipient}${copied}.`;
+    const note = `Why you are receiving this: This ${categoryLabel} concern was confirmed on a national road in ${location}. We routed it to ${recipient}${copied}.`;
+    return target.isNationalFallback ? `${note}\n\n${NATIONAL_FALLBACK_NOTE}` : note;
   }
   if (target.basis === 'verified_utility') {
     const copied = target.cc.length ? ` and copied ${target.cc.join(', ')}` : '';
@@ -62,7 +64,10 @@ function buildRoutingNote(params: {
   if (target.basis === 'triage') {
     return `Why you are receiving this: We could not match this ${categoryLabel} concern in ${location} to a local or agency contact. This report is flagged for manual routing.`;
   }
-  return `Why you are receiving this: We could not find a direct local or agency email for this ${categoryLabel} concern in ${location}, so we are forwarding it to the 8888 Citizens' Complaint Center to help direct it to the proper office.`;
+  if (target.isNationalFallback) {
+    return NATIONAL_FALLBACK_NOTE;
+  }
+  return `Why you are receiving this: We could not find a direct local or agency email for this ${categoryLabel} concern in ${location}, so we are forwarding it to the Contact Center ng Bayan to help direct it to the proper office.`;
 }
 
 export function buildAgencyDispatchEmail(params: {

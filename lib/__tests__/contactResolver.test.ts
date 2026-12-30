@@ -77,7 +77,7 @@ describe('v1 contact resolver', () => {
     });
   });
 
-  it('sends a confirmed national road to DPWH even with no LGU, copying 8888', () => {
+  it('sends a confirmed national road to DPWH even with no LGU, copying Contact Center ng Bayan', () => {
     const banguedHighway: RoutingQuery = {
       category: 'roads_potholes',
       location: { city: 'Bangued', province: 'Abra', regionId: 'CAR' },
@@ -86,7 +86,7 @@ describe('v1 contact resolver', () => {
     };
     expect(resolveContact(RECORDS, banguedHighway)).toMatchObject({
       recipient: 'citizens_feedback@dpwh.gov.ph',
-      cc: ['8888admin@malacanang.gov.ph'],
+      cc: ['email@contactcenterngbayan.gov.ph'],
       rule: 'national_road_dpwh',
     });
   });
@@ -127,14 +127,14 @@ describe('v1 contact resolver', () => {
     });
   });
 
-  it('uses the 8888 fallback and Ccs DPWH only on road-related reports', () => {
+  it('uses the national fallback split: Contact Center ng Bayan for local categories, DPWH for road/drainage categories', () => {
     const paranaque: RoutingQuery = {
       category: 'garbage_sanitation',
       location: { city: 'Parañaque', province: 'Metro Manila', regionId: 'NCR' },
     };
     expect(resolveContact(RECORDS, paranaque)).toMatchObject({
-      recipient: '8888admin@malacanang.gov.ph',
-      cc: [],
+      recipient: 'email@contactcenterngbayan.gov.ph',
+      cc: ['pcc@malacanang.gov.ph', 'paccrecords@gmail.com'],
       rule: 'national_fallback',
     });
 
@@ -143,8 +143,8 @@ describe('v1 contact resolver', () => {
       location: { city: 'Bangued', province: 'Abra', regionId: 'CAR' },
     };
     expect(resolveContact(RECORDS, banguedFlooding)).toMatchObject({
-      recipient: '8888admin@malacanang.gov.ph',
-      cc: [],
+      recipient: 'citizens_feedback@dpwh.gov.ph',
+      cc: ['email@contactcenterngbayan.gov.ph'],
       rule: 'national_fallback',
     });
 
@@ -154,8 +154,8 @@ describe('v1 contact resolver', () => {
       roadClass: 'national_highway',
     };
     expect(resolveContact(RECORDS, banguedInferredRoad)).toMatchObject({
-      recipient: '8888admin@malacanang.gov.ph',
-      cc: ['citizens_feedback@dpwh.gov.ph'],
+      recipient: 'citizens_feedback@dpwh.gov.ph',
+      cc: ['email@contactcenterngbayan.gov.ph'],
       rule: 'national_fallback',
     });
   });

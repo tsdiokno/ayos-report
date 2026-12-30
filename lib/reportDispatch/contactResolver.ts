@@ -232,8 +232,8 @@ export function resolveContact(
   );
 
   // Explicit national-road ownership only when roadClass is verified (inferred OSM classes do
-  // not override the LGU). A confirmed national road wins even without an LGU match; then 8888
-  // is copied, otherwise the LGU is copied.
+  // not override the LGU). A confirmed national road wins even without an LGU match; then the
+  // national fallback's Cc (Contact Center ng Bayan) is copied, otherwise the LGU is copied.
   if (query.roadClassVerified === true && query.roadClass) {
     const nationalRoadMatch = findUnique(
       categoryRecords.filter(
@@ -252,7 +252,7 @@ export function resolveContact(
       } else {
         if (fallbackMatch.duplicate) return duplicateDecision();
         const fallback = fallbackMatch.record;
-        if (fallback) cc = uniqueCc([fallback.email, ...(nationalRoad.cc || [])]);
+        if (fallback) cc = uniqueCc([...(fallback.cc || []), ...(nationalRoad.cc || [])]);
       }
       return {
         recipient: nationalRoad.email.trim(),

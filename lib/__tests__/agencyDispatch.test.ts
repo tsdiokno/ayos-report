@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { makeReportRecord } from './helpers/testFactories';
 import {
-  DISPATCH_DEFAULT_RECIPIENTS,
   resolveDispatchRecipient,
   resolveDispatchTargetFromSaved,
 } from '@/lib/reportDispatch/recipients';
+import { NATIONAL_FALLBACK_NOTE } from '@/lib/reportDispatch/defaultRecipients';
+import { buildMailtoUrl } from '@/lib/reportDispatch/mailto';
 import { buildAgencyDispatchEmail } from '@/lib/reportDispatch/template';
 import {
   computeEffectiveConfirmationScore,
@@ -32,16 +33,19 @@ const QUEZON_CITY_LOCATION = {
 };
 
 describe('agency dispatch routing', () => {
-  it('uses the 8888 fallback for an LGU report with no LGU city contact', () => {
-    const target = resolveDispatchRecipient(
-      makeReportRecord({ primaryAgency: 'LGU_BARANGAY', location: UNMAPPED_LOCATION })
-    );
+  it('routes an unmapped road/drainage report to DPWH with Contact Center ng Bayan copied', () => {
+    const report = makeReportRecord({
+      primaryAgency: 'LGU_BARANGAY',
+      category: 'roads_potholes',
+      location: UNMAPPED_LOCATION,
+    });
+    const target = resolveDispatchRecipient(report);
 
     expect(target.tier).toBe('default');
     expect(target.basis).toBe('national_fallback');
-    expect(target.to).toEqual([...DISPATCH_DEFAULT_RECIPIENTS.to]);
-    expect(target.cc).toEqual([]);
-    expect(target.cc).not.toContain('email@contactcenterngbayan.gov.ph');
+    expect(target.isNationalFallback).toBe(true);
+    expect(target.to).toEqual(['citizens_feedback@dpwh.gov.ph']);
+    expect(target.cc).toEqual(['email@contactcenterngbayan.gov.ph']);
   });
 
   it('does not let primaryAgency override the LGU when roadClass is only inferred', () => {
@@ -116,8 +120,9 @@ describe('agency dispatch routing', () => {
 
     expect(target.tier).toBe('default');
     expect(target.basis).toBe('national_fallback');
-    expect(target.to).toEqual(['8888admin@malacanang.gov.ph']);
-    expect(target.cc).toEqual([]);
+    expect(target.isNationalFallback).toBe(true);
+    expect(target.to).toEqual(['email@contactcenterngbayan.gov.ph']);
+    expect(target.cc).toEqual(['pcc@malacanang.gov.ph', 'paccrecords@gmail.com']);
   });
 
   it('reuses the saved recipient, Cc and rule for follow-ups', () => {
@@ -175,17 +180,51 @@ describe('agency dispatch routing', () => {
     expect(email.text).toContain('Quezon City contact that handles this type of issue');
   });
 
-  it('names the 8888 office on the default route', () => {
+  it('uses the mapped LGU email and omits the fallback note', () => {
     const report = makeReportRecord({
       primaryAgency: 'LGU_BARANGAY',
+      category: 'garbage_sanitation',
+      location: QUEZON_CITY_LOCATION,
+    });
+    const target = resolveDispatchRecipient(report);
+    const email = buildAgencyDispatchEmail({ report, target, origin: 'https://ayosreport.test' });
+
+    expect(target.basis).toBe('city_category');
+    expect(target.to).toEqual(['gsd@quezoncity.gov.ph']);
+    expect(target.cc).toEqual([]);
+    expect(target.isNationalFallback).toBe(false);
+    expect(email.text).not.toContain(NATIONAL_FALLBACK_NOTE);
+    expect(email.text).not.toContain('Note: AyosReport attempted to route');
+  });
+
+  it('includes the fallback note for an unmapped Group 1 (road/drainage) report', () => {
+    const report = makeReportRecord({
+      primaryAgency: 'LGU_BARANGAY',
+      category: 'roads_potholes',
       location: UNMAPPED_LOCATION,
     });
     const target = resolveDispatchRecipient(report);
     const email = buildAgencyDispatchEmail({ report, target, origin: 'https://ayosreport.test' });
 
-    expect(email.text).toContain("8888 Citizens' Complaint Hotline");
-    expect(email.text).toContain("8888 Citizens' Complaint Center");
-    expect(email.text).not.toContain('Contact Center ng Bayan');
+    expect(target.isNationalFallback).toBe(true);
+    expect(target.to).toEqual(['citizens_feedback@dpwh.gov.ph']);
+    expect(target.cc).toEqual(['email@contactcenterngbayan.gov.ph']);
+    expect(email.text).toContain(NATIONAL_FALLBACK_NOTE);
+  });
+
+  it('includes the fallback note for an unmapped Group 2 (local/utility) report', () => {
+    const report = makeReportRecord({
+      primaryAgency: 'LGU_BARANGAY',
+      category: 'garbage_sanitation',
+      location: UNMAPPED_LOCATION,
+    });
+    const target = resolveDispatchRecipient(report);
+    const email = buildAgencyDispatchEmail({ report, target, origin: 'https://ayosreport.test' });
+
+    expect(target.isNationalFallback).toBe(true);
+    expect(target.to).toEqual(['email@contactcenterngbayan.gov.ph']);
+    expect(target.cc).toEqual(['pcc@malacanang.gov.ph', 'paccrecords@gmail.com']);
+    expect(email.text).toContain(NATIONAL_FALLBACK_NOTE);
   });
 
   it('builds a follow-up body with no author handle and no attachment claim', () => {
@@ -206,6 +245,32 @@ describe('agency dispatch routing', () => {
     expect(email.text).not.toContain('PrivateHandle123');
     expect(email.text).toContain('https://ayosreport.test/r/8M3K2P');
     expect(email.text).not.toContain('Attached:');
+  });
+});
+
+describe('mailto link encoding', () => {
+  it('keeps To literal and percent-encodes Cc, subject and body', () => {
+    const url = buildMailtoUrl({
+      to: 'citizens_feedback@dpwh.gov.ph',
+      cc: ['email@contactcenterngbayan.gov.ph'],
+      subject: '[CITIZEN GRIEVANCE] #8M3K2P Pothole & hazard',
+      body: `Hello,\n\n${NATIONAL_FALLBACK_NOTE}\n\nA & B?`,
+    });
+
+    expect(url.startsWith('mailto:citizens_feedback@dpwh.gov.ph?')).toBe(true);
+    expect(url).toContain(
+      'subject=%5BCITIZEN%20GRIEVANCE%5D%20%238M3K2P%20Pothole%20%26%20hazard'
+    );
+    expect(url).toContain('cc=email%40contactcenterngbayan.gov.ph');
+    expect(url).toContain('body=Hello%2C%0A%0ANote%3A');
+    expect(url).toContain('A%20%26%20B%3F');
+  });
+
+  it('omits cc when empty and returns an empty link for a blank recipient', () => {
+    expect(buildMailtoUrl({ to: '', subject: 's', body: 'b' })).toBe('');
+    expect(
+      buildMailtoUrl({ to: 'gsd@quezoncity.gov.ph', cc: [], subject: 's', body: 'b' })
+    ).toBe('mailto:gsd@quezoncity.gov.ph?subject=s&body=b');
   });
 });
 

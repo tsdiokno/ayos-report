@@ -1,14 +1,20 @@
 import type { IssueCategory } from '../types';
 import type { RoutingContactRecord } from './contactResolver';
+import {
+  DPWH_FEEDBACK_EMAIL,
+  getDefaultRecipients,
+  NATIONAL_ROAD_FALLBACK_CATEGORIES,
+} from './defaultRecipients';
 import { DISPATCH_RECIPIENTS } from './recipients.data';
 
 /**
  * Runtime routing records for the v1 resolver, compiled from the generated LGU city table plus
- * the explicit national-road and 8888 fallback records. One record shape for every contact;
+ * the explicit national-road and national-fallback records. One record shape for every contact;
  * the resolver is the only reader.
  *
  * No utility record is marked `serviceAreaVerified`, so no utility can override an LGU in v1.
- * DPWH is Cc'd only for road-related reports (the fallback and national-road records below).
+ * The national fallback split (DPWH + Contact Center ng Bayan for road/drainage categories, the
+ * Contact Center for everything else) is owned by `defaultRecipients.ts`.
  */
 export const ROAD_RELATED_CATEGORIES: readonly IssueCategory[] = [
   'roads_potholes',
@@ -16,11 +22,6 @@ export const ROAD_RELATED_CATEGORIES: readonly IssueCategory[] = [
   'traffic_signals_signs',
   'sidewalk_hazards',
 ];
-
-const FALLBACK_OFFICE = "8888 Citizens' Complaint Hotline / Office of the President";
-const FALLBACK_JURISDICTION = "Office of the President · 8888 Citizens' Complaint Hotline";
-const DPWH_EMAIL = 'citizens_feedback@dpwh.gov.ph';
-const FALLBACK_EMAIL = '8888admin@malacanang.gov.ph';
 
 const LGU_RECORDS: RoutingContactRecord[] = DISPATCH_RECIPIENTS.flatMap((row) =>
   (row.categories || []).map((category) => ({
@@ -45,7 +46,7 @@ const NATIONAL_ROAD_RECORDS: RoutingContactRecord[] = ROAD_RELATED_CATEGORIES.ma
     category,
     jurisdiction: 'national' as const,
     roadClass: 'national_highway',
-    email: DPWH_EMAIL,
+    email: DPWH_FEEDBACK_EMAIL,
     officeName: 'Department of Public Works and Highways',
     agencyCode: 'DPWH',
     jurisdictionLabel: 'National roads and bridges',
@@ -53,37 +54,43 @@ const NATIONAL_ROAD_RECORDS: RoutingContactRecord[] = ROAD_RELATED_CATEGORIES.ma
   })
 );
 
-const ROAD_FALLBACK_RECORDS: RoutingContactRecord[] = ROAD_RELATED_CATEGORIES.map(
-  (category) => ({
-    id: `fallback-8888-${category}`,
-    category,
-    jurisdiction: 'national' as const,
-    isFallback: true,
-    email: FALLBACK_EMAIL,
-    cc: [DPWH_EMAIL],
-    officeName: FALLBACK_OFFICE,
-    agencyCode: '8888',
-    jurisdictionLabel: `${FALLBACK_JURISDICTION} · DPWH (for information)`,
-    status: 'active' as const,
-  })
+const NATIONAL_FALLBACK_RECORDS: RoutingContactRecord[] = NATIONAL_ROAD_FALLBACK_CATEGORIES.map(
+  (category) => {
+    const defaults = getDefaultRecipients(category);
+    return {
+      id: `fallback-national-${category}`,
+      category,
+      jurisdiction: 'national' as const,
+      isFallback: true,
+      email: defaults.to[0],
+      cc: defaults.cc,
+      officeName: defaults.officeName,
+      agencyCode: defaults.agencyCode,
+      jurisdictionLabel: `${defaults.jurisdictionLabel} · Contact Center ng Bayan copied`,
+      status: 'active' as const,
+    };
+  }
 );
 
-const WILDCARD_FALLBACK_RECORD: RoutingContactRecord = {
-  id: 'fallback-8888-*',
-  category: '*',
-  jurisdiction: 'national',
-  isFallback: true,
-  email: FALLBACK_EMAIL,
-  cc: [],
-  officeName: FALLBACK_OFFICE,
-  agencyCode: '8888',
-  jurisdictionLabel: FALLBACK_JURISDICTION,
-  status: 'active',
-};
+const WILDCARD_FALLBACK_RECORD: RoutingContactRecord = (() => {
+  const defaults = getDefaultRecipients(undefined);
+  return {
+    id: 'fallback-national-*',
+    category: '*',
+    jurisdiction: 'national',
+    isFallback: true,
+    email: defaults.to[0],
+    cc: defaults.cc,
+    officeName: defaults.officeName,
+    agencyCode: defaults.agencyCode,
+    jurisdictionLabel: defaults.jurisdictionLabel,
+    status: 'active',
+  };
+})();
 
 export const ROUTING_RECORDS: readonly RoutingContactRecord[] = [
   ...LGU_RECORDS,
   ...NATIONAL_ROAD_RECORDS,
-  ...ROAD_FALLBACK_RECORDS,
+  ...NATIONAL_FALLBACK_RECORDS,
   WILDCARD_FALLBACK_RECORD,
 ];

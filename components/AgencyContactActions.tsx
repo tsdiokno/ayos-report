@@ -13,6 +13,8 @@ import { UrbanReport, AgencyInfo, AgencyId } from '@/lib/types';
 import { AGENCIES, CATEGORY_LABELS } from '@/lib/agencies';
 import { resolveRegionalAgencyInfo } from '@/lib/phProvincialAgencies';
 import { resolveDispatchRecipient } from '@/lib/reportDispatch/recipients';
+import { NATIONAL_FALLBACK_NOTE } from '@/lib/reportDispatch/defaultRecipients';
+import { buildMailtoUrl } from '@/lib/reportDispatch/mailto';
 import { Button, buttonVariants } from './Button';
 import { APP_NAME, REPORT_NOW_CONTACT_NOTE } from '@/lib/brand';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -65,14 +67,12 @@ export const AgencyContactActions: React.FC<AgencyContactActionsProps> = ({
   const shortPermalink = report ? `/r/${report.id}` : '';
 
   // Formal complaint letter pre-formatted for mailto
-  const emailSubject = encodeURIComponent(
-    report
-      ? `[CITIZEN GRIEVANCE] #${report.id} ${report.displayTitle}`
-      : `[CITIZEN GRIEVANCE] Urgent Public Action Request - ${agency.fullName}`
-  );
-  const emailBody = encodeURIComponent(
-    report
-      ? `To: ${agency.fullName} (${agency.code})
+  const emailSubject = report
+    ? `[CITIZEN GRIEVANCE] #${report.id} ${report.displayTitle}`
+    : `[CITIZEN GRIEVANCE] Urgent Public Action Request - ${agency.fullName}`;
+  const fallbackNote = dispatchTarget?.isNationalFallback ? `\n\n${NATIONAL_FALLBACK_NOTE}` : '';
+  const emailBody = report
+    ? `To: ${agency.fullName} (${agency.code})
 Attention: Public Assistance / Citizen Action Desk
 
 I am filing a formal citizen report regarding the following urban infrastructure hazard:
@@ -86,14 +86,14 @@ I am filing a formal citizen report regarding the following urban infrastructure
 • Permalink: ${shortPermalink}
 
 Agency Responsibility Rationale:
-${report.agencyRationale || agency.jurisdiction}
+${report.agencyRationale || agency.jurisdiction}${fallbackNote}
 
 Citizen Demand:
 Please dispatch an inspection team, set up safety hazard markings/barriers, and schedule prompt repair.
 
 Reference Public Watchdog Record:
 Logged anonymously via ${APP_NAME} (Public Infrastructure Watchdog).`
-      : `To: ${agency.fullName} (${agency.code})
+    : `To: ${agency.fullName} (${agency.code})
 Attention: Public Assistance / Citizen Action Desk
 
 I am reaching out regarding urgent public infrastructure maintenance and safety issues under your jurisdiction:
@@ -103,11 +103,13 @@ Citizen Demand:
 Please prioritize inspection, response times, and hazardous condition remediation across open citizen reports.
 
 Reference Public Watchdog Record:
-Logged via ${APP_NAME} (Public Infrastructure Watchdog).`
-  );
-  const mailtoUrl = resolvedEmail
-    ? `mailto:${resolvedEmail}?subject=${emailSubject}&body=${emailBody}`
-    : '';
+Logged via ${APP_NAME} (Public Infrastructure Watchdog).`;
+  const mailtoUrl = buildMailtoUrl({
+    to: resolvedEmail,
+    cc: dispatchTarget?.cc || [],
+    subject: emailSubject,
+    body: emailBody,
+  });
 
   // Short SMS complaint body
   const smsBody = encodeURIComponent(

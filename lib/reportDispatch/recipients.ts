@@ -1,5 +1,6 @@
 import type { ReportRecord, ReverseGeocodeRoadClass } from '../types';
 import { resolveContact, type RoutingDecision, type RoutingRule } from './contactResolver';
+import { getDefaultRecipients, isContactCenterAddress } from './defaultRecipients';
 import { ROUTING_RECORDS } from './routingRecords';
 
 /**
@@ -22,6 +23,8 @@ export interface DispatchTarget {
   officeName: string;
   jurisdiction: string;
   agencyCode: string;
+  /** True when the national default fallback was used because no LGU/utility contact is mapped. */
+  isNationalFallback: boolean;
   matchedId?: string;
 }
 
@@ -36,17 +39,17 @@ export interface DispatchResolveContext {
   roadClassVerified?: boolean;
 }
 
-/** Generic default constants retained for callers/tests; per-category Cc comes from the resolver. */
-export const DISPATCH_DEFAULT_RECIPIENTS = {
-  to: ['8888admin@malacanang.gov.ph'],
-  cc: [],
-} as const;
-
 function tierForRule(rule: RoutingRule): DispatchTier {
   if (rule === 'city_category') return 'city';
   if (rule === 'national_road_dpwh' || rule === 'verified_utility') return 'agency';
   if (rule === 'triage') return 'triage';
   return 'default';
+}
+
+function isNationalFallbackDecision(rule: RoutingRule, cc: readonly string[]): boolean {
+  if (rule === 'national_fallback') return true;
+  if (rule === 'national_road_dpwh') return cc.some((email) => isContactCenterAddress(email));
+  return false;
 }
 
 function targetFromDecision(decision: RoutingDecision): DispatchTarget {
@@ -59,11 +62,10 @@ function targetFromDecision(decision: RoutingDecision): DispatchTarget {
     cc: decision.cc,
     tier: tierForRule(decision.rule),
     basis: decision.rule,
-    officeName:
-      record?.officeName ||
-      (isTriage ? 'Manual routing' : "8888 Citizens' Complaint Hotline / Office of the President"),
+    officeName: record?.officeName || (isTriage ? 'Manual routing' : 'Public assistance desk'),
     jurisdiction: record?.jurisdictionLabel || (isTriage ? 'Unrouted concern' : ''),
-    agencyCode: record?.agencyCode || (isTriage ? 'TRIAGE' : '8888'),
+    agencyCode: record?.agencyCode || (isTriage ? 'TRIAGE' : 'AGENCY'),
+    isNationalFallback: isNationalFallbackDecision(decision.rule, decision.cc),
     ...(decision.matchedId ? { matchedId: decision.matchedId } : {}),
   };
 }
@@ -120,7 +122,12 @@ export function resolveDispatchTargetFromSaved(
     basis: saved.rule,
     officeName: record?.officeName || saved.recipient || 'Agency contact',
     jurisdiction: record?.jurisdictionLabel || '',
-    agencyCode: record?.agencyCode || (saved.rule === 'national_fallback' ? '8888' : 'AGENCY'),
+    agencyCode:
+      record?.agencyCode ||
+      (saved.rule === 'national_fallback'
+        ? getDefaultRecipients(report.category).agencyCode
+        : 'AGENCY'),
+    isNationalFallback: isNationalFallbackDecision(saved.rule, saved.cc),
     ...(record ? { matchedId: record.id } : {}),
   };
 }

@@ -142,21 +142,24 @@ When agency dispatch is enabled on a deployment, submitting a report sends **one
 
 **V1 resolution order:**
 
-1. **No LGU city/municipality contact** → national fallback `8888admin@malacanang.gov.ph`; `citizens_feedback@dpwh.gov.ph` is copied **only** for road-related categories (`roads_potholes`, `bridges_structures`, `traffic_signals_signs`, `sidewalk_hazards`). With no fallback record the decision is `triage` (no e-mail sent; visible in the `[dispatch]` log as `outcome=skipped reason=triage`).
+1. **No LGU city/municipality contact** → national fallback split by category (`getDefaultRecipients` in `lib/reportDispatch/defaultRecipients.ts`):
+   - **Road / drainage / bridge categories** (`roads_potholes`, `flooding_drainage`, `traffic_signals_signs`, `bridges_structures`, `sidewalk_hazards`): To `citizens_feedback@dpwh.gov.ph`, Cc `email@contactcenterngbayan.gov.ph`.
+   - **Every other category** (`garbage_sanitation`, `encroachment_easement`, `streetlights_power`, `spaghetti_wires`, `water_leaks`, `public_transit`, `illegal_parking_obstruction`, `fallen_trees_vegetation`, `environmental_pollution`, and any unmapped category): To `email@contactcenterngbayan.gov.ph`, Cc `pcc@malacanang.gov.ph`, `paccrecords@gmail.com`.
+   With no fallback record the decision is `triage` (no e-mail sent; visible in the `[dispatch]` log as `outcome=skipped reason=triage`).
 2. **LGU city/municipality contact found** → the LGU wins by default, including over national, utility, DOTr, DENR and MMDA primary-agency assignments.
-   - **Confirmed national road** (`roadClassVerified === true` plus an explicit DPWH national-road record): DPWH is the recipient; the LGU is copied (or 8888 when no LGU match exists). Inferred `roadClass` from OSM/road-name cues does **not** override the LGU yet; it is still saved on the report as `location.roadClass`.
+   - **Confirmed national road** (`roadClassVerified === true` plus an explicit DPWH national-road record): DPWH is the recipient; the LGU is copied (or the Contact Center ng Bayan when no LGU match exists). Inferred `roadClass` from OSM/road-name cues does **not** override the LGU yet; it is still saved on the report as `location.roadClass`.
    - **Verified utility** (`serviceAreaVerified === true` for that service area): the utility is the recipient and the LGU is copied. No utility currently qualifies as verified.
    - Otherwise the **LGU city contact** is used.
 3. Duplicate matches are rejected by `validateRoutingRecords` at build/import/test time; the runtime resolver fails safe to `triage` (`reason=duplicate_match`) instead of crashing a live report.
 
 **Fallback route (no LGU city contact):**
 
-| Field | Address |
-|---|---|
-| To | `8888admin@malacanang.gov.ph` |
-| Cc | `citizens_feedback@dpwh.gov.ph` only for road-related categories; otherwise empty |
+| Field | Road / drainage / bridge categories | All other categories |
+|---|---|---|
+| To | `citizens_feedback@dpwh.gov.ph` | `email@contactcenterngbayan.gov.ph` |
+| Cc | `email@contactcenterngbayan.gov.ph` | `pcc@malacanang.gov.ph`, `paccrecords@gmail.com` |
 
-Office recorded for the fallback tier: **8888 Citizens' Complaint Hotline / Office of the President**.
+Office recorded for the fallback tier: **Department of Public Works and Highways** (road group) or **Contact Center ng Bayan / Office of the President** (all other categories). The dispatch e-mail (and the `mailto:` draft) includes the polite fallback note explaining that no verified LGU address is on record only on this path, never when a mapped LGU contact was used.
 
 > **Current state:** LGU city rows come from `data/philippines_lgus_email.csv` via `pnpm contacts:build`; no utility record is marked service-area-verified and no active registry-only rows exist yet. `barangays` are never mailed — the city/municipality is the lowest tier. The weekly `.github/workflows/agency-contacts.yml` refresh still owns the registry verification trail.
 
